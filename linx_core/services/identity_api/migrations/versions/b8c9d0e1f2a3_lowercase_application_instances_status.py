@@ -10,12 +10,15 @@ alinhando o banco ao modelo compartilhado (``pending``, ``provisioning``,
 faixa de porta. Portas fora de ``1..65535`` são zeradas para ``NULL`` antes da
 criação do CHECK.
 
-O downgrade restaura o CHECK/default em maiúsculas e reverte o casing dos
-dados com ``upper()`` (lossless, pois o CHECK antigo só aceitava maiúsculas).
+O downgrade restaura o CHECK/default em maiúsculas e reverte o casing do
+status com ``upper()`` (lossless, pois o CHECK antigo só aceitava
+maiúsculas). A sanitização de ``port`` inválido → NULL, porém, é
+irreversível: o downgrade não restaura os valores descartados.
 """
 
 from typing import Sequence, Union
 
+import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -46,6 +49,7 @@ def upgrade() -> None:
     op.alter_column(
         "application_instances",
         "status",
+        existing_type=sa.String(20),
         server_default="pending",
     )
 
@@ -67,9 +71,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema.
 
-    Reverte o casing dos dados com ``upper()`` antes de recriar o CHECK em
-    maiúsculas; como o CHECK antigo só aceitava maiúsculas, a transformação é
-    lossless.
+    Reverte o casing do status com ``upper()`` antes de recriar o CHECK em
+    maiúsculas; como o CHECK antigo só aceitava maiúsculas, essa transformação
+    é lossless. O ``port`` inválido zerado para NULL no upgrade, contudo, não
+    é restaurado aqui (sem inverso).
     """
     op.drop_constraint(
         "ck_application_instances_port",
@@ -80,6 +85,7 @@ def downgrade() -> None:
     op.alter_column(
         "application_instances",
         "status",
+        existing_type=sa.String(20),
         server_default="PENDING",
     )
 

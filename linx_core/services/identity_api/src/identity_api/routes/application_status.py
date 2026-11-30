@@ -57,6 +57,11 @@ def get_application_status(
             detail="Application instance not found!",
         )
 
+    # `instance.status` é `str` no ORM; o cast é no-op (serve só ao type
+    # checker). A validação real fica com o `Literal` minúsculo do
+    # response_model: se o banco ainda guardar maiúsculas (migration #247 não
+    # aplicada antes do deploy do código), o Pydantic rejeita e a rota
+    # devolve 500 — acoplamento de ordem code↔migration.
     return ApplicationStatusResponse(
         app_id=instance.app_id,
         status=cast(ApplicationStatusValue, instance.status),

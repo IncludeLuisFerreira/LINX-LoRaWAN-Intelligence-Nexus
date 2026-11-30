@@ -75,7 +75,11 @@ class ApplicationInstance(Base):
             name="uq_application_instances_app_id",
         ),
         CheckConstraint(
-            "status IN ('pending','provisioning','running','error')",
+            "status IN ({})".format(
+                ", ".join(
+                    f"'{status}'" for status in APPLICATION_INSTANCE_STATUSES
+                )
+            ),
             name="ck_application_instances_status",
         ),
         CheckConstraint(
