@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
 from identity_api.main import app
+from identity_api.security import JWT_PUBLIC_KEY
 from tests.auth import AUTH
 
 client = TestClient(app)
@@ -21,6 +22,7 @@ auth_client = TestClient(app, headers=AUTH)
 TENANT_URL = "/api/v1/tenant"
 USER_URL = "/api/v1/user"
 LOGIN_URL = "/api/v1/auth/login"
+WS_TICKET_URL = "/api/v1/auth/ws-ticket"
 
 
 @pytest.fixture(autouse=True)
@@ -100,6 +102,27 @@ def test_service_token_still_authenticates_protected_route():
     assert response.status_code == 200
 
 
+def test_user_jwt_takes_precedence_over_service_token():
+    user = _create_user(email="precedence@example.com")
+    token = _login(user["email"])
+    headers = {**_auth_header(token), **AUTH}
+
+    response = client.get(USER_URL, headers=headers)
+
+    # Sem precedência do JWT, o token de serviço passaria como admin.
+    assert response.status_code == 403
+
+
+def test_non_control_plane_service_token_returns_401():
+    # Token de tenant/telemetria não é aceito pelo plano de controle.
+    response = client.get(
+        TENANT_URL,
+        headers={"X-Service-Token": "tenant-token-0123456789abcdef"},
+    )
+
+    assert response.status_code == 401
+
+
 def test_missing_credentials_returns_401():
     response = client.get(TENANT_URL)
 
@@ -139,6 +162,73 @@ def test_refresh_token_is_rejected_as_bearer():
     response = client.get(TENANT_URL, headers=_auth_header(refresh))
 
     assert response.status_code == 401
+
+
+def test_ws_ticket_requires_user_access_token():
+    response = client.post(WS_TICKET_URL, json={"app_id": "app-1"})
+
+    assert response.status_code == 401
+
+
+def test_ws_ticket_rejects_service_token():
+    response = auth_client.post(WS_TICKET_URL, json={"app_id": "app-1"})
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "User authentication required"}
+
+
+def test_ws_ticket_rejects_refresh_token():
+    user = _create_user(email="ws-refresh@example.com")
+    login_response = client.post(
+        LOGIN_URL,
+        json={"email": user["email"], "password": "secret12345"},
+    )
+    refresh = login_response.cookies["refresh_token"]
+
+    response = client.post(
+        WS_TICKET_URL,
+        json={"app_id": "app-1"},
+        headers=_auth_header(refresh),
+    )
+
+    assert response.status_code == 401
+
+
+def test_ws_ticket_is_scoped_to_user_and_app():
+    user = _create_user(email="ws-ticket@example.com")
+    access = _login(user["email"])
+
+    response = client.post(
+        WS_TICKET_URL,
+        json={"app_id": "app-1"},
+        headers=_auth_header(access),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["expires_in"] == 60
+    claims = jwt.decode(
+        body["ticket"],
+        JWT_PUBLIC_KEY,
+        algorithms=["RS256"],
+    )
+    assert claims["sub"] == user["id"]
+    assert claims["type"] == "ws"
+    assert claims["app_id"] == "app-1"
+    assert claims["exp"] - claims["iat"] == 60
+
+
+def test_ws_ticket_rejects_blank_app_id():
+    user = _create_user(email="ws-blank@example.com")
+    access = _login(user["email"])
+
+    response = client.post(
+        WS_TICKET_URL,
+        json={"app_id": "   "},
+        headers=_auth_header(access),
+    )
+
+    assert response.status_code == 422
 
 
 def test_invalid_access_token_returns_401():

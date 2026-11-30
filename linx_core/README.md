@@ -184,7 +184,8 @@ O provisioner:
   portas publicadas no Docker e re-tenta se o daemon rejeitar uma porta já
   alocada;
 - sobe a imagem `PROVISION_IMAGE` em `0.0.0.0:<porta>`;
-- injeta `APP_ID`, `DB_PASSWORD`, `MQTT_TOPIC` e `SERVICE_TOKEN`.
+- injeta `APP_ID`, `DB_PASSWORD`, `MQTT_TOPIC` e `TENANT_SERVICE_TOKEN` (nunca
+  o `SERVICE_TOKEN` do plano de controle).
 
 ### Deprovisionamento e isolamento de rede
 
@@ -464,9 +465,10 @@ Resposta esperada (`200`):
 | `CHIRPSTACK_API_TOKEN` | Token Bearer de acesso à API do ChirpStack.                    | *(obrigatório)*                 |
 | `CHIRPSTACK_USE_TLS` | Exige TLS na conexão gRPC com o ChirpStack (falha em produção se `false`). | `true`             |
 | `CHIRPSTACK_CA_CERT` | CA usada para validar o certificado do ChirpStack.              | *(vazio)*                       |
-| `SERVICE_TOKEN`      | Token do plano de controle/tenant (REST; mín. 32 chars).         | *(obrigatório)*                 |
+| `SERVICE_TOKEN`      | Token do plano de controle (REST interno do `identity_api`; mín. 32 chars). | *(obrigatório)*                 |
+| `TENANT_SERVICE_TOKEN` | Token injetado no container do tenant e validado em `/info` (mín. 32 chars). Distinto de `SERVICE_TOKEN`/`PROVISIONER_SERVICE_TOKEN`; não abre o plano de controle. | *(obrigatório)* |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica a chamada gRPC ao `docker_provisioner` (mín. 32 chars). Nunca é injetado no container do tenant. | *(obrigatório)* |
-| `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
+| `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
 | `DOCKER_GID`         | GID do grupo dono de `/var/run/docker.sock`.                     | `990`                           |
 | `RABBITMQ_ADMIN_USER` | Usuário admin do broker (Compose).                              | `linx`                          |
 | `RABBITMQ_ADMIN_PASSWORD` | Senha admin do broker (obrigatória no Compose).             | `change-me-in-production`       |

@@ -366,7 +366,7 @@ def provision_application(
     bind_host: str,
     network_prefix: str,
     container_port: int,
-    service_token: str,
+    tenant_service_token: str,
 ) -> ProvisionResult:
     """Provisiona (ou reaproveita) o container Docker de uma aplicação.
 
@@ -385,7 +385,7 @@ def provision_application(
             bind_host=bind_host,
             network_prefix=network_prefix,
             container_port=container_port,
-            service_token=service_token,
+            tenant_service_token=tenant_service_token,
         )
 
 
@@ -399,7 +399,7 @@ def _provision_application_locked(
     bind_host: str,
     network_prefix: str,
     container_port: int,
-    service_token: str,
+    tenant_service_token: str,
 ) -> ProvisionResult:
     existing = _find_containers(client, app_id)
     if len(existing) > 1:
@@ -421,7 +421,7 @@ def _provision_application_locked(
         "APP_ID": app_id,
         "DB_PASSWORD": secrets.token_urlsafe(16),
         "MQTT_TOPIC": mqtt_topic_for(app_id),
-        "SERVICE_TOKEN": service_token,
+        "TENANT_SERVICE_TOKEN": tenant_service_token,
     }
     labels = {
         MANAGED_LABEL: MANAGED_BY,

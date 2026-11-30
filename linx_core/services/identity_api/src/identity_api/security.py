@@ -34,6 +34,8 @@ ACCESS_TOKEN_TYPE = "access"
 REFRESH_TOKEN_TYPE = "refresh"
 ACCESS_TOKEN_TTL = timedelta(minutes=15)
 REFRESH_TOKEN_TTL = timedelta(days=7)
+WS_TICKET_TYPE = "ws"
+WS_TICKET_TTL = timedelta(minutes=1)
 MIN_SERVICE_TOKEN_LENGTH = 32
 PLACEHOLDER_SERVICE_TOKENS = frozenset(
     {"changeme", "change-me", "change-me-in-production"}
@@ -105,6 +107,19 @@ def create_refresh_token(user: User) -> str:
             "jti": str(uuid4()),
         },
         REFRESH_TOKEN_TTL,
+    )
+
+
+def create_ws_ticket(user: User, app_id: str) -> str:
+    """Emite ticket efêmero, vinculado ao usuário e ao app_id."""
+    return _encode_token(
+        {
+            "sub": str(user.id),
+            "type": WS_TICKET_TYPE,
+            "app_id": app_id,
+            "jti": str(uuid4()),
+        },
+        WS_TICKET_TTL,
     )
 
 
@@ -214,13 +229,19 @@ def get_current_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User | None:
-    """Autentica token de serviço interno ou access JWT de usuário.
+    """Autentica access JWT de usuário ou token de serviço interno.
 
-    Retorna ``None`` para chamadas autenticadas por token de serviço e o
-    ``User`` para JWTs de usuário. Requisição sem credencial válida recebe
-    401; token de serviço não configurado recebe 503 (fail closed).
+    O Bearer JWT tem precedência quando presente; o token de serviço fica
+    restrito a chamadas internas sem Authorization. Retorna ``None`` para
+    chamadas autenticadas por token de serviço e o ``User`` para JWTs de
+    usuário. Requisição sem credencial válida recebe 401; token de serviço não
+    configurado recebe 503 (fail closed).
     """
     expected = _configured_service_token()
+
+    if credentials is not None and credentials.scheme.lower() == BEARER_SCHEME:
+        claims = decode_access_token(credentials.credentials)
+        return _user_from_claims(claims, db)
 
     if x_service_token is not None:
         if not expected:
@@ -234,11 +255,7 @@ def get_current_principal(
             raise _unauthorized()
         return None
 
-    if credentials is None or credentials.scheme.lower() != BEARER_SCHEME:
-        raise _unauthorized()
-
-    claims = decode_access_token(credentials.credentials)
-    return _user_from_claims(claims, db)
+    raise _unauthorized()
 
 
 def require_admin(
@@ -251,5 +268,17 @@ def require_admin(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin privileges required",
+        )
+    return principal
+
+
+def require_user(
+    principal: User | None = Depends(get_current_principal),
+) -> User:
+    """Exige JWT de usuário; token de serviço não emite ticket de browser."""
+    if principal is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User authentication required",
         )
     return principal

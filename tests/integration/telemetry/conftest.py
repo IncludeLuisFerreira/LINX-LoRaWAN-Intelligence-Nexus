@@ -67,10 +67,15 @@ def _read_env(path: str) -> dict[str, str]:
 
 _ENV = _read_env(TEST_ENV_FILE)
 
-# Credencial do plano de dados de telemetria (#211): o REST/WS do
-# telemetry_consumer exige o header X-Service-Token, definido no test.env.
-SERVICE_TOKEN = os.environ.get("IT_SERVICE_TOKEN") or _ENV.get(
-    "SERVICE_TOKEN", "test-token"
+# Credencial do plano de dados de telemetria (#211/#325): o REST do
+# telemetry_consumer exige o header X-Service-Token. O valor deve ser o
+# TELEMETRY_SERVICE_TOKEN, distinto do token do plano de controle; o fallback
+# para SERVICE_TOKEN mantém stacks antigas funcionando.
+SERVICE_TOKEN = (
+    os.environ.get("IT_TELEMETRY_SERVICE_TOKEN")
+    or _ENV.get("TELEMETRY_SERVICE_TOKEN")
+    or os.environ.get("IT_SERVICE_TOKEN")
+    or _ENV.get("SERVICE_TOKEN", "test-token")
 )
 
 APP_ID = _ENV.get("APP_ID", "integration-app")

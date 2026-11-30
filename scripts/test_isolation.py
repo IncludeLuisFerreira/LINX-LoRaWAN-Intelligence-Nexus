@@ -23,6 +23,7 @@ Uso:
   pip install -r scripts/requirements-e2e.txt
   python scripts/test_isolation.py --base-url http://localhost:8000 \\
       --service-token "$SERVICE_TOKEN" \\
+      --telemetry-token "$TELEMETRY_SERVICE_TOKEN" \\
       --consumer-a-url http://localhost:8011 --consumer-b-url http://localhost:8012 \\
       --mosquitto-host localhost --mosquitto-port 8883 \\
       --mosquitto-ca-cert infra/configuration/mosquitto/certs/ca.crt \\
@@ -45,7 +46,7 @@ Pressupostos do modo real (auditar ao rodar contra stack viva):
     isolamento que existe hoje. O modo MQTT so vale com usuario MQTT por
     tenant (TODO).
   - Cada pod do telemetry_consumer esta com APP_ID do respectivo app e o
-    SERVICE_TOKEN compartilhado (mesmo header usado na identity_api).
+    TELEMETRY_SERVICE_TOKEN (distinto do SERVICE_TOKEN do identity_api).
   - O routing service MQTT->RabbitMQ esta ativo entre o mosquitto e a fila.
   - O segredo RabbitMQ do servidor e o mesmo usado pelo identity_api para
     derivar senhas por tenant (RABBITMQ_TENANT_SECRET).
@@ -527,13 +528,12 @@ def run_e2e(args: argparse.Namespace, log: Callable[[str], None]) -> IsolationRe
     log(f"aguardando {args.ingest_settle_seconds}s para ingestao")
     time.sleep(args.ingest_settle_seconds)
 
+    telemetry_token = (
+        args.telemetry_token or args.service_token_a or args.service_token
+    )
     readers = {
-        "A": HttpTelemetryReader(
-            args.consumer_a_url, args.service_token_a or args.service_token
-        ),
-        "B": HttpTelemetryReader(
-            args.consumer_b_url, args.service_token_b or args.service_token
-        ),
+        "A": HttpTelemetryReader(args.consumer_a_url, telemetry_token),
+        "B": HttpTelemetryReader(args.consumer_b_url, telemetry_token),
     }
     rows_a = readers["A"].fetch()
     rows_b = readers["B"].fetch()
@@ -732,6 +732,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--service-token", default="", help="X-Service-Token da identity_api"
+    )
+    parser.add_argument(
+        "--telemetry-token",
+        default="",
+        help=(
+            "X-Service-Token do telemetry_consumer "
+            "(default: --service-token-a/--service-token)"
+        ),
     )
     parser.add_argument(
         "--service-token-a",

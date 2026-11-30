@@ -12,7 +12,8 @@ def _client(monkeypatch, *, service_token: str = TOKEN) -> TestClient:
     monkeypatch.setenv("APP_ID", APP_ID)
     monkeypatch.setenv("MQTT_TOPIC", MQTT_TOPIC)
     monkeypatch.setenv("DB_PASSWORD", DB_PASSWORD)
-    monkeypatch.setenv("SERVICE_TOKEN", service_token)
+    monkeypatch.setenv("TENANT_SERVICE_TOKEN", service_token)
+    monkeypatch.delenv("SERVICE_TOKEN", raising=False)
     return TestClient(create_app())
 
 

@@ -18,7 +18,7 @@ from linx_shared.schemas.user import (
     UserResponse,
     UserUpdate,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -30,7 +30,7 @@ EMAIL_UNIQUE_INDEX = "uq_user_email_lower"
 
 AUTH_RESPONSES: dict[int | str, dict] = {
     status.HTTP_401_UNAUTHORIZED: {
-        "description": "Missing or invalid service token"
+        "description": "Missing or invalid credentials"
     },
     status.HTTP_503_SERVICE_UNAVAILABLE: {
         "description": "Service token not configured"
@@ -67,6 +67,20 @@ def get_user_or_404(user_id: UUID4, db: Session = Depends(get_db)) -> User:
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found!"
         )
     return user
+
+
+def _has_other_active_admin(db: Session, user_id) -> bool:
+    """True se existe outro admin ativo além do usuário informado."""
+    remaining = db.scalar(
+        select(func.count())
+        .select_from(User)
+        .where(
+            User.is_admin.is_(True),
+            User.is_active.is_(True),
+            User.id != user_id,
+        )
+    )
+    return bool(remaining)
 
 
 @router.post(
@@ -143,7 +157,11 @@ def get_user(user: User = Depends(get_user_or_404)):
     responses={
         **AUTH_RESPONSES,
         status.HTTP_404_NOT_FOUND: {"description": "User not found"},
-        status.HTTP_409_CONFLICT: {"description": "Email already registered"},
+        status.HTTP_409_CONFLICT: {
+            "description": (
+                "Email already registered or last active admin removal"
+            )
+        },
     },
 )
 def update_user(
@@ -152,6 +170,7 @@ def update_user(
     db: Session = Depends(get_db),
 ):
     password_changed = False
+    was_active_admin = user.is_admin and user.is_active
     for key, value in payload.model_dump(exclude_unset=True).items():
         if key == "role":
             if value is not None:
@@ -162,6 +181,14 @@ def update_user(
                 password_changed = True
         elif value is not None:
             setattr(user, key, value)
+
+    if was_active_admin and not (user.is_admin and user.is_active):
+        if not _has_other_active_admin(db, user.id):
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot remove the last active admin",
+            )
 
     try:
         db.commit()
@@ -183,12 +210,25 @@ def update_user(
     responses={
         **AUTH_RESPONSES,
         status.HTTP_404_NOT_FOUND: {"description": "User not found"},
+        status.HTTP_409_CONFLICT: {
+            "description": "Cannot remove the last active admin"
+        },
     },
 )
 def delete_user(
     user: User = Depends(get_user_or_404),
     db: Session = Depends(get_db),
 ):
+    if (
+        user.is_admin
+        and user.is_active
+        and not _has_other_active_admin(db, user.id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot remove the last active admin",
+        )
+
     user.is_active = False
     db.commit()
     logger.info("user.deactivated user_id=%s", user.id)

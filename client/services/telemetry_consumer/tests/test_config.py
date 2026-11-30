@@ -67,18 +67,28 @@ def test_startup_rejects_placeholder_db_password(monkeypatch):
         ConsumerSettings(_env_file=None)
 
 
-def test_startup_rejects_missing_service_token(monkeypatch):
+def test_startup_rejects_missing_telemetry_service_token(monkeypatch):
     _valid_env(monkeypatch)
-    monkeypatch.delenv("SERVICE_TOKEN", raising=False)
-    with pytest.raises(ValidationError, match="SERVICE_TOKEN"):
+    monkeypatch.delenv("TELEMETRY_SERVICE_TOKEN", raising=False)
+    with pytest.raises(ValidationError, match="TELEMETRY_SERVICE_TOKEN"):
         ConsumerSettings(_env_file=None)
 
 
-def test_startup_rejects_placeholder_service_token(monkeypatch):
+def test_startup_rejects_placeholder_telemetry_service_token(monkeypatch):
     _valid_env(monkeypatch)
-    monkeypatch.setenv("SERVICE_TOKEN", "changeme")
-    with pytest.raises(ValidationError, match="SERVICE_TOKEN"):
+    monkeypatch.setenv("TELEMETRY_SERVICE_TOKEN", "changeme")
+    with pytest.raises(ValidationError, match="TELEMETRY_SERVICE_TOKEN"):
         ConsumerSettings(_env_file=None)
+
+
+def test_jwt_public_key_normalizes_escaped_newlines(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("TELEMETRY_SERVICE_TOKEN", "ci-telemetry-token")
+    monkeypatch.setenv("JWT_PUBLIC_KEY", "line1\\nline2")
+
+    settings = ConsumerSettings(_env_file=None)
+
+    assert settings.jwt_public_key == "line1\nline2"
 
 
 def test_startup_accepts_full_config(monkeypatch):

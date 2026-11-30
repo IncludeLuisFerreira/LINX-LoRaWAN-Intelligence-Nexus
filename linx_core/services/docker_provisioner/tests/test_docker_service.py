@@ -62,7 +62,7 @@ def _provision(client: FakeDockerClient, *, app_id: str = APP_ID, **overrides):
         "bind_host": "0.0.0.0",
         "network_prefix": "linx-app",
         "container_port": 8000,
-        "service_token": "test-service-token-0123456789abcdef",
+        "tenant_service_token": "test-tenant-token-0123456789abcdef",
     }
     params.update(overrides)
     return provision_application(client, app_id, **params)
@@ -146,8 +146,8 @@ def test_provision_creates_network_and_container_with_env_and_labels():
     assert call["restart_policy"] == {"Name": "unless-stopped"}
     assert call["security_opt"] == ["no-new-privileges:true"]
     assert call["environment"]["APP_ID"] == APP_ID
-    assert call["environment"]["SERVICE_TOKEN"] == (
-        "test-service-token-0123456789abcdef"
+    assert call["environment"]["TENANT_SERVICE_TOKEN"] == (
+        "test-tenant-token-0123456789abcdef"
     )
     assert call["environment"]["MQTT_TOPIC"] == (
         f"application/{APP_ID}/device/+/event/up"
@@ -157,8 +157,9 @@ def test_provision_creates_network_and_container_with_env_and_labels():
         "APP_ID",
         "DB_PASSWORD",
         "MQTT_TOPIC",
-        "SERVICE_TOKEN",
+        "TENANT_SERVICE_TOKEN",
     }
+    assert "SERVICE_TOKEN" not in call["environment"]
     assert "PROVISIONER_SERVICE_TOKEN" not in call["environment"]
     assert "db_password" not in result.__dict__
 

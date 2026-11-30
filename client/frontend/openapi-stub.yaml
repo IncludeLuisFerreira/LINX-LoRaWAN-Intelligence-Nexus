@@ -50,6 +50,33 @@ paths:
         '429':
           description: Muitas tentativas de login
 
+  /auth/ws-ticket:
+    post:
+      summary: Emitir ticket de WebSocket
+      operationId: createWsTicket
+      description: >
+        Emite um JWT efêmero (`type=ws`, 60s) vinculado ao usuário autenticado
+        e ao `app_id` para autenticar o stream de telemetria.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WsTicketRequest'
+      responses:
+        '200':
+          description: Ticket emitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WsTicketResponse'
+        '401':
+          description: Access token ausente ou inválido
+        '403':
+          description: Token de serviço não pode emitir ticket de browser
+        '422':
+          description: app_id inválido
+
   /tenant:
     get:
       summary: Listar tenants
@@ -447,6 +474,27 @@ components:
         expires_in:
           type: integer
           description: Tempo de vida do access token em segundos.
+
+    WsTicketRequest:
+      type: object
+      required:
+        - app_id
+      properties:
+        app_id:
+          type: string
+
+    WsTicketResponse:
+      type: object
+      required:
+        - ticket
+        - expires_in
+      properties:
+        ticket:
+          type: string
+          description: JWT efêmero type=ws vinculado ao app_id.
+        expires_in:
+          type: integer
+          description: Tempo de vida do ticket em segundos.
 
     UserOut:
       type: object

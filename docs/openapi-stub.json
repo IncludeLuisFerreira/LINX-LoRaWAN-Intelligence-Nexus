@@ -113,6 +113,77 @@
         }
       }
     },
+    "/api/v1/auth/ws-ticket": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Ws Ticket",
+        "description": "Emite ticket efêmero para o browser abrir o WebSocket de telemetria.",
+        "operationId": "ws_ticket_api_v1_auth_ws_ticket_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Service-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Service-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WsTicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WsTicketResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "description": "User authentication required"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tenant/": {
       "post": {
         "tags": [
@@ -1398,7 +1469,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1486,7 +1557,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1556,7 +1627,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1637,7 +1708,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1646,7 +1717,7 @@
             "description": "User not found"
           },
           "409": {
-            "description": "Email already registered"
+            "description": "Email already registered or last active admin removal"
           },
           "422": {
             "description": "Validation Error",
@@ -1704,13 +1775,16 @@
             "description": "Successful Response"
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
           },
           "404": {
             "description": "User not found"
+          },
+          "409": {
+            "description": "Cannot remove the last active admin"
           },
           "422": {
             "description": "Validation Error",
@@ -2671,6 +2745,39 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WsTicketRequest": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "App Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_id"
+        ],
+        "title": "WsTicketRequest"
+      },
+      "WsTicketResponse": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket",
+          "expires_in"
+        ],
+        "title": "WsTicketResponse"
       }
     },
     "securitySchemes": {
