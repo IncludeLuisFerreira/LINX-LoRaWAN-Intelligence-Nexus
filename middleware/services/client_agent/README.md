@@ -105,6 +105,9 @@ curl -i http://<agent>:8001/api/v1/agent/me \
 
 > O token é o `access_token` emitido pelo `identity_api`. A chave pública
 > RS256 correspondente deve estar em `JWT_PUBLIC_KEY` no ambiente do agente.
+> Ela precisa ser do mesmo par que o `JWT_PRIVATE_KEY` do `identity_api`
+> (issue #74), gerado por ambiente. Ao trocar o par, faça rollout coordenado
+> dos dois serviços; tokens antigos deixam de ser aceitos.
 
 ### Reproduzindo na AWS
 
@@ -178,7 +181,7 @@ Configuração por variáveis de ambiente:
 | `SAAS_GRPC_HOST`           | `agent_bridge:50051` | Endereço `host:porta` do gRPC do Linx Core. |
 | `GRPC_TIMEOUT_SECONDS`     | `5`             | Timeout (s) das chamadas/checagem gRPC.        |
 | `CONFIG_CACHE_TTL_SECONDS` | `60`            | TTL (s) do cache de `GetAppConfig` por `app_id`. |
-| `JWT_PUBLIC_KEY`           | `""`            | Chave pública RS256 do SaaS usada em `/api/v1/agent/me`. Use `\n` para quebras de linha. |
+| `JWT_PUBLIC_KEY`           | `""`            | Chave pública RS256 do SaaS usada em `/api/v1/agent/me`. Deve corresponder ao `JWT_PRIVATE_KEY` do `identity_api`. Use `\n` para quebras de linha. |
 
 > `SAAS_GRPC_HOST` precisa apontar para um endereço alcançável de dentro do
 > container do middleware. `localhost:50051` só funciona em dev na mesma máquina;

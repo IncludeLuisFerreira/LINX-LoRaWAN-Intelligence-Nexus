@@ -1,4 +1,7 @@
+import os
+
 import pytest
+from cryptography.hazmat.primitives import serialization
 from pydantic import ValidationError
 
 from identity_api.config import IdentitySettings
@@ -10,6 +13,7 @@ def _valid_env(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", _VALID_DB)
     monkeypatch.setenv("RABBITMQ_ADMIN_PASSWORD", "real-admin-pass")
     monkeypatch.setenv("RABBITMQ_TENANT_SECRET", "real-tenant-secret")
+    monkeypatch.setenv("JWT_PRIVATE_KEY", os.environ["JWT_PRIVATE_KEY"])
 
 
 def test_startup_accepts_full_config(monkeypatch):
@@ -19,6 +23,79 @@ def test_startup_accepts_full_config(monkeypatch):
     assert settings.rabbitmq_admin_password == "real-admin-pass"
     assert settings.rabbitmq_tenant_secret == "real-tenant-secret"
     assert settings.job_max_attempts == 3
+
+
+def test_startup_accepts_jwt_private_key(monkeypatch):
+    _valid_env(monkeypatch)
+    settings = IdentitySettings(_env_file=None)
+    key = serialization.load_pem_private_key(
+        settings.jwt_private_key.encode(), password=None
+    )
+    assert key.key_size >= 2048
+    assert "BEGIN" in settings.jwt_private_key
+    assert settings.jwt_private_key not in repr(settings)
+
+
+def test_startup_rejects_missing_jwt_private_key(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.delenv("JWT_PRIVATE_KEY", raising=False)
+    with pytest.raises(ValidationError, match="JWT_PRIVATE_KEY"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_rejects_placeholder_jwt_private_key(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("JWT_PRIVATE_KEY", "change-me-in-production")
+    with pytest.raises(ValidationError, match="JWT_PRIVATE_KEY"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_rejects_invalid_pem_jwt_private_key(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("JWT_PRIVATE_KEY", "not-a-pem")
+    with pytest.raises(ValidationError, match="JWT_PRIVATE_KEY"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_normalizes_escaped_newlines_in_jwt_private_key(monkeypatch):
+    _valid_env(monkeypatch)
+    escaped = os.environ["JWT_PRIVATE_KEY"].replace("\n", "\\n")
+    monkeypatch.setenv("JWT_PRIVATE_KEY", escaped)
+    settings = IdentitySettings(_env_file=None)
+    assert "\n" in settings.jwt_private_key
+    assert "\\n" not in settings.jwt_private_key
+
+
+def test_startup_rejects_non_rsa_jwt_private_key(monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    _valid_env(monkeypatch)
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode()
+    monkeypatch.setenv("JWT_PRIVATE_KEY", pem)
+    with pytest.raises(ValidationError, match="JWT_PRIVATE_KEY"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_rejects_small_rsa_jwt_private_key(monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    _valid_env(monkeypatch)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+    pem = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode()
+    monkeypatch.setenv("JWT_PRIVATE_KEY", pem)
+    with pytest.raises(ValidationError, match="JWT_PRIVATE_KEY"):
+        IdentitySettings(_env_file=None)
 
 
 def test_startup_rejects_missing_rabbitmq_admin_password(monkeypatch):

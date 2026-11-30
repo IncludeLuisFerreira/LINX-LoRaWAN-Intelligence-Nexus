@@ -435,6 +435,7 @@ make build-tenant-image
 
 cd linx_core
 cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e DOCKER_GID
+cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY só no identity_api
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
@@ -465,6 +466,7 @@ Resposta esperada (`200`):
 | `CHIRPSTACK_CA_CERT` | CA usada para validar o certificado do ChirpStack.              | *(vazio)*                       |
 | `SERVICE_TOKEN`      | Token do plano de controle/tenant (REST; mín. 32 chars).         | *(obrigatório)*                 |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica a chamada gRPC ao `docker_provisioner` (mín. 32 chars). Nunca é injetado no container do tenant. | *(obrigatório)* |
+| `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
 | `DOCKER_GID`         | GID do grupo dono de `/var/run/docker.sock`.                     | `990`                           |
 | `RABBITMQ_ADMIN_USER` | Usuário admin do broker (Compose).                              | `linx`                          |
 | `RABBITMQ_ADMIN_PASSWORD` | Senha admin do broker (obrigatória no Compose).             | `change-me-in-production`       |
@@ -487,6 +489,16 @@ Resposta esperada (`200`):
 | `PROVISION_BIND_HOST` | Interface de bind da porta publicada.                          | `0.0.0.0`                       |
 | `PROVISION_NETWORK_PREFIX` | Prefixo da rede Docker por aplicação.                      | `linx-app`                      |
 | `PROVISION_CONTAINER_PORT` | Porta interna do container do tenant.                      | `8000`                          |
+
+> **JWT (#74):** gere um par RSA por ambiente com
+> `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt_private.pem`
+> e `openssl pkey -in jwt_private.pem -pubout -out jwt_public.pem`. A privada
+> fica em `JWT_PRIVATE_KEY` no `identity_api`, via `identity_api.env` (Compose)
+> ou `linx-jwt-secret` (Kubernetes) — nunca no `.env`/`linx-secrets`
+> compartilhado. A pública vai em `JWT_PUBLIC_KEY` no `client_agent` (ambas em
+> uma linha, com `\n` literal se necessário). O `identity_api` não sobe sem a
+> chave privada. Ao trocar o par, faça rollout coordenado dos dois serviços;
+> tokens antigos deixam de valer.
 
 > **Segurança (mTLS, #82):** o gRPC entre `client_agent` e `agent_bridge` exige
 > certificado de cliente assinado pela CA configurada em `GRPC_CA_CERT_PATH`

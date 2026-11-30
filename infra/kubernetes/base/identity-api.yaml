@@ -67,6 +67,10 @@ spec:
                 name: linx-config
             - secretRef:
                 name: linx-secrets
+            # Chave de assinatura só no container principal; initContainers
+            # (wait-for-db/migrate) não precisam dela.
+            - secretRef:
+                name: linx-jwt-secret
           readinessProbe:
             httpGet:
               path: /health

@@ -152,7 +152,47 @@ template: `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`,
 `RABBITMQ_AMQP_URL` (usada pelo `jobs_worker` e pelo `jobs_status_worker`;
 aponte para um broker real).
 
+`JWT_PRIVATE_KEY` **não** pertence ao `linx-secrets`: ele é injetado em todos
+os workloads que usam esse Secret. A chave de assinatura fica em um Secret
+dedicado, referenciado apenas pelo container principal do `identity-api`.
+
 `infra/kubernetes/linx-secrets.env` está no `.gitignore` — nunca versionar.
+
+### Chave JWT (`linx-jwt-secret`)
+
+O `identity_api` assina JWT RS256 e não sobe sem uma chave privada RSA válida
+(mín. 2048 bits). Gere um par por ambiente e mantenha a privada apenas no
+Secret dedicado:
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  -out jwt_private.pem
+openssl pkey -in jwt_private.pem -pubout -out jwt_public.pem
+
+cp infra/kubernetes/linx-jwt-secret.example.env \
+  infra/kubernetes/linx-jwt-secret.env
+# editar JWT_PRIVATE_KEY (uma linha, com \n literal)
+
+kubectl create secret generic linx-jwt-secret -n linx \
+  --from-env-file=infra/kubernetes/linx-jwt-secret.env \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+Para o `--from-env-file`, o valor precisa estar em uma linha; converta as
+quebras para `\n`:
+
+```bash
+python -c 'from pathlib import Path; print(Path("jwt_private.pem").read_text().replace("\n", "\\n"))'
+```
+
+O `identity-api.yaml` referencia `linx-jwt-secret` apenas no container
+principal; `wait-for-db` e `migrate` não recebem a chave. A pública
+(`jwt_public.pem`) vai em `JWT_PUBLIC_KEY` no ambiente do `client_agent`,
+também em uma linha. O par precisa ser o mesmo nos dois serviços. Ao trocar o
+par, faça rollout coordenado: tokens emitidos com a chave antiga deixam de ser
+aceitos quando o agente passa a usar a nova.
+
+`infra/kubernetes/linx-jwt-secret.env` está no `.gitignore` — nunca versionar.
 
 ### Cutover do `PROVISIONER_SERVICE_TOKEN`
 

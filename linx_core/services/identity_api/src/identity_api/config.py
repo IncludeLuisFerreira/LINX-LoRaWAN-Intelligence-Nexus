@@ -1,13 +1,16 @@
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from linx_shared.core.config import (
     Settings,
     require_connection_string,
     require_secret,
 )
-from pydantic import ValidationInfo, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 
 class IdentitySettings(Settings):
     environment: str = "development"
+    jwt_private_key: str = Field(default="", repr=False)
 
     chirpstack_host: str = "localhost:8080"
     chirpstack_api_token: str = ""
@@ -28,6 +31,25 @@ class IdentitySettings(Settings):
     # continuam podendo excluir aplicações sem depender do Docker.
     provisioner_grpc_host: str = ""
     provisioner_grpc_timeout_seconds: float = 10.0
+
+    @field_validator("jwt_private_key")
+    @classmethod
+    def _validate_jwt_private_key(cls, value: str) -> str:
+        normalized = value.replace("\\n", "\n").strip()
+        normalized = require_secret("JWT_PRIVATE_KEY", normalized)
+        try:
+            key = serialization.load_pem_private_key(
+                normalized.encode("utf-8"), password=None
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "JWT_PRIVATE_KEY must be a valid PEM private key."
+            ) from exc
+        if not isinstance(key, rsa.RSAPrivateKey):
+            raise ValueError("JWT_PRIVATE_KEY must be an RSA private key.")
+        if key.key_size < 2048:
+            raise ValueError("JWT_PRIVATE_KEY must be at least 2048 bits.")
+        return normalized
 
     @field_validator("chirpstack_use_tls")
     @classmethod

@@ -24,7 +24,10 @@ services:
       context: .
       dockerfile: services/identity_api/Dockerfile
     restart: unless-stopped
-    env_file: .env
+    # JWT_PRIVATE_KEY fica só neste env file, fora do .env compartilhado.
+    env_file:
+      - .env
+      - identity_api.env
     environment:
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
       - CHIRPSTACK_HOST=${CHIRPSTACK_HOST:-localhost:8080}
