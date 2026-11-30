@@ -41,7 +41,7 @@ services:
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
-      - SERVICE_TOKEN=${SERVICE_TOKEN:?SERVICE_TOKEN must be set}
+      - TELEMETRY_SERVICE_TOKEN=${TELEMETRY_SERVICE_TOKEN:?TELEMETRY_SERVICE_TOKEN must be set}
     ports:
       - "127.0.0.1:8011:8000"
     depends_on:
