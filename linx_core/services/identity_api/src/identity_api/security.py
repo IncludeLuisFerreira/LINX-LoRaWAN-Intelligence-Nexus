@@ -1,6 +1,7 @@
 import secrets
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from typing import Any
+from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
@@ -9,14 +10,21 @@ from argon2.exceptions import (
     InvalidHashError,
     UnsupportedParametersError,
 )
-from fastapi import Header, HTTPException, status
+from cryptography.hazmat.primitives import serialization
+from fastapi import Depends, Header, HTTPException, status
+from fastapi.security import (
+    HTTPAuthorizationCredentials,
+    HTTPBearer,
+)
 
 # Fonte de verdade do segredo. `create_app()` lê identity_settings.environment,
 # enquanto esta dependência lê settings.service_token: são instâncias distintas
 # (IdentitySettings herda de Settings), mas ambas resolvem do mesmo ambiente.
 # Ao mudar a origem do token, ajuste as duas pontas.
 from linx_shared.core.config import settings
+from linx_shared.db.base import get_db
 from linx_shared.models.user import User
+from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
 
@@ -30,6 +38,26 @@ MIN_SERVICE_TOKEN_LENGTH = 32
 PLACEHOLDER_SERVICE_TOKENS = frozenset(
     {"changeme", "change-me", "change-me-in-production"}
 )
+AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
+BEARER_SCHEME = "bearer"
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def _derive_public_key(private_key_pem: str) -> str:
+    key = serialization.load_pem_private_key(
+        private_key_pem.encode("utf-8"), password=None
+    )
+    return (
+        key.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode("utf-8")
+    )
+
+
+JWT_PUBLIC_KEY = _derive_public_key(identity_settings.jwt_private_key)
 
 password_hasher = PasswordHasher()
 DUMMY_PASSWORD_HASH = password_hasher.hash(secrets.token_urlsafe(32))
@@ -80,12 +108,18 @@ def create_refresh_token(user: User) -> str:
     )
 
 
+def _configured_service_token() -> str:
+    """Devolve o token de serviço normalizado (sem whitespace de env)."""
+    return (settings.service_token or "").strip()
+
+
 def validate_service_token(token: str) -> None:
     """Rejeita tokens fracos ou placeholders conhecidos.
 
     Falha com RuntimeError para ser chamado no startup da aplicação.
     """
-    if not token.strip():
+    token = token.strip()
+    if not token:
         raise RuntimeError("SERVICE_TOKEN must not be blank.")
     if token in PLACEHOLDER_SERVICE_TOKENS:
         raise RuntimeError(
@@ -101,7 +135,7 @@ def validate_service_token(token: str) -> None:
 
 def ensure_service_token_configured() -> None:
     """Valida a configuração do token no startup da aplicação."""
-    token = settings.service_token or ""
+    token = _configured_service_token()
     if not token:
         raise RuntimeError("SERVICE_TOKEN is not configured.")
     validate_service_token(token)
@@ -117,7 +151,7 @@ def verify_service_token(
     Comparação em tempo constante para evitar timing attacks. Falha fechada:
     se o token não estiver configurado no ambiente, recusa a requisição.
     """
-    expected = settings.service_token
+    expected = _configured_service_token()
     if not expected:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -132,3 +166,90 @@ def verify_service_token(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid service token",
         )
+
+
+def _unauthorized() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers=AUTH_HEADERS,
+    )
+
+
+def decode_access_token(token: str) -> dict[str, Any]:
+    """Valida assinatura/expiração e exige a claim ``type=access``."""
+    try:
+        claims = jwt.decode(
+            token,
+            JWT_PUBLIC_KEY,
+            algorithms=[JWT_ALGORITHM],
+        )
+    except jwt.PyJWTError as exc:
+        raise _unauthorized() from exc
+
+    if claims.get("type") != ACCESS_TOKEN_TYPE:
+        raise _unauthorized()
+    return claims
+
+
+def _user_from_claims(claims: dict[str, Any], db: Session) -> User:
+    raw_sub = claims.get("sub")
+    if not isinstance(raw_sub, str):
+        raise _unauthorized()
+    try:
+        user_id = UUID(raw_sub)
+    except ValueError as exc:
+        raise _unauthorized() from exc
+
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        raise _unauthorized()
+    return user
+
+
+def get_current_principal(
+    x_service_token: str | None = Header(
+        default=None, alias=SERVICE_TOKEN_HEADER
+    ),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    """Autentica token de serviço interno ou access JWT de usuário.
+
+    Retorna ``None`` para chamadas autenticadas por token de serviço e o
+    ``User`` para JWTs de usuário. Requisição sem credencial válida recebe
+    401; token de serviço não configurado recebe 503 (fail closed).
+    """
+    expected = _configured_service_token()
+
+    if x_service_token is not None:
+        if not expected:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Service token is not configured",
+            )
+        if not secrets.compare_digest(
+            x_service_token.encode("utf-8"), expected.encode("utf-8")
+        ):
+            raise _unauthorized()
+        return None
+
+    if credentials is None or credentials.scheme.lower() != BEARER_SCHEME:
+        raise _unauthorized()
+
+    claims = decode_access_token(credentials.credentials)
+    return _user_from_claims(claims, db)
+
+
+def require_admin(
+    principal: User | None = Depends(get_current_principal),
+) -> User | None:
+    """Exige admin para JWT de usuário; token de serviço interno passa."""
+    if principal is None:
+        return None
+    if not principal.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return principal

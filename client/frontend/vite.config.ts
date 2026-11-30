@@ -10,12 +10,10 @@ export default defineConfig(({ mode }) => {
     plugins: [react()],
     server: {
       proxy: {
+        // O /api usa o access JWT do browser; não injetar token de serviço.
         '/api': {
           target: 'http://localhost:8000',
           changeOrigin: true,
-          headers: {
-            'X-Service-Token': serviceToken,
-          },
         },
         '/ws': {
           target: env.VITE_WS_PROXY_TARGET || 'http://localhost:8000',

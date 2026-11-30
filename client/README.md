@@ -196,7 +196,8 @@ do TimescaleDB e o dashboard é servido por nginx. O container `frontend` fica
 apenas na rede interna (porta `80` exposta); a borda `frontend-tls` publica
 `80` (redirect para HTTPS + webroot do ACME) e `443` (TLS), e encaminha para o
 nginx interno, que mantém os proxies `/api` para `BACKEND_URL` e `/ws` para
-`WS_BACKEND_URL`.
+`WS_BACKEND_URL`. O `/api` encaminha o access JWT do browser; o `/ws` injeta
+`X-Service-Token` server-side para o `telemetry_consumer`.
 
 ```bash
 # a partir de client/

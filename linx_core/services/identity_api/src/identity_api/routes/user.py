@@ -153,7 +153,10 @@ def update_user(
 ):
     password_changed = False
     for key, value in payload.model_dump(exclude_unset=True).items():
-        if key == "password":
+        if key == "role":
+            if value is not None:
+                user.is_admin = value == "admin"
+        elif key == "password":
             if value is not None:
                 user.password_hash = hash_password(value)
                 password_changed = True
