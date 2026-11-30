@@ -37,9 +37,8 @@ Exit code 0 = isolamento verificado; != 0 = vazamento ou falha.
 Pressupostos do modo real (auditar ao rodar contra stack viva):
   - A rota de status da issue #61 (Worker 1) existe em
     GET /api/v1/tenant/{tenant_id}/applications/{app_id}/status e responde
-    {"status": "RUNNING" | "PENDING" | "PROVISIONING" | "ERROR"}; o script
-    faz polling com timeout. Este caminho AINDA NAO esta no develop: o e2e
-    so roda apos a #61 ser mergeada. Ajuste o path se o contrato divergir.
+    {"status": "pending" | "provisioning" | "running" | "error"}; o script
+    faz polling com timeout. Ajuste o path se o contrato divergir.
   - Camada (b) usa AMQP por padrao: o broker RabbitMQ concede ao usuario
     tenant.{appA} apenas configure/write no regex do namespace dele,
     negando o exchange linx.telemetry.{appB} (ACCESS_REFUSED). E o
@@ -68,8 +67,8 @@ from typing import Any, Callable, Protocol
 
 MARKER_A = "ISOLATION_MARKER_A"
 MARKER_B = "ISOLATION_MARKER_B"
-RUNNING = "RUNNING"
-TERMINAL_BAD = {"ERROR", "FAILED"}
+RUNNING = "running"
+TERMINAL_BAD = {"error"}
 
 PASSWORD_LENGTH = 40
 NAMESPACE_PREFIX = "linx.telemetry"
@@ -313,7 +312,7 @@ class HttpControlPlane:
             ),
             f"app_status({app_id})",
         )
-        return str(resp.json().get("status", "UNKNOWN"))
+        return str(resp.json().get("status", "unknown"))
 
     def get_cross_status(self, tenant_id_a: str, app_id_b: str) -> int:
         return self._client.get(
@@ -476,7 +475,7 @@ def wait_running(
         if status in TERMINAL_BAD:
             raise RuntimeError(f"app {app_id} terminou em {status}")
         time.sleep(interval)
-    raise RuntimeError(f"timeout aguardando RUNNING de {app_id}")
+    raise RuntimeError(f"timeout aguardando {RUNNING} de {app_id}")
 
 
 def run_e2e(args: argparse.Namespace, log: Callable[[str], None]) -> IsolationReport:
@@ -606,7 +605,7 @@ class FakeControl:
         self.provisioned.add(app_id)
 
     def app_status(self, tenant_id: str, app_id: str) -> str:
-        return RUNNING if app_id in self.provisioned else "PENDING"
+        return RUNNING if app_id in self.provisioned else "pending"
 
     def get_cross_status(self, tenant_id_a: str, app_id_b: str) -> int:
         app = self.apps[app_id_b]
@@ -657,11 +656,11 @@ def run_dry() -> IsolationReport:
     control.provision(tenant_a["id"], app_a["id"])
     control.provision(tenant_b["id"], app_b["id"])
     report.record(
-        "dry: provisionamento atinge RUNNING",
+        f"dry: provisionamento atinge {RUNNING}",
         (
             None
             if control.app_status(tenant_a["id"], app_a["id"]) == RUNNING
-            else "app A nao chegou a RUNNING"
+            else f"app A nao chegou a {RUNNING}"
         ),
     )
 

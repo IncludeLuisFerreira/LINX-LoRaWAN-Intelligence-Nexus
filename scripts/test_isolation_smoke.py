@@ -59,6 +59,48 @@ def test_uplink_payload_shape() -> None:
     assert body["object"]["marker"] == iso.MARKER_A
 
 
+def test_status_contract_is_lowercase() -> None:
+    assert iso.RUNNING == "running"
+    assert iso.TERMINAL_BAD == {"error"}
+
+
+def test_fake_control_status_is_lowercase() -> None:
+    control = iso.FakeControl()
+    tenant = control.create_tenant("tenant")
+    app = control.create_application(tenant["id"], "app")
+
+    assert control.app_status(tenant["id"], app["id"]) == "pending"
+    control.provision(tenant["id"], app["id"])
+    assert control.app_status(tenant["id"], app["id"]) == "running"
+
+
+def test_wait_running_accepts_lowercase_status() -> None:
+    class Control:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def app_status(self, tenant_id: str, app_id: str) -> str:
+            self.calls += 1
+            return "provisioning" if self.calls == 1 else "running"
+
+    control = Control()
+    iso.wait_running(control, "tenant", "app", timeout=1, interval=0.001)
+    assert control.calls == 2
+
+
+def test_wait_running_stops_on_error_status() -> None:
+    class Control:
+        def app_status(self, tenant_id: str, app_id: str) -> str:
+            return "error"
+
+    try:
+        iso.wait_running(Control(), "tenant", "app", timeout=1, interval=0.001)
+    except RuntimeError as exc:
+        assert "error" in str(exc)
+    else:
+        raise AssertionError("wait_running deveria parar em status error")
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for fn in tests:
