@@ -497,6 +497,7 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `PROVISIONER_GRPC_TIMEOUT_SECONDS` | `identity_api`, `jobs_worker` | `10`                           | Timeout das chamadas `ProvisionApplication`/`DeprovisionApplication`. |
 | `SERVICE_TOKEN`          | `identity_api`, `docker_provisioner` | `openssl rand -hex 32`           | Token do header `X-Service-Token` (REST) e injetado no container do tenant. |
 | `PROVISIONER_SERVICE_TOKEN` | `identity_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e nunca injetado no tenant. |
+| `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent`. |
 | `DOCKER_GID`             | `docker_provisioner`       | `990`                                      | GID do grupo dono de `/var/run/docker.sock`.                     |
 | `PROVISION_IMAGE`        | `docker_provisioner`       | `linx-tenant-app:latest`                   | Imagem provisionada por aplicação.                               |
 | `PROVISION_PORT_MIN` / `PROVISION_PORT_MAX` | `docker_provisioner` | `8100` / `9100`                    | Range de portas publicado no host.                               |

@@ -1,6 +1,14 @@
 import secrets
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
+import jwt
 from argon2 import PasswordHasher
+from argon2.exceptions import (
+    Argon2Error,
+    InvalidHashError,
+    UnsupportedParametersError,
+)
 from fastapi import Header, HTTPException, status
 
 # Fonte de verdade do segredo. `create_app()` lê identity_settings.environment,
@@ -8,19 +16,68 @@ from fastapi import Header, HTTPException, status
 # (IdentitySettings herda de Settings), mas ambas resolvem do mesmo ambiente.
 # Ao mudar a origem do token, ajuste as duas pontas.
 from linx_shared.core.config import settings
+from linx_shared.models.user import User
+
+from identity_api.config import settings as identity_settings
 
 SERVICE_TOKEN_HEADER = "X-Service-Token"
+JWT_ALGORITHM = "RS256"
+ACCESS_TOKEN_TYPE = "access"
+REFRESH_TOKEN_TYPE = "refresh"
+ACCESS_TOKEN_TTL = timedelta(minutes=15)
+REFRESH_TOKEN_TTL = timedelta(days=7)
 MIN_SERVICE_TOKEN_LENGTH = 32
 PLACEHOLDER_SERVICE_TOKENS = frozenset(
     {"changeme", "change-me", "change-me-in-production"}
 )
 
 password_hasher = PasswordHasher()
+DUMMY_PASSWORD_HASH = password_hasher.hash(secrets.token_urlsafe(32))
 
 
 def hash_password(password: str) -> str:
     """Gera o hash argon2id de uma senha em texto puro."""
     return password_hasher.hash(password)
+
+
+def verify_password(password: str, password_hash: str) -> bool:
+    """Verifica a senha contra um hash argon2id, sem vazar erros de hash."""
+    try:
+        return password_hasher.verify(password_hash, password)
+    except (Argon2Error, InvalidHashError, UnsupportedParametersError):
+        return False
+
+
+def _encode_token(claims: dict, ttl: timedelta) -> str:
+    now = int(datetime.now(timezone.utc).timestamp())
+    return jwt.encode(
+        {**claims, "iat": now, "exp": now + int(ttl.total_seconds())},
+        identity_settings.jwt_private_key,
+        algorithm=JWT_ALGORITHM,
+    )
+
+
+def create_access_token(user: User) -> str:
+    return _encode_token(
+        {
+            "sub": str(user.id),
+            "email": user.email,
+            "is_admin": user.is_admin,
+            "type": ACCESS_TOKEN_TYPE,
+        },
+        ACCESS_TOKEN_TTL,
+    )
+
+
+def create_refresh_token(user: User) -> str:
+    return _encode_token(
+        {
+            "sub": str(user.id),
+            "type": REFRESH_TOKEN_TYPE,
+            "jti": str(uuid4()),
+        },
+        REFRESH_TOKEN_TTL,
+    )
 
 
 def validate_service_token(token: str) -> None:

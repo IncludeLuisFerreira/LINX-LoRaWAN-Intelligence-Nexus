@@ -2,6 +2,8 @@ import os
 from collections.abc import Generator
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 # Credenciais obrigatórias para o startup dos testes. Os defaults inseguros
 # foram removidos do código (#210); aqui as envs são fornecidas antes de
@@ -16,6 +18,18 @@ os.environ.setdefault(
 )
 os.environ.setdefault("RABBITMQ_ADMIN_PASSWORD", "ci-rabbit-admin-pass")
 os.environ.setdefault("RABBITMQ_TENANT_SECRET", "ci-rabbit-tenant-secret")
+
+
+def _generate_jwt_private_key() -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
+
+
+os.environ["JWT_PRIVATE_KEY"] = _generate_jwt_private_key()
 
 
 @pytest.fixture(autouse=True)

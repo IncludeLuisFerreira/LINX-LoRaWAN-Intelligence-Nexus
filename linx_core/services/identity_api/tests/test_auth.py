@@ -1,0 +1,352 @@
+from collections.abc import Generator
+from uuid import UUID
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from fastapi.testclient import TestClient
+from linx_shared.db.base import engine, get_db
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Session
+
+from identity_api.config import settings
+from identity_api.main import app
+from tests.auth import AUTH
+
+client = TestClient(app)
+
+LOGIN_URL = "/api/v1/auth/login"
+TOKEN_URL = "/api/v1/auth/token"
+INVALID = {"detail": "Invalid email or password"}
+
+
+@pytest.fixture(autouse=True)
+def db_connection() -> Generator[Connection, None, None]:
+    """Isola cada teste em uma transação revertida ao final."""
+    connection = engine.connect()
+    transaction = connection.begin()
+
+    def override_get_db() -> Generator[Session, None, None]:
+        session = Session(
+            bind=connection,
+            join_transaction_mode="create_savepoint",
+        )
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    yield connection
+    app.dependency_overrides.pop(get_db, None)
+    transaction.rollback()
+    connection.close()
+
+
+def _public_key() -> str:
+    key = serialization.load_pem_private_key(
+        settings.jwt_private_key.encode(), password=None
+    )
+    return (
+        key.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+
+
+def _claims(token: str) -> dict:
+    return jwt.decode(token, _public_key(), algorithms=["RS256"])
+
+
+def _create_user(
+    email: str = "user@example.com",
+    password: str = "secret12345",
+    active: bool = True,
+) -> dict:
+    response = client.post(
+        "/api/v1/user",
+        json={"email": email, "password": password},
+        headers=AUTH,
+    )
+    assert response.status_code == 201
+    if not active:
+        user_id = response.json()["id"]
+        response = client.patch(
+            f"/api/v1/user/{user_id}",
+            json={"is_active": False},
+            headers=AUTH,
+        )
+        assert response.status_code == 200
+    return response.json()
+
+
+def test_login_json_returns_access_and_sets_refresh_cookie():
+    user = _create_user()
+    response = client.post(
+        LOGIN_URL,
+        json={"email": user["email"], "password": "secret12345"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["token_type"] == "bearer"
+    assert body["expires_in"] == 900
+    assert "refresh_token" not in body
+
+    access = _claims(body["access_token"])
+    assert access["sub"] == user["id"]
+    assert access["email"] == "user@example.com"
+    assert access["is_admin"] is False
+    assert access["type"] == "access"
+    assert access["exp"] - access["iat"] == 900
+
+    refresh = _claims(response.cookies["refresh_token"])
+    assert refresh["sub"] == user["id"]
+    assert refresh["type"] == "refresh"
+    assert refresh["exp"] - refresh["iat"] == 604800
+    assert UUID(refresh["jti"]).version == 4
+
+    set_cookie = response.headers["set-cookie"].lower()
+    assert "httponly" in set_cookie
+    assert "samesite=lax" in set_cookie
+    assert "path=/api/v1/auth" in set_cookie
+    assert "max-age=604800" in set_cookie
+    assert "secure" not in set_cookie
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
+
+
+def test_login_json_does_not_require_service_token():
+    _create_user()
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 200
+
+
+def test_login_json_wrong_password_returns_401_without_cookie():
+    _create_user()
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "wrong"},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert "set-cookie" not in response.headers
+
+
+def test_login_json_unknown_email_returns_401():
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "nobody@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+
+
+def test_login_json_inactive_user_returns_401():
+    _create_user(active=False)
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+
+
+def test_login_json_is_case_insensitive():
+    _create_user(email="user@example.com")
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "  USER@EXAMPLE.COM ", "password": "secret12345"},
+    )
+    assert response.status_code == 200
+
+
+def test_login_json_strips_whitespace_from_email():
+    _create_user(email="user@example.com", password="secret12345")
+    response = client.post(
+        LOGIN_URL,
+        json={"email": " user@example.com ", "password": "secret12345"},
+    )
+    assert response.status_code == 200
+
+
+def test_login_json_preserves_password_whitespace():
+    _create_user(email="spaces@example.com", password=" secret12345 ")
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "spaces@example.com", "password": " secret12345 "},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "spaces@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 401
+
+
+def test_login_json_rejects_invalid_payload():
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "not-an-email", "password": ""},
+    )
+    assert response.status_code == 422
+
+
+def test_login_json_rejects_malformed_json():
+    response = client.post(
+        LOGIN_URL,
+        content='{"email":',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+
+
+def test_login_json_rejects_password_over_128_chars():
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "x" * 129},
+    )
+    assert response.status_code == 422
+
+
+def test_refresh_cookie_is_secure_in_production(monkeypatch):
+    from identity_api.config import settings as identity_settings
+
+    monkeypatch.setattr(identity_settings, "environment", "production")
+    _create_user()
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "secret12345"},
+    )
+    assert "secure" in response.headers["set-cookie"].lower()
+
+
+def test_refresh_jti_is_unique_across_logins():
+    _create_user()
+    first = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "secret12345"},
+    )
+    second = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "secret12345"},
+    )
+    assert (
+        _claims(first.cookies["refresh_token"])["jti"]
+        != _claims(second.cookies["refresh_token"])["jti"]
+    )
+
+
+def test_token_form_returns_same_contract():
+    _create_user()
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "user@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 200
+    assert response.json()["token_type"] == "bearer"
+    assert response.json()["expires_in"] == 900
+    assert "refresh_token" not in response.json()
+    assert "refresh_token" in response.cookies
+    assert (
+        jwt.get_unverified_header(response.json()["access_token"])["alg"]
+        == "RS256"
+    )
+    assert (
+        jwt.get_unverified_header(response.cookies["refresh_token"])["alg"]
+        == "RS256"
+    )
+
+
+def test_token_form_wrong_password_returns_401():
+    _create_user()
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "user@example.com", "password": "wrong"},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert "set-cookie" not in response.headers
+
+
+def test_token_form_unknown_email_returns_401():
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "nobody@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+
+
+def test_token_form_inactive_user_returns_401():
+    _create_user(active=False)
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "user@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+
+
+def test_token_form_preserves_password_whitespace():
+    _create_user(email="spaces@example.com", password=" secret12345 ")
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "spaces@example.com", "password": " secret12345 "},
+    )
+    assert response.status_code == 200
+
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "spaces@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 401
+
+
+def test_token_form_empty_password_returns_422():
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "user@example.com", "password": ""},
+    )
+    assert response.status_code == 422
+
+
+def test_token_form_password_over_128_returns_401():
+    _create_user()
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "user@example.com", "password": "x" * 129},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+
+
+def test_token_form_missing_fields_returns_422():
+    response = client.post(TOKEN_URL, data={})
+    assert response.status_code == 422
+
+
+def test_token_form_malformed_email_returns_401():
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "not-an-email", "password": "secret12345"},
+    )
+    assert response.status_code == 401
+    assert response.json() == INVALID
+
+
+def test_token_form_is_case_insensitive():
+    _create_user()
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "  USER@EXAMPLE.COM ", "password": "secret12345"},
+    )
+    assert response.status_code == 200

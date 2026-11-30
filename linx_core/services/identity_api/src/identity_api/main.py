@@ -13,6 +13,7 @@ from identity_api.routes.application import router as application_router
 from identity_api.routes.application_status import (
     router as application_status_router,
 )
+from identity_api.routes.auth import router as auth_router
 from identity_api.routes.device_profile import router as device_profile_router
 from identity_api.routes.devices import router as devices_router
 from identity_api.routes.jobs import router as jobs_router
@@ -66,6 +67,8 @@ def create_app() -> FastAPI:
             "db": db_ok,
         }
 
+    # Login é público: o usuário ainda não possui token de serviço nem JWT.
+    application.include_router(auth_router)
     application.include_router(router, dependencies=auth)
     application.include_router(application_router, dependencies=auth)
     application.include_router(application_status_router, dependencies=auth)

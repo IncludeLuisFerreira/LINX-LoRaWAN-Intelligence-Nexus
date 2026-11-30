@@ -85,6 +85,21 @@ def test_openapi_list_endpoints_expose_pagination():
         assert {"skip", "limit"} <= parameters
 
 
+def test_openapi_exposes_auth_routes():
+    paths = _openapi()["paths"]
+    login = paths["/api/v1/auth/login"]["post"]
+    token = paths["/api/v1/auth/token"]["post"]
+
+    assert "application/json" in login["requestBody"]["content"]
+    assert (
+        "application/x-www-form-urlencoded" in token["requestBody"]["content"]
+    )
+    for operation in (login, token):
+        assert "X-Service-Token" not in {
+            parameter["name"] for parameter in operation.get("parameters", [])
+        }
+
+
 def test_openapi_stub_file_matches_live_spec():
     stub = json.loads(STUB_PATH.read_text())
 
