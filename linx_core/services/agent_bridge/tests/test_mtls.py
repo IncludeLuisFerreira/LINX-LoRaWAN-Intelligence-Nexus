@@ -2,6 +2,8 @@
 
 import logging
 import shutil
+import socket
+import ssl
 import subprocess
 from collections.abc import Generator
 from concurrent import futures
@@ -221,6 +223,27 @@ def test_client_with_valid_cert_is_accepted_and_logged(
         "Handshake mTLS confirmado" in message and CLIENT_CN in message
         for message in messages
     )
+
+
+def test_tls13_is_negotiated(mtls_server, certs):
+    """O handshake mTLS default precisa fechar em TLS 1.3.
+
+    O grpcio Python não expõe versão mínima/máxima de TLS; este teste
+    caracteriza o default e falha se o servidor deixar de negociar 1.3.
+    """
+    _, port = mtls_server
+    context = ssl.create_default_context(cafile=str(certs["ca"]))
+    context.load_cert_chain(
+        certfile=str(certs["client_cert"]),
+        keyfile=str(certs["client_key"]),
+    )
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.maximum_version = ssl.TLSVersion.TLSv1_3
+    context.set_alpn_protocols(["h2"])
+
+    with socket.create_connection(("localhost", port), timeout=10) as raw:
+        with context.wrap_socket(raw, server_hostname="localhost") as tls:
+            assert tls.version() == "TLSv1.3"
 
 
 def test_client_without_cert_is_rejected(mtls_server, certs, caplog):

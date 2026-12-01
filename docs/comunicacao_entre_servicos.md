@@ -255,6 +255,12 @@ certificate_chain=client.crt, private_key=client.key)`. Um cliente sem
 certificado válido é rejeitado no handshake — antes mesmo da validação do
 `AGENT_SERVICE_TOKEN`, que continua como segunda camada.
 
+O handshake negocia **TLS 1.3** por default. O `grpcio` Python 1.84 não expõe
+versão mínima/máxima de TLS, então um cliente que ofereça apenas TLS 1.2 ainda
+é aceito; desligar 1.2 no gRPC depende da API upstream
+([`grpc/grpc#43045`](https://github.com/grpc/grpc/pull/43045)). A borda HTTPS do
+dashboard é TLS 1.3-only (#78).
+
 Os certificados são gerados por `scripts/gen-grpc-certs.sh` e ficam em
 `certs/grpc/` (ignorados pelo Git). A chave da CA (`certs/grpc/ca/ca.key`) fica
 no host e **nunca** é montada em container — apenas a CA pública e o par de cada
