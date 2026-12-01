@@ -21,10 +21,14 @@ import threading
 import time
 from datetime import datetime, timezone
 from typing import Any, Iterator
+from urllib.parse import quote
 
 import httpx
+import jwt
 import pika
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from websockets.sync.client import connect as ws_connect
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +43,26 @@ BOOTSTRAP_NETWORK = os.path.join(ROOT, "scripts", "bootstrap-network.sh")
 GEN_MOSQUITTO_CERTS = os.path.join(
     ROOT, "infra", "scripts", "gen-mosquitto-certs.sh"
 )
+
+# Chave RSA efêmera (#325): a suíte assina tickets `type=ws` e injeta a pública
+# no telemetry_consumer via compose. Nada é escrito em disco nem commitado.
+_PRIVATE_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PRIVATE_KEY_PEM = _PRIVATE_KEY.private_bytes(
+    encoding=serialization.Encoding.PEM,
+    format=serialization.PrivateFormat.PKCS8,
+    encryption_algorithm=serialization.NoEncryption(),
+).decode("utf-8")
+PUBLIC_KEY_PEM = (
+    _PRIVATE_KEY.public_key()
+    .public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    .decode("utf-8")
+)
+# O compose interpola esta variável do processo; linha única evita problema
+# com PEM multilinha. O ConsumerSettings normaliza "\n" para quebra real.
+os.environ["JWT_PUBLIC_KEY"] = PUBLIC_KEY_PEM.replace("\n", "\\n")
 
 PROJECT = "lynx-integration"
 INFRA_PROJECT = "lynx-integration-infra"
@@ -538,17 +562,33 @@ def mqtt_publish_delivered() -> Any:
     return _delivered
 
 
+def _ws_ticket(app_id: str, ttl_seconds: int = 60) -> str:
+    """Assina ticket efêmero `type=ws` para o WebSocket de telemetria."""
+    now = int(time.time())
+    return jwt.encode(
+        {
+            "sub": "integration-user",
+            "type": "ws",
+            "app_id": app_id,
+            "iat": now,
+            "exp": now + ttl_seconds,
+        },
+        PRIVATE_KEY_PEM,
+        algorithm="RS256",
+    )
+
+
 @pytest.fixture
 def ws_open() -> Any:
-    """Abre uma conexão WS (context manager) para medir latência."""
+    """Abre uma conexão WS autenticada com ticket efêmero."""
 
     def _open(timeout: float = 10.0) -> Any:
-        url = f"{CONSUMER_HTTP.replace('http', 'ws')}/ws/telemetry/{APP_ID}"
-        return ws_connect(
-            url,
-            additional_headers={"X-Service-Token": SERVICE_TOKEN},
-            open_timeout=timeout,
+        ticket = quote(_ws_ticket(APP_ID), safe="")
+        url = (
+            f"{CONSUMER_HTTP.replace('http', 'ws')}"
+            f"/ws/telemetry/{APP_ID}?ticket={ticket}"
         )
+        return ws_connect(url, open_timeout=timeout)
 
     return _open
 
