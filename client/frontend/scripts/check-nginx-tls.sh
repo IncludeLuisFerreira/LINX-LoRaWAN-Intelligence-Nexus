@@ -45,6 +45,14 @@ assert_contains 'proxy_set_header X-Forwarded-Proto https;'
 assert_contains 'map $http_upgrade $connection_upgrade'
 assert_contains 'map $uri $access_loggable {'
 assert_contains '~^/ws/ 0;'
+if ! grep -Eq '^[[:space:]]*ssl_protocols[[:space:]]+TLSv1\.3;[[:space:]]*$' "$CONFIG"; then
+  echo "FALHA: nginx-tls.conf não força somente TLSv1.3." >&2
+  exit 1
+fi
+if grep -q 'TLSv1.2' "$CONFIG"; then
+  echo "FALHA: nginx-tls.conf ainda aceita TLSv1.2." >&2
+  exit 1
+fi
 log_lines="$(grep -cF 'access_log /var/log/nginx/access.log combined if=$access_loggable;' "$CONFIG" || true)"
 if [ "$log_lines" -ne 2 ]; then
   echo "FALHA: access log do /ws não está suprimido nos dois servers." >&2
@@ -66,7 +74,12 @@ command -v docker >/dev/null 2>&1 || {
 }
 
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT INT TERM
+CONTAINER="nginx-tls-check-$$"
+cleanup() {
+  docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT INT TERM
 
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
   -subj "/CN=nginx-tls-check" \
@@ -83,3 +96,53 @@ else
   echo "FALHA: 'nginx -t' reprovou o config da borda TLS." >&2
   exit 1
 fi
+
+echo "Subindo nginx efêmero para validar o handshake TLS..."
+if ! docker run -d --rm --name "$CONTAINER" \
+  -p "127.0.0.1::443" \
+  -v "$CONFIG:/etc/nginx/conf.d/default.conf:ro" \
+  -v "$TMP:/etc/nginx/certs:ro" \
+  "$IMAGE" >/dev/null; then
+  echo "FALHA: não foi possível subir o nginx efêmero." >&2
+  exit 1
+fi
+
+PORT="$(docker port "$CONTAINER" 443/tcp | head -n1 | sed 's/.*://')"
+if [ -z "$PORT" ]; then
+  echo "FALHA: porta publicada do nginx efêmero não encontrada." >&2
+  exit 1
+fi
+
+TLS13_OUT=""
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+  TLS13_OUT="$(timeout 5 openssl s_client \
+    -connect "127.0.0.1:$PORT" \
+    -servername localhost \
+    -tls1_3 \
+    -brief \
+    -no_ign_eof </dev/null 2>&1 || true)"
+  if printf '%s\n' "$TLS13_OUT" | grep -q 'Protocol version: TLSv1.3'; then
+    break
+  fi
+  attempt=$((attempt + 1))
+  sleep 0.5
+done
+
+if ! printf '%s\n' "$TLS13_OUT" | grep -q 'Protocol version: TLSv1.3'; then
+  echo "FALHA: handshake TLS 1.3 não concluiu na borda." >&2
+  printf '%s\n' "$TLS13_OUT" >&2
+  exit 1
+fi
+
+if timeout 5 openssl s_client \
+  -connect "127.0.0.1:$PORT" \
+  -servername localhost \
+  -tls1_2 \
+  -brief \
+  -no_ign_eof </dev/null >/dev/null 2>&1; then
+  echo "FALHA: a borda aceitou handshake TLS 1.2." >&2
+  exit 1
+fi
+
+echo "OK: TLS 1.3 aceito; TLS 1.2 rejeitado."
