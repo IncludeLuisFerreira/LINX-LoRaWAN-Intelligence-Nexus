@@ -503,11 +503,15 @@ Resposta esperada (`200`):
 
 > **`app_key` em repouso (#85):** gere `APP_KEY_ENCRYPTION_KEY` com
 > `openssl rand -base64 32`. O `identity_api` grava em `devices.app_key` um
-> blob AES-256-GCM versionado e a migration faz o backfill dos dispositivos
-> antigos; sem a chave, migrar um banco com dispositivos falha de forma
-> explícita. Perder a chave torna os `app_key` irrecuperáveis, então guarde-a
-> no backup de segredos. No Kubernetes, use o Secret dedicado
-> `linx-app-key-secret` (injetado no migration e no container principal).
+> blob AES-256-GCM versionado (formato v2: versão + key-id de 4 bytes +
+> nonce + ciphertext/tag; blobs v1 sem key-id continuam legíveis) e a
+> migration faz o backfill dos dispositivos antigos; sem a chave, migrar um
+> banco com dispositivos falha de forma explícita. O key-id identifica a
+> chave que gerou cada blob, mas trocar a chave exige reencriptar as linhas
+> existentes: guarde a chave atual até concluir a rotação. Perder a chave
+> torna os `app_key` irrecuperáveis, então guarde-a no backup de segredos. No
+> Kubernetes, use o Secret dedicado `linx-app-key-secret` (injetado no
+> migration e no container principal).
 
 > **Segurança (mTLS, #82):** o gRPC entre `client_agent` e `agent_bridge` exige
 > certificado de cliente assinado pela CA configurada em `GRPC_CA_CERT_PATH`

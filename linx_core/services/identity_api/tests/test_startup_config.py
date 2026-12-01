@@ -70,6 +70,42 @@ def test_startup_accepts_legacy_encryption_key_name(monkeypatch):
     assert settings.app_key_encryption_key_bytes == b"\x22" * 32
 
 
+def test_startup_reads_legacy_encryption_key_from_dotenv(
+    monkeypatch, tmp_path
+):
+    _valid_env(monkeypatch)
+    monkeypatch.delenv("APP_KEY_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
+    env_file = tmp_path / "identity_api.env"
+    env_file.write_text(
+        f"ENCRYPTION_KEY={_VALID_ENCRYPTION_KEY}\n", encoding="utf-8"
+    )
+
+    settings = IdentitySettings(_env_file=env_file)
+
+    assert settings.encryption_key == _VALID_ENCRYPTION_KEY
+    assert settings.app_key_encryption_key == _VALID_ENCRYPTION_KEY
+    assert settings.app_key_encryption_key_bytes == b"\x22" * 32
+
+
+def test_startup_reads_app_key_encryption_key_from_dotenv(
+    monkeypatch, tmp_path
+):
+    _valid_env(monkeypatch)
+    monkeypatch.delenv("APP_KEY_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
+    env_file = tmp_path / "identity_api.env"
+    env_file.write_text(
+        f"APP_KEY_ENCRYPTION_KEY={_VALID_ENCRYPTION_KEY}\n",
+        encoding="utf-8",
+    )
+
+    settings = IdentitySettings(_env_file=env_file)
+
+    assert settings.app_key_encryption_key == _VALID_ENCRYPTION_KEY
+    assert settings.app_key_encryption_key_bytes == b"\x22" * 32
+
+
 def test_startup_rejects_missing_app_key_encryption_key(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.delenv("APP_KEY_ENCRYPTION_KEY", raising=False)

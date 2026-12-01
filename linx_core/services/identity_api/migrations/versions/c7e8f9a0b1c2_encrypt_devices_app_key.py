@@ -54,14 +54,19 @@ def upgrade() -> None:
     if rows:
         key = _encryption_key()
         for row in rows:
-            encrypted = encrypt_app_key(row.app_key, key)
-            bind.execute(
-                sa.text(
-                    "UPDATE devices SET app_key_encrypted = :blob "
-                    "WHERE id = :device_id"
-                ),
-                {"blob": encrypted, "device_id": row.id},
-            )
+            try:
+                encrypted = encrypt_app_key(row.app_key, key)
+                bind.execute(
+                    sa.text(
+                        "UPDATE devices SET app_key_encrypted = :blob "
+                        "WHERE id = :device_id"
+                    ),
+                    {"blob": encrypted, "device_id": row.id},
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    f"failed to encrypt app_key (device {row.id}): {exc}"
+                ) from exc
 
     op.drop_column("devices", "app_key")
     op.alter_column(
@@ -89,14 +94,19 @@ def downgrade() -> None:
     if rows:
         key = _encryption_key()
         for row in rows:
-            plaintext = decrypt_app_key(row.app_key, key)
-            bind.execute(
-                sa.text(
-                    "UPDATE devices SET app_key_plaintext = :plaintext "
-                    "WHERE id = :device_id"
-                ),
-                {"plaintext": plaintext, "device_id": row.id},
-            )
+            try:
+                plaintext = decrypt_app_key(row.app_key, key)
+                bind.execute(
+                    sa.text(
+                        "UPDATE devices SET app_key_plaintext = :plaintext "
+                        "WHERE id = :device_id"
+                    ),
+                    {"plaintext": plaintext, "device_id": row.id},
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    f"failed to decrypt app_key (device {row.id}): {exc}"
+                ) from exc
 
     op.drop_column("devices", "app_key")
     op.alter_column(

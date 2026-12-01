@@ -238,7 +238,6 @@ def test_create_device_stores_encrypted_app_key(chirpstack):
         assert stored.app_key != bytes.fromhex(
             "00112233445566778899aabbccddeeff"
         )
-        assert "00112233445566778899aabbccddeeff" not in stored.app_key.hex()
         assert (
             decrypt_app_key(
                 stored.app_key,

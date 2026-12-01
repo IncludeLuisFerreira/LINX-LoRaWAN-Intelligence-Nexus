@@ -1,5 +1,3 @@
-import os
-
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from linx_shared.core.config import (
@@ -11,7 +9,6 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 from identity_api.crypto import (
     APP_KEY_ENCRYPTION_KEY_ENV,
-    LEGACY_ENCRYPTION_KEY_ENV,
     AppKeyCryptoError,
     load_app_key_encryption_key,
 )
@@ -20,6 +17,10 @@ from identity_api.crypto import (
 class IdentitySettings(Settings):
     environment: str = "development"
     jwt_private_key: str = Field(default="", repr=False)
+    # Nome legado citado na issue #85. Declarado como campo (e não lido de
+    # `os.environ` no validador) para que valores vindos de dotenv/.env sejam
+    # honrados. O nome canônico continua sendo APP_KEY_ENCRYPTION_KEY.
+    encryption_key: str = Field(default="", repr=False)
     app_key_encryption_key: str = Field(default="", repr=False)
 
     chirpstack_host: str = "localhost:8080"
@@ -63,12 +64,17 @@ class IdentitySettings(Settings):
 
     @field_validator("app_key_encryption_key", mode="before")
     @classmethod
-    def _validate_app_key_encryption_key(cls, value: object) -> str:
+    def _validate_app_key_encryption_key(
+        cls, value: object, info: ValidationInfo
+    ) -> str:
         raw = value if isinstance(value, str) else ""
         if not raw.strip():
             # Compatibilidade com o nome citado na issue #85; o ADR 0001
-            # define APP_KEY_ENCRYPTION_KEY como o nome canônico.
-            raw = os.environ.get(LEGACY_ENCRYPTION_KEY_ENV, "")
+            # define APP_KEY_ENCRYPTION_KEY como o nome canônico. Lê o campo
+            # `encryption_key` (declarado acima) em vez de `os.environ` para
+            # respeitar valores carregados de dotenv/.env.
+            legacy = info.data.get("encryption_key", "")
+            raw = legacy if isinstance(legacy, str) else ""
         normalized = require_secret(APP_KEY_ENCRYPTION_KEY_ENV, raw)
         try:
             load_app_key_encryption_key(normalized)
