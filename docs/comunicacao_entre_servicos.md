@@ -450,6 +450,14 @@ primeiro ponto de comunicação de um cliente com a plataforma.
 | `PATCH`  | `/api/v1/tenant/{id}/applications/{app_id}`           | Atualiza application.                |
 | `DELETE` | `/api/v1/tenant/{id}/applications/{app_id}`           | Remove application (`204`).          |
 
+A autenticação é dupla: o browser envia `Authorization: Bearer <access JWT>`
+(emitido por `/api/v1/auth/login` ou `/api/v1/auth/token`); chamadas
+serviço-a-serviço usam `X-Service-Token`. As rotas `/api/v1/user` exigem
+`is_admin`. O nginx do dashboard **não** injeta token de serviço nem no `/api`
+nem no `/ws`: o WebSocket usa um ticket efêmero (`type=ws`, 60s) obtido em
+`POST /api/v1/auth/ws-ticket` e validado pelo `telemetry_consumer` com
+`JWT_PUBLIC_KEY`.
+
 O `id` e o `app_id` são `UUID` v4 gerados pelo banco. O `app_id` criado aqui é o mesmo
 `APP_ID` usado pelo `telemetry_consumer` (fila/binding) e pelo `client_agent` para
 resolver a configuração via gRPC.
@@ -495,9 +503,11 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `DATABASE_URL`           | `agent_bridge`, `identity_api` | `postgresql+psycopg://...@db:5432/linx` | Banco do plano de controle.                                      |
 | `PROVISIONER_GRPC_HOST`  | `identity_api`, `jobs_worker` | `docker_provisioner:50052` (vazio desabilita o deprovisionamento) | Endereço gRPC do provisioner.                |
 | `PROVISIONER_GRPC_TIMEOUT_SECONDS` | `identity_api`, `jobs_worker` | `10`                           | Timeout das chamadas `ProvisionApplication`/`DeprovisionApplication`. |
-| `SERVICE_TOKEN`          | `identity_api`, `docker_provisioner` | `openssl rand -hex 32`           | Token do header `X-Service-Token` (REST) e injetado no container do tenant. |
-| `PROVISIONER_SERVICE_TOKEN` | `identity_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e nunca injetado no tenant. |
-| `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent`. |
+| `SERVICE_TOKEN`          | `identity_api` | `openssl rand -hex 32` | Token interno do header `X-Service-Token` do plano de controle. Não é compartilhado com tenants nem com o stack `client`. |
+| `TELEMETRY_SERVICE_TOKEN` | `telemetry_consumer` | `openssl rand -hex 32` | Token do REST interno de telemetria; valor distinto do `SERVICE_TOKEN` do plano de controle. |
+| `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN` e `PROVISIONER_SERVICE_TOKEN`. Não abre o plano de controle. |
+| `PROVISIONER_SERVICE_TOKEN` | `identity_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `TENANT_SERVICE_TOKEN`, nunca injetado no tenant. |
+| `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent` e no `telemetry_consumer`. |
 | `DOCKER_GID`             | `docker_provisioner`       | `990`                                      | GID do grupo dono de `/var/run/docker.sock`.                     |
 | `PROVISION_IMAGE`        | `docker_provisioner`       | `linx-tenant-app:latest`                   | Imagem provisionada por aplicação.                               |
 | `PROVISION_PORT_MIN` / `PROVISION_PORT_MAX` | `docker_provisioner` | `8100` / `9100`                    | Range de portas publicado no host.                               |

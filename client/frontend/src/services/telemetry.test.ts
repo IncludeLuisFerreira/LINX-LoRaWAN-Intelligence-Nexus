@@ -6,6 +6,7 @@ import {
   buildSeries,
   mergeSeries,
   buildTelemetrySocketUrl,
+  fetchWsTicket,
   parseTelemetryMessage,
   appendItem,
   capItems,
@@ -21,7 +22,7 @@ vi.mock('./api', () => ({
   },
 }));
 
-const mocked = api as unknown as Record<'get', Mock>;
+const mocked = api as unknown as Record<'get' | 'post', Mock>;
 
 const item = (
   time: string,
@@ -173,6 +174,29 @@ describe('buildTelemetrySocketUrl', () => {
     expect(buildTelemetrySocketUrl('app-3')).toBe(
       'ws://localhost:5173/ws/telemetry/app-3',
     );
+  });
+
+  it('appends the ticket as a query parameter', () => {
+    vi.stubEnv('VITE_WS_URL', 'wss://ws.example.com');
+    expect(buildTelemetrySocketUrl('app-1', 'a+b/c')).toBe(
+      'wss://ws.example.com/ws/telemetry/app-1?ticket=a%2Bb%2Fc',
+    );
+  });
+});
+
+describe('fetchWsTicket', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('requests a ticket for the selected app', async () => {
+    mocked.post.mockResolvedValue({
+      data: { ticket: 'ticket-1', expires_in: 60 },
+    });
+
+    await expect(fetchWsTicket('app-1')).resolves.toBe('ticket-1');
+
+    expect(mocked.post).toHaveBeenCalledWith('/auth/ws-ticket', {
+      app_id: 'app-1',
+    });
   });
 });
 

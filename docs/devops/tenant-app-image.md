@@ -137,13 +137,13 @@ docker run -d --rm --name tenant-app-check -p 18080:8000 \
   -e APP_ID=check-app \
   -e MQTT_TOPIC='application/check-app/device/+/event/up' \
   -e DB_PASSWORD=check-db-password \
-  -e SERVICE_TOKEN=check-service-token-0123456789abcdef \
+  -e TENANT_SERVICE_TOKEN=check-tenant-token-0123456789abcdef \
   includeluisferreira/linx-tenant-app:latest
 
 curl -fsS http://localhost:18080/health
 # {"status":"ok","app_id":"check-app"}
 
-curl -fsS -H 'X-Service-Token: check-service-token-0123456789abcdef' \
+curl -fsS -H 'X-Service-Token: check-tenant-token-0123456789abcdef' \
   http://localhost:18080/info
 # {"app_id":"check-app","mqtt_topic":"...","db_password_configured":true}
 

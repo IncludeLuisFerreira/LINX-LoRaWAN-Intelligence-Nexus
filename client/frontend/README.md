@@ -227,10 +227,10 @@ recebido ao gráfico em ≤ 2s, sem refresh. A conexão é fechada no unmount ou
 troca de aplicação, e eventos de outro app/device são ignorados.
 
 Em desenvolvimento, o dev server faz proxy de `/ws` para
-`VITE_WS_PROXY_TARGET` e injeta `X-Service-Token: $DEV_SERVICE_TOKEN` no
-handshake, porque o browser não consegue enviar headers em conexões WebSocket.
-Com `VITE_ENABLE_MOCKS=true`, o MSW ativa um mock de WebSocket que emite
-eventos a cada 2s.
+`VITE_WS_PROXY_TARGET`. O browser pede um ticket efêmero ao `identity_api`
+(`POST /auth/ws-ticket`) e o envia como `?ticket=` no handshake; o
+`telemetry_consumer` valida o JWT `type=ws`. Com `VITE_ENABLE_MOCKS=true`, o
+MSW ativa um mock de WebSocket que emite eventos a cada 2s.
 
 ### Fallback de polling (WebSocket offline)
 
@@ -269,9 +269,11 @@ andamento. Para aplicações com muitos sensores, um endpoint de telemetria em
 lote seria necessário.
 
 Limitação de infraestrutura: o `telemetry_consumer` responde apenas pela
-aplicação configurada no seu `APP_ID` e exige `X-Service-Token` injetado pelo
-proxy. Até o roteamento por aplicação das issues de provisionamento estar
-completo, devices de outra aplicação podem aparecer sempre offline.
+aplicação configurada no seu `APP_ID` e exige o `X-Service-Token` do serviço de
+telemetria. O nginx do dashboard **não** injeta esse token no `/api`; o
+roteamento/backend que atende o polling precisa apresentá-lo. Até o roteamento
+por aplicação das issues de provisionamento estar completo, devices de outra
+aplicação podem aparecer sempre offline.
 
 ## Nickname de device
 
@@ -329,11 +331,12 @@ npm run dev
 
 O dev server faz **proxy de `/api` para `http://localhost:8000` e de `/ws` para
 `VITE_WS_PROXY_TARGET`** (configurado em `vite.config.ts`), então não há CORS
-envolvido. Ambos os proxies injetam
-`X-Service-Token: $DEV_SERVICE_TOKEN`; defina `DEV_SERVICE_TOKEN` no `.env.local`
-com o mesmo valor de `SERVICE_TOKEN` do backend, senão o `/api` responde `401` e
-o `/ws` fecha com `4401`. Suba o `identity_api` no host em `http://localhost:8000`
-para o `/api`. O `/ws` usa `VITE_WS_PROXY_TARGET`, que precisa apontar para um
+envolvido. O `/api` usa o access JWT mantido em memória pelo browser
+(`Authorization: Bearer`); não injete `X-Service-Token` nele. O `/ws` usa um
+ticket efêmero (`?ticket=`) obtido em `POST /auth/ws-ticket`; o
+`telemetry_consumer` valida o JWT `type=ws` com `JWT_PUBLIC_KEY`, senão fecha
+com `4401`. Suba o `identity_api` no host em `http://localhost:8000` para o
+`/api`. O `/ws` usa `VITE_WS_PROXY_TARGET`, que precisa apontar para um
 `telemetry_consumer` alcançável a partir do host: publique ou encaminhe a porta
 interna `8000` dele para outra porta local (por exemplo `8001`) e defina
 `VITE_WS_PROXY_TARGET=http://localhost:8001` no `.env.local`. No Compose o
@@ -358,20 +361,21 @@ npx vitest run --coverage   # cobertura (mínimo 70%)
 | `VITE_API_URL`         | `/api/v1`               | Base URL da API (relativo; resolvido pelo proxy).                                                                                  |
 | `VITE_WS_URL`          | vazio                   | Base URL do WebSocket de telemetria. Vazio resolve para a mesma origem (`ws`/`wss`).                                               |
 | `VITE_WS_PROXY_TARGET` | `http://localhost:8000` | Alvo do proxy `/ws` no dev server. Aponte para um `telemetry_consumer` alcançável (o default `localhost:8000` é o `identity_api`). |
-| `DEV_SERVICE_TOKEN`    | vazio                   | Token injetado como `X-Service-Token` nos proxies `/api` e `/ws` do dev server. Obrigatório no dev.                                |
 | `VITE_ENABLE_MOCKS`    | `false`                 | Liga o MSW no bundle. Use `true` para demos sem backend.                                                                           |
 
 ## Docker
 
 Build multi-stage (Node → nginx). O `nginx.conf` faz fallback do SPA e proxy
-de `/api/` para `BACKEND_URL` e de `/ws/` para `WS_BACKEND_URL`.
+de `/api/` para `BACKEND_URL` e de `/ws/` para `WS_BACKEND_URL`. Nem `/api/`
+nem `/ws/` injetam `X-Service-Token`: o `/api/` usa o access JWT em
+`Authorization: Bearer` e o `/ws/` usa o ticket efêmero `?ticket=` validado
+pelo `telemetry_consumer`.
 
 ```bash
 docker build -t frontend:dev .
 docker run --rm -p 8080:80 \
   -e BACKEND_URL=http://host.docker.internal:8000 \
   -e WS_BACKEND_URL=http://host.docker.internal:8000 \
-  -e SERVICE_TOKEN=dev-service-token \
   frontend:dev
 ```
 

@@ -333,6 +333,20 @@ describe('auth handlers', () => {
 
     expect(res.status).toBe(422);
   });
+
+  it('issues a mock ws ticket for the telemetry socket', async () => {
+    const res = await post(`${base}/auth/ws-ticket`, {
+      app_id: 'app-demo',
+    });
+    const body = (await res.json()) as {
+      ticket: string;
+      expires_in: number;
+    };
+
+    expect(res.status).toBe(200);
+    expect(body.ticket).toBe('mock-ticket');
+    expect(body.expires_in).toBe(60);
+  });
 });
 
 describe('user handlers', () => {

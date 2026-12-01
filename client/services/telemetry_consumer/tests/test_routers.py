@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+from urllib.parse import quote
 
 import pytest
 import uvicorn
@@ -10,8 +11,9 @@ from websockets.exceptions import ConnectionClosed
 from telemetry_consumer.app import create_app
 from telemetry_consumer.broadcaster import Broadcaster
 from telemetry_consumer.routers.telemetry import SERVICE_TOKEN_HEADER
+from tests.jwt_helpers import make_ws_ticket
 
-TOKEN = "ci-service-token"
+TOKEN = "ci-telemetry-token"
 AUTH = {SERVICE_TOKEN_HEADER: TOKEN}
 
 
@@ -232,10 +234,17 @@ async def _expect_close(url, code, headers=None, send=None):
     assert exc.value.rcvd.code == code
 
 
-async def test_ws_live_rejects_missing_token_with_4401(live_server):
+def _ws_url(base_url: str, app_id: str, ticket: str | None = None) -> str:
+    url = f"{base_url}/ws/telemetry/{app_id}"
+    if ticket is not None:
+        url = f"{url}?ticket={quote(ticket, safe='')}"
+    return url
+
+
+async def test_ws_live_rejects_missing_ticket_with_4401(live_server):
     app, base_url, register_calls, broadcast_calls = live_server
     await _expect_close(
-        f"{base_url}/ws/telemetry/app-abc123",
+        _ws_url(base_url, "app-abc123"),
         4401,
         send="should-not-be-broadcast",
     )
@@ -244,12 +253,53 @@ async def test_ws_live_rejects_missing_token_with_4401(live_server):
     assert app.state.broadcaster.count == 0
 
 
-async def test_ws_live_rejects_invalid_token_with_4401(live_server):
+async def test_ws_live_rejects_invalid_ticket_with_4401(live_server):
     app, base_url, register_calls, broadcast_calls = live_server
     await _expect_close(
-        f"{base_url}/ws/telemetry/app-abc123",
+        _ws_url(base_url, "app-abc123", "not-a-ticket"),
         4401,
-        headers={SERVICE_TOKEN_HEADER: "wrong-token"},
+        send="should-not-be-broadcast",
+    )
+    assert register_calls == []
+    assert broadcast_calls == []
+    assert app.state.broadcaster.count == 0
+
+
+@pytest.mark.parametrize("token_type", ["access", "refresh"])
+async def test_ws_live_rejects_non_ws_ticket_with_4401(
+    live_server, token_type
+):
+    app, base_url, register_calls, broadcast_calls = live_server
+    ticket = make_ws_ticket("app-abc123", token_type=token_type)
+    await _expect_close(
+        _ws_url(base_url, "app-abc123", ticket),
+        4401,
+        send="should-not-be-broadcast",
+    )
+    assert register_calls == []
+    assert broadcast_calls == []
+    assert app.state.broadcaster.count == 0
+
+
+async def test_ws_live_rejects_expired_ticket_with_4401(live_server):
+    app, base_url, register_calls, broadcast_calls = live_server
+    ticket = make_ws_ticket("app-abc123", ttl_seconds=-60)
+    await _expect_close(
+        _ws_url(base_url, "app-abc123", ticket),
+        4401,
+        send="should-not-be-broadcast",
+    )
+    assert register_calls == []
+    assert broadcast_calls == []
+    assert app.state.broadcaster.count == 0
+
+
+async def test_ws_live_rejects_ticket_for_other_app_with_4401(live_server):
+    app, base_url, register_calls, broadcast_calls = live_server
+    ticket = make_ws_ticket("outro-app")
+    await _expect_close(
+        _ws_url(base_url, "app-abc123", ticket),
+        4401,
         send="should-not-be-broadcast",
     )
     assert register_calls == []
@@ -259,11 +309,11 @@ async def test_ws_live_rejects_invalid_token_with_4401(live_server):
 
 async def test_ws_live_rejects_wrong_app_id_with_1008(live_server):
     app, base_url, register_calls, broadcast_calls = live_server
-    # app_id diferente de settings.app_id (default app-abc123)
+    # Ticket válido para o path, mas path diferente de settings.app_id.
+    ticket = make_ws_ticket("outro-app")
     await _expect_close(
-        f"{base_url}/ws/telemetry/outro-app",
+        _ws_url(base_url, "outro-app", ticket),
         1008,
-        headers=AUTH,
         send="should-not-be-broadcast",
     )
     assert register_calls == []
@@ -271,12 +321,11 @@ async def test_ws_live_rejects_wrong_app_id_with_1008(live_server):
     assert app.state.broadcaster.count == 0
 
 
-async def test_ws_live_accepts_valid_connection_and_unregisters(live_server):
+async def test_ws_live_accepts_valid_ticket_and_unregisters(live_server):
     app, base_url, register_calls, broadcast_calls = live_server
     broadcaster = app.state.broadcaster
-    ws = await websockets.connect(
-        f"{base_url}/ws/telemetry/app-abc123", additional_headers=AUTH
-    )
+    ticket = make_ws_ticket("app-abc123")
+    ws = await websockets.connect(_ws_url(base_url, "app-abc123", ticket))
     try:
         for _ in range(100):
             if broadcaster.count == 1:

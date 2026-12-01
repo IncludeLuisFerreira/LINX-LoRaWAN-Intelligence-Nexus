@@ -13,6 +13,7 @@ from agent.config import AgentSettings
 
 BEARER_SCHEME = "bearer"
 JWT_ALGORITHM = "RS256"
+ACCESS_TOKEN_TYPE = "access"
 
 
 def _unauthorized() -> HTTPException:
@@ -46,5 +47,8 @@ def get_current_user(
         payload = jwt.decode(token, public_key, algorithms=[JWT_ALGORITHM])
     except JWTError as exc:
         raise _unauthorized() from exc
+
+    if payload.get("type") != ACCESS_TOKEN_TYPE:
+        raise _unauthorized()
 
     return payload

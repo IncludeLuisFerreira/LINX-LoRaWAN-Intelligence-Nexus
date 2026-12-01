@@ -53,13 +53,23 @@ def test_valid_token_is_accepted(
 ) -> None:
     private_pem, _ = rsa_keys
     token = jwt.encode(
-        {"sub": "alice", "roles": ["admin"]}, private_pem, algorithm="RS256"
+        {
+            "sub": "alice",
+            "roles": ["admin"],
+            "type": "access",
+        },
+        private_pem,
+        algorithm="RS256",
     )
 
     response = client.get(ME_URL, headers={"Authorization": f"Bearer {token}"})
 
     assert response.status_code == 200
-    assert response.json() == {"sub": "alice", "roles": ["admin"]}
+    assert response.json() == {
+        "sub": "alice",
+        "roles": ["admin"],
+        "type": "access",
+    }
 
 
 @pytest.mark.parametrize(
@@ -83,7 +93,9 @@ def test_missing_or_malformed_authorization_returns_401(
 def test_token_signed_by_another_key_returns_401(client: TestClient) -> None:
     other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     token = jwt.encode(
-        {"sub": "mallory"}, _private_pem(other_key), algorithm="RS256"
+        {"sub": "mallory", "type": "access"},
+        _private_pem(other_key),
+        algorithm="RS256",
     )
 
     response = client.get(ME_URL, headers={"Authorization": f"Bearer {token}"})
@@ -96,7 +108,11 @@ def test_expired_token_returns_401(
 ) -> None:
     private_pem, _ = rsa_keys
     token = jwt.encode(
-        {"sub": "alice", "exp": int(time.time()) - 60},
+        {
+            "sub": "alice",
+            "type": "access",
+            "exp": int(time.time()) - 60,
+        },
         private_pem,
         algorithm="RS256",
     )
@@ -107,7 +123,9 @@ def test_expired_token_returns_401(
 
 
 def test_token_with_wrong_algorithm_returns_401(client: TestClient) -> None:
-    token = jwt.encode({"sub": "alice"}, "secret", algorithm="HS256")
+    token = jwt.encode(
+        {"sub": "alice", "type": "access"}, "secret", algorithm="HS256"
+    )
 
     response = client.get(ME_URL, headers={"Authorization": f"Bearer {token}"})
 
@@ -119,7 +137,9 @@ def test_public_key_with_escaped_newlines_is_supported(
 ) -> None:
     private_pem, public_pem = rsa_keys
     monkeypatch.setenv("JWT_PUBLIC_KEY", public_pem.replace("\n", "\\n"))
-    token = jwt.encode({"sub": "alice"}, private_pem, algorithm="RS256")
+    token = jwt.encode(
+        {"sub": "alice", "type": "access"}, private_pem, algorithm="RS256"
+    )
 
     with patch("agent.main.SaasGrpcClient") as saas_client:
         saas_client.return_value.check_connectivity.return_value = True
@@ -135,7 +155,9 @@ def test_request_returns_401_when_public_key_is_not_configured(
     monkeypatch: pytest.MonkeyPatch, rsa_keys: tuple[str, str]
 ) -> None:
     monkeypatch.delenv("JWT_PUBLIC_KEY", raising=False)
-    token = jwt.encode({"sub": "alice"}, rsa_keys[0], algorithm="RS256")
+    token = jwt.encode(
+        {"sub": "alice", "type": "access"}, rsa_keys[0], algorithm="RS256"
+    )
 
     with patch("agent.main.SaasGrpcClient") as saas_client:
         saas_client.return_value.check_connectivity.return_value = True

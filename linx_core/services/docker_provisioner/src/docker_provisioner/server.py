@@ -67,22 +67,31 @@ def _validate_secret(token: str, name: str) -> None:
 def ensure_service_token() -> None:
     """Falha o startup se alguma credencial estiver ausente ou fraca.
 
-    ``service_token`` é injetado no container do tenant;
+    ``tenant_service_token`` é injetado no container do tenant;
     ``provisioner_service_token`` autentica a chamada gRPC do identity_api.
-    Ambos precisam ser segredos reais e distintos: se forem iguais, um tenant
-    comprometido teria o token que autentica o gRPC.
+    Eles precisam ser segredos reais e distintos entre si e do
+    ``SERVICE_TOKEN`` do plano de controle: um tenant comprometido não pode
+    herdar credencial administrativa.
     """
-    _validate_secret(settings.service_token, "SERVICE_TOKEN")
-    _validate_secret(
-        settings.provisioner_service_token, "PROVISIONER_SERVICE_TOKEN"
-    )
+    tenant_token = (settings.tenant_service_token or "").strip()
+    provisioner_token = (settings.provisioner_service_token or "").strip()
+    control_plane_token = (settings.service_token or "").strip()
+
+    _validate_secret(tenant_token, "TENANT_SERVICE_TOKEN")
+    _validate_secret(provisioner_token, "PROVISIONER_SERVICE_TOKEN")
     if secrets.compare_digest(
-        (settings.service_token or "").strip().encode("utf-8"),
-        (settings.provisioner_service_token or "").strip().encode("utf-8"),
+        tenant_token.encode("utf-8"), provisioner_token.encode("utf-8")
     ):
         raise RuntimeError(
-            "SERVICE_TOKEN and PROVISIONER_SERVICE_TOKEN must be different "
-            "values."
+            "TENANT_SERVICE_TOKEN and PROVISIONER_SERVICE_TOKEN must be "
+            "different values."
+        )
+    if control_plane_token and secrets.compare_digest(
+        tenant_token.encode("utf-8"), control_plane_token.encode("utf-8")
+    ):
+        raise RuntimeError(
+            "TENANT_SERVICE_TOKEN must differ from the control-plane "
+            "SERVICE_TOKEN."
         )
 
 
@@ -145,7 +154,7 @@ class DockerProvisionerServicer(
                     bind_host=settings.provision_bind_host,
                     network_prefix=settings.provision_network_prefix,
                     container_port=settings.provision_container_port,
-                    service_token=settings.service_token,
+                    tenant_service_token=settings.tenant_service_token,
                 )
             finally:
                 # Cada requisição cria um DockerClient; fecha a sessão HTTP

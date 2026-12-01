@@ -163,6 +163,14 @@ def test_production_guard_ignores_case_and_spaces(monkeypatch, environment):
         IdentitySettings(_env_file=None)
 
 
+def test_startup_rejects_unknown_environment(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+
+    with pytest.raises(ValidationError, match="ENVIRONMENT"):
+        IdentitySettings(_env_file=None)
+
+
 def test_development_allows_chirpstack_without_tls(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "development")
