@@ -128,6 +128,31 @@ def _configured_service_token() -> str:
     return (settings.service_token or "").strip()
 
 
+def decode_refresh_token(token: str) -> UUID:
+    """Valida um refresh token RS256 e devolve o UUID do sujeito."""
+    try:
+        claims = jwt.decode(
+            token,
+            JWT_PUBLIC_KEY,
+            algorithms=[JWT_ALGORITHM],
+            options={"require": ["exp", "sub", "type"]},
+        )
+    except jwt.InvalidTokenError as exc:
+        raise ValueError("invalid refresh token") from exc
+
+    if claims.get("type") != REFRESH_TOKEN_TYPE:
+        raise ValueError("invalid refresh token")
+
+    subject = claims.get("sub")
+    if not isinstance(subject, str):
+        raise ValueError("invalid refresh token")
+
+    try:
+        return UUID(subject)
+    except ValueError as exc:
+        raise ValueError("invalid refresh token") from exc
+
+
 def validate_service_token(token: str) -> None:
     """Rejeita tokens fracos ou placeholders conhecidos.
 

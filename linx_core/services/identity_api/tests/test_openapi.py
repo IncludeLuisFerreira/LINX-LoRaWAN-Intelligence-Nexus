@@ -100,6 +100,20 @@ def test_openapi_exposes_auth_routes():
         }
 
 
+def test_openapi_exposes_refresh_route():
+    paths = _openapi()["paths"]
+    refresh = paths["/api/v1/auth/refresh"]["post"]
+
+    parameters = {
+        parameter["name"]: parameter
+        for parameter in refresh.get("parameters", [])
+    }
+    assert parameters["refresh_token"]["in"] == "cookie"
+    assert "X-Service-Token" not in parameters
+    assert "401" in refresh["responses"]
+    assert refresh["responses"]["200"]["content"]["application/json"]
+
+
 def test_openapi_stub_file_matches_live_spec():
     stub = json.loads(STUB_PATH.read_text())
 

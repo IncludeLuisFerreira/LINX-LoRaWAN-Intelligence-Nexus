@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 from linx_shared.models.user import User
 
@@ -10,11 +12,35 @@ from identity_api.config import settings
 from identity_api.security import (
     create_access_token,
     create_refresh_token,
+    decode_refresh_token,
     ensure_service_token_configured,
     hash_password,
     verify_password,
     verify_service_token,
 )
+
+
+def _now() -> int:
+    return int(datetime.now(timezone.utc).timestamp())
+
+
+def _encode_refresh(
+    subject: str,
+    *,
+    token_type: str = "refresh",
+    expires_in: int = 604800,
+    include_exp: bool = True,
+) -> str:
+    now = _now()
+    claims: dict = {
+        "sub": subject,
+        "type": token_type,
+        "jti": str(uuid4()),
+        "iat": now,
+    }
+    if include_exp:
+        claims["exp"] = now + expires_in
+    return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
 
 
 def _public_key() -> str:
@@ -94,6 +120,79 @@ def test_tokens_use_rs256():
     assert (
         jwt.get_unverified_header(create_refresh_token(user))["alg"] == "RS256"
     )
+
+
+def test_decode_refresh_token_returns_subject_uuid():
+    user = _user()
+    assert decode_refresh_token(create_refresh_token(user)) == user.id
+
+
+def test_decode_refresh_token_rejects_access_token():
+    with pytest.raises(ValueError):
+        decode_refresh_token(create_access_token(_user()))
+
+
+def test_decode_refresh_token_rejects_expired_token():
+    token = _encode_refresh(str(uuid4()), expires_in=-1)
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
+
+
+def test_decode_refresh_token_rejects_token_without_exp():
+    token = _encode_refresh(str(uuid4()), include_exp=False)
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
+
+
+def test_decode_refresh_token_rejects_token_without_type():
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "exp": _now() + 60,
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
+
+
+def test_decode_refresh_token_rejects_token_signed_with_other_key():
+    other_key = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=2048,
+    )
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "type": "refresh",
+            "exp": _now() + 60,
+        },
+        other_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
+
+
+def test_decode_refresh_token_rejects_hs256_token():
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "type": "refresh",
+            "exp": _now() + 60,
+        },
+        "x" * 32,
+        algorithm="HS256",
+    )
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
+
+
+def test_decode_refresh_token_rejects_non_uuid_subject():
+    token = _encode_refresh("not-a-uuid")
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
 
 
 def test_ensure_service_token_configured_strips_whitespace(monkeypatch):

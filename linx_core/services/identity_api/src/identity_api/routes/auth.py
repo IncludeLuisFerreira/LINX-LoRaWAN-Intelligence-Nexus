@@ -1,7 +1,14 @@
 import logging
-from typing import Annotated
+from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import (
+    APIRouter,
+    Cookie,
+    Depends,
+    HTTPException,
+    Response,
+    status,
+)
 from fastapi.security import OAuth2PasswordRequestForm
 from linx_shared.db.base import get_db
 from linx_shared.models.user import User
@@ -24,6 +31,7 @@ from identity_api.security import (
     create_access_token,
     create_refresh_token,
     create_ws_ticket,
+    decode_refresh_token,
     require_user,
     verify_password,
 )
@@ -35,6 +43,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 INVALID_CREDENTIALS = "Invalid email or password"
+INVALID_REFRESH_TOKEN = "Invalid refresh token"
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
 
 
@@ -84,15 +93,23 @@ def _authenticate(email: str, password: str, db: Session) -> User:
     return user
 
 
-def _issue_session(user: User, response: Response) -> TokenResponse:
-    """Emite access token e define o refresh token em cookie httpOnly."""
-    access_token = create_access_token(user)
-    refresh_token = create_refresh_token(user)
+def _token_response(user: User, response: Response) -> TokenResponse:
+    """Monta o contrato de token e aplica os headers de cache."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
+    return TokenResponse(
+        access_token=create_access_token(user),
+        token_type="bearer",
+        expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
+    )
+
+
+def _issue_session(user: User, response: Response) -> TokenResponse:
+    """Emite access token e define o refresh token em cookie httpOnly."""
+    token_response = _token_response(user, response)
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
-        value=refresh_token,
+        value=create_refresh_token(user),
         max_age=int(REFRESH_TOKEN_TTL.total_seconds()),
         httponly=True,
         secure=identity_settings.environment.strip().lower() == "production",
@@ -100,10 +117,16 @@ def _issue_session(user: User, response: Response) -> TokenResponse:
         path=REFRESH_COOKIE_PATH,
     )
     logger.info("auth.login_succeeded user_id=%s", user.id)
-    return TokenResponse(
-        access_token=access_token,
-        token_type="bearer",
-        expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
+    return token_response
+
+
+def _refresh_unauthorized() -> NoReturn:
+    """Responde 401 uniforme para qualquer refresh inválido."""
+    logger.info("auth.refresh_failed")
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=INVALID_REFRESH_TOKEN,
+        headers=AUTH_HEADERS,
     )
 
 
@@ -133,6 +156,33 @@ def token(
 ) -> TokenResponse:
     user = _authenticate(form.username, form.password, db)
     return _issue_session(user, response)
+
+
+@router.post(
+    "/refresh",
+    response_model=TokenResponse,
+    responses={401: {"description": "Invalid refresh token"}},
+)
+def refresh(
+    response: Response,
+    refresh_token: Annotated[str | None, Cookie()] = None,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    if not refresh_token:
+        _refresh_unauthorized()
+
+    try:
+        user_id = decode_refresh_token(refresh_token)
+    except ValueError:
+        _refresh_unauthorized()
+
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        _refresh_unauthorized()
+
+    token_response = _token_response(user, response)
+    logger.info("auth.refresh_succeeded user_id=%s", user.id)
+    return token_response
 
 
 @router.post(
