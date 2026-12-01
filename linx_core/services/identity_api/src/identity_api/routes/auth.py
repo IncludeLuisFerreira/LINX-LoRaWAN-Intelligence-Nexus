@@ -145,9 +145,12 @@ def token(
 )
 def ws_ticket(
     payload: WsTicketRequest,
+    response: Response,
     user: User = Depends(require_user),
 ) -> WsTicketResponse:
     """Emite ticket efêmero para o browser abrir o WebSocket de telemetria."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return WsTicketResponse(
         ticket=create_ws_ticket(user, payload.app_id),
         expires_in=int(WS_TICKET_TTL.total_seconds()),

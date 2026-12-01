@@ -36,5 +36,9 @@ if ! printf '%s\n' "$ws_block" | grep -q 'proxy_set_header Upgrade'; then
     echo "FALHA: /ws não encaminha o header Upgrade do WebSocket." >&2
     exit 1
 fi
+if ! printf '%s\n' "$ws_block" | grep -q 'access_log off;'; then
+    echo "FALHA: /ws registra o ticket (?ticket=) no access log." >&2
+    exit 1
+fi
 
-echo "OK: /api usa Bearer JWT; /ws usa ticket; nenhum injeta token de serviço."
+echo "OK: /api usa Bearer JWT; /ws usa ticket sem log; nenhum injeta token de serviço."

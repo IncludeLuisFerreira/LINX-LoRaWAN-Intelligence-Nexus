@@ -19,6 +19,7 @@ from conftest import (
     MQTT_PUB_USER,
     MQTT_READ_PASS,
     MQTT_READ_USER,
+    compose,
 )
 
 pytestmark = pytest.mark.integration
@@ -210,3 +211,13 @@ def test_ingest_acl_isolation(mqtt_publish_delivered: Any) -> None:
         f"{base}/ok", "X-ok", username=MQTT_PUB_USER, password=MQTT_PUB_PASS
     )
     assert legit, "identidade legítima `chirpstack` não entregou (uplink quebra)"
+
+
+def test_ws_ticket_is_not_written_to_access_logs(ws_open: Any) -> None:
+    """Ticket é credencial bearer: não pode vazar no log de acesso (#325)."""
+    with ws_open() as ws:
+        ws.send("ping")
+
+    logs = compose("logs", "--no-color", "telemetry_consumer").stdout
+    assert "ticket=eyJ" not in logs
+    assert "ticket=[REDACTED]" in logs

@@ -205,6 +205,7 @@ def test_ws_ticket_is_scoped_to_user_and_app():
     )
 
     assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
     body = response.json()
     assert body["expires_in"] == 60
     claims = jwt.decode(
