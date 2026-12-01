@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from agent.main import app
 
 ME_URL = "/api/v1/agent/me"
+SERVICE_TOKEN = "client-agent-service-token-0123456789abcdef"
 
 
 def _private_pem(key: rsa.RSAPrivateKey) -> str:
@@ -147,5 +148,27 @@ def test_request_returns_401_when_public_key_is_not_configured(
     assert response.status_code == 401
 
 
-def test_health_remains_public(client: TestClient) -> None:
-    assert client.get("/health").status_code == 200
+def test_health_requires_service_token_not_jwt(
+    client: TestClient, rsa_keys: tuple[str, str]
+) -> None:
+    """O JWT de usuário não abre o health; só o token de serviço abre."""
+    private_pem, _ = rsa_keys
+    token = jwt.encode({"sub": "alice"}, private_pem, algorithm="RS256")
+
+    assert client.get("/health").status_code == 401
+    assert (
+        client.get(
+            "/health", headers={"Authorization": f"Bearer {token}"}
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get(
+            "/health",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Service-Token": SERVICE_TOKEN,
+            },
+        ).status_code
+        == 200
+    )

@@ -12,6 +12,7 @@ def test_settings_have_no_app_id():
 
 def test_settings_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.delenv("SAAS_GRPC_HOST", raising=False)
+    monkeypatch.delenv("SERVICE_TOKEN", raising=False)
     monkeypatch.chdir(tmp_path)
 
     settings = AgentSettings()
@@ -23,6 +24,7 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     assert settings.grpc_client_cert_path == ""
     assert settings.grpc_client_key_path == ""
     assert settings.jwt_public_key == ""
+    assert settings.service_token == ""
 
 
 def test_settings_read_mtls_paths_from_env(
@@ -38,3 +40,14 @@ def test_settings_read_mtls_paths_from_env(
     assert settings.grpc_ca_cert_path == "/certs/ca.crt"
     assert settings.grpc_client_cert_path == "/certs/client.crt"
     assert settings.grpc_client_key_path == "/certs/client.key"
+
+
+def test_settings_read_service_token_from_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SERVICE_TOKEN", "shared-service-token")
+
+    settings = AgentSettings()
+
+    assert settings.service_token == "shared-service-token"
