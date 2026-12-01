@@ -15,8 +15,10 @@ de certificado (Let's Encrypt/Certbot) e mTLS já existem e não mudam.
 
 ## Não-objetivos
 
-- Forçar TLS 1.2 off no gRPC: o `grpcio` 1.84 não expõe mínimo/máximo de TLS;
-  a PR upstream `grpc/grpc#43045` ainda está aberta. O default negocia 1.3 e o
+- Forçar TLS 1.2 off no gRPC: o `grpcio` 1.84 não expõe mínimo/máximo de TLS
+  nas credenciais de servidor; as PRs upstream `grpc/grpc#43074` (core server
+  credentials) e `grpc/grpc#43080` (migração Python) seguem abertas. A
+  `grpc/grpc#43045` cobre apenas canais client. O default negocia 1.3 e o
   teste prova isso, mas um cliente que só ofereça 1.2 ainda seria aceito.
 - Mosquitto/MQTT (issue #81) e ChirpStack client.
 - Emissão/renovação de certificado, Let's Encrypt na AWS, fechar a porta 8000.
