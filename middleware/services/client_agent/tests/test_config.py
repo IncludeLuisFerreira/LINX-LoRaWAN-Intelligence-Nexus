@@ -44,7 +44,7 @@ def test_settings_read_mtls_paths_from_env(
 
 def test_settings_read_service_token_from_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SERVICE_TOKEN", "shared-service-token")
 

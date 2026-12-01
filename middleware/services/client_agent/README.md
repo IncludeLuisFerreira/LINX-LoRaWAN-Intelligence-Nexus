@@ -36,6 +36,23 @@ compartilhado (`X-Service-Token`, #84), distinto do JWT de usuário.
 > `GET /api/v1/agent/me`. A ingestão é feita pelo `routing` (MQTT → RabbitMQ) e
 > persistida pelo `telemetry_consumer`.
 
+### 🔐 Migração para `X-Service-Token` (#84)
+
+Ao atualizar um ambiente existente, **siga a ordem abaixo**. Monitores e probes
+que chamam `/health` sem o header passam a receber `401`; se `SERVICE_TOKEN` não
+estiver configurado no agente, o endpoint responde `503` (fail-closed).
+
+1. **Configure `SERVICE_TOKEN`** no ambiente do `client_agent` e nos componentes
+   internos que consultam `/health`, usando o mesmo segredo compartilhado com o
+   SaaS.
+2. **Atualize monitores e probes** para enviar
+   `X-Service-Token: <SERVICE_TOKEN>`. Contra a versão antiga do agente o header
+   extra é ignorado, então essa etapa não quebra o monitoramento.
+3. **Faça o deploy** do `client_agent` com o guard habilitado.
+
+Não inverta a ordem: deploy antes de atualizar o monitor derruba o health check
+(`401`), e deploy sem `SERVICE_TOKEN` configurado deixa o endpoint em `503`.
+
 ## 🌐 Fluxo ponta-a-ponta com `curl`
 
 O fluxo abaixo demonstra **criar um tenant** no SaaS REST e verificar a

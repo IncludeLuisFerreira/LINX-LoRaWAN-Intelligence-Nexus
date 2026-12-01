@@ -18,6 +18,9 @@ HEALTH_CACHE_TTL_SECONDS = 5.0
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = AgentSettings()
+    # Reutilizada pelas dependencies por request (ex.: guard do /health)
+    # para não reler o .env a cada chamada.
+    app.state.settings = settings
     client = SaasGrpcClient(
         server=settings.saas_grpc_host,
         timeout=settings.grpc_timeout_seconds,

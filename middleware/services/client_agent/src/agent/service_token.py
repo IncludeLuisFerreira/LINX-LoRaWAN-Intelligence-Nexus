@@ -5,16 +5,20 @@ com os agentes. Ele identifica chamadas internas e é distinto do JWT de
 usuário validado em `agent.auth`.
 """
 
+import logging
 import secrets
 
-from fastapi import Header, HTTPException, status
+from fastapi import Header, HTTPException, Request, status
 
 from agent.config import AgentSettings
 
 SERVICE_TOKEN_HEADER = "X-Service-Token"
 
+logger = logging.getLogger(__name__)
+
 
 def verify_service_token(
+    request: Request,
     x_service_token: str | None = Header(
         default=None, alias=SERVICE_TOKEN_HEADER
     ),
@@ -23,12 +27,21 @@ def verify_service_token(
 
     Usa comparação em tempo constante e falha fechada: se `SERVICE_TOKEN`
     não estiver configurado, nenhuma chamada é autorizada (`503`).
+
+    A configuração vem do `app.state`, carregada uma vez no lifespan, para
+    não reler o `.env` do disco a cada request.
     """
-    expected = AgentSettings().service_token
+    settings: AgentSettings | None = getattr(
+        request.app.state, "settings", None
+    )
+    expected = settings.service_token if settings is not None else ""
     if not expected:
+        logger.warning(
+            "SERVICE_TOKEN não configurado; /health bloqueado (fail-closed)."
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="SERVICE_TOKEN is not configured",
+            detail="Service unavailable",
         )
 
     provided = (x_service_token or "").encode("utf-8")
