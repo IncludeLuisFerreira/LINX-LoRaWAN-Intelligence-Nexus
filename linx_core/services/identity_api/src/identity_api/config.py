@@ -9,12 +9,23 @@ from linx_shared.core.config import (
 )
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 
+from identity_api.crypto import (
+    APP_KEY_ENCRYPTION_KEY_ENV,
+    AppKeyCryptoError,
+    load_app_key_encryption_key,
+)
+
 
 class IdentitySettings(Settings):
     environment: Literal["development", "staging", "production"] = (
         "development"
     )
     jwt_private_key: str = Field(default="", repr=False)
+    # Nome legado citado na issue #85. Declarado como campo (e não lido de
+    # `os.environ` no validador) para que valores vindos de dotenv/.env sejam
+    # honrados. O nome canônico continua sendo APP_KEY_ENCRYPTION_KEY.
+    encryption_key: str = Field(default="", repr=False)
+    app_key_encryption_key: str = Field(default="", repr=False)
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -65,6 +76,33 @@ class IdentitySettings(Settings):
         if key.key_size < 2048:
             raise ValueError("JWT_PRIVATE_KEY must be at least 2048 bits.")
         return normalized
+
+    @field_validator("app_key_encryption_key", mode="before")
+    @classmethod
+    def _validate_app_key_encryption_key(
+        cls, value: object, info: ValidationInfo
+    ) -> str:
+        raw = value if isinstance(value, str) else ""
+        if not raw.strip():
+            # Compatibilidade com o nome citado na issue #85; o ADR 0001
+            # define APP_KEY_ENCRYPTION_KEY como o nome canônico. Lê o campo
+            # `encryption_key` (declarado acima) em vez de `os.environ` para
+            # respeitar valores carregados de dotenv/.env.
+            legacy = info.data.get("encryption_key", "")
+            raw = legacy if isinstance(legacy, str) else ""
+        normalized = require_secret(APP_KEY_ENCRYPTION_KEY_ENV, raw)
+        try:
+            load_app_key_encryption_key(normalized)
+        except AppKeyCryptoError as exc:
+            raise ValueError(
+                f"{APP_KEY_ENCRYPTION_KEY_ENV} is invalid: {exc}"
+            ) from exc
+        return normalized
+
+    @property
+    def app_key_encryption_key_bytes(self) -> bytes:
+        """Chave mestra decodificada para uso pelo AESGCM."""
+        return load_app_key_encryption_key(self.app_key_encryption_key)
 
     @field_validator("chirpstack_use_tls")
     @classmethod

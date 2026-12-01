@@ -16,6 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from identity_api import dependencies as deps_module
+from identity_api.config import settings as identity_settings
+from identity_api.crypto import decrypt_app_key
 from identity_api.main import app
 from identity_api.routes.devices import (
     create_device,
@@ -213,6 +215,38 @@ def test_create_device_returns_201_with_full_body(chirpstack):
     assert data["created_at"] is not None
     assert data["updated_at"] is not None
     assert "app_key" not in data
+
+
+def test_create_device_stores_encrypted_app_key(chirpstack):
+    tenant_id = _create_tenant()
+    app_id = _create_application(tenant_id)
+
+    response = client.post("/api/v1/devices", json=_payload(app_id))
+
+    assert response.status_code == 201
+    session = Session(
+        bind=chirpstack.connection,
+        join_transaction_mode="create_savepoint",
+    )
+    try:
+        stored = (
+            session.query(Device)
+            .filter(Device.dev_eui == "1122334455667788")
+            .one()
+        )
+        assert isinstance(stored.app_key, bytes)
+        assert stored.app_key != bytes.fromhex(
+            "00112233445566778899aabbccddeeff"
+        )
+        assert (
+            decrypt_app_key(
+                stored.app_key,
+                identity_settings.app_key_encryption_key_bytes,
+            )
+            == "00112233445566778899aabbccddeeff"
+        )
+    finally:
+        session.close()
 
 
 def test_create_device_provisions_in_chirpstack(chirpstack):

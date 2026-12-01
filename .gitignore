@@ -9,6 +9,7 @@ configNode.h
 .env.*.local
 infra/kubernetes/linx-secrets.env
 infra/kubernetes/linx-jwt-secret.env
+infra/kubernetes/linx-app-key-secret.env
 linx_core/identity_api.env
 # Chaves OTAA do End Device (NAO versionar)
 nvs_secrets.h

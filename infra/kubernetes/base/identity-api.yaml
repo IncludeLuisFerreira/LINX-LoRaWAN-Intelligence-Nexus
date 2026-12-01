@@ -46,6 +46,9 @@ spec:
                 name: linx-config
             - secretRef:
                 name: linx-secrets
+            # O backfill de devices.app_key precisa da chave mestra (#85).
+            - secretRef:
+                name: linx-app-key-secret
       containers:
         - name: identity-api
           image: includeluisferreira/identity-api:dev
@@ -71,6 +74,8 @@ spec:
             # (wait-for-db/migrate) não precisam dela.
             - secretRef:
                 name: linx-jwt-secret
+            - secretRef:
+                name: linx-app-key-secret
           readinessProbe:
             httpGet:
               path: /health
