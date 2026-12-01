@@ -42,7 +42,7 @@ services:
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
       - TELEMETRY_SERVICE_TOKEN=${TELEMETRY_SERVICE_TOKEN:?TELEMETRY_SERVICE_TOKEN must be set}
-      - JWT_PUBLIC_KEY=${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set}
+      - JWT_PUBLIC_KEY=${JWT_PUBLIC_KEY:-}
     ports:
       - "127.0.0.1:8011:8000"
     depends_on:

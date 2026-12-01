@@ -54,7 +54,9 @@ efêmero em memória e exporta a chave pública como `JWT_PUBLIC_KEY` para o
 `telemetry_consumer` via compose (o `ConsumerSettings` normaliza o PEM vindo
 como linha única com `\n`). Nenhuma chave é escrita em disco. O REST
 `/telemetry` continua autenticado por `X-Service-Token` com
-`TELEMETRY_SERVICE_TOKEN`.
+`TELEMETRY_SERVICE_TOKEN`. Ao subir a stack manualmente sem `JWT_PUBLIC_KEY`,
+o serviço sobe com a chave vazia e o WebSocket falha fechado (`4401`); use
+`tests/integration/run.sh` para o fluxo autenticado.
 
 ## Casos de teste
 
