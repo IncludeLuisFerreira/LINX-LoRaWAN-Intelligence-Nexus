@@ -1,6 +1,7 @@
 import secrets
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from functools import lru_cache
+from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
@@ -9,6 +10,7 @@ from argon2.exceptions import (
     InvalidHashError,
     UnsupportedParametersError,
 )
+from cryptography.hazmat.primitives import serialization
 from fastapi import Header, HTTPException, status
 
 # Fonte de verdade do segredo. `create_app()` lê identity_settings.environment,
@@ -78,6 +80,48 @@ def create_refresh_token(user: User) -> str:
         },
         REFRESH_TOKEN_TTL,
     )
+
+
+@lru_cache(maxsize=1)
+def _jwt_public_key() -> str:
+    """Deriva e memoiza a chave pública correspondente à privada."""
+    private_key = serialization.load_pem_private_key(
+        identity_settings.jwt_private_key.encode("utf-8"),
+        password=None,
+    )
+    return (
+        private_key.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode("utf-8")
+    )
+
+
+def decode_refresh_token(token: str) -> UUID:
+    """Valida um refresh token RS256 e devolve o UUID do sujeito."""
+    try:
+        claims = jwt.decode(
+            token,
+            _jwt_public_key(),
+            algorithms=[JWT_ALGORITHM],
+            options={"require": ["exp", "sub", "type"]},
+        )
+    except jwt.InvalidTokenError as exc:
+        raise ValueError("invalid refresh token") from exc
+
+    if claims.get("type") != REFRESH_TOKEN_TYPE:
+        raise ValueError("invalid refresh token")
+
+    subject = claims.get("sub")
+    if not isinstance(subject, str):
+        raise ValueError("invalid refresh token")
+
+    try:
+        return UUID(subject)
+    except ValueError as exc:
+        raise ValueError("invalid refresh token") from exc
 
 
 def validate_service_token(token: str) -> None:

@@ -1,5 +1,6 @@
 from collections.abc import Generator
-from uuid import UUID
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 import jwt
 import pytest
@@ -17,7 +18,9 @@ client = TestClient(app)
 
 LOGIN_URL = "/api/v1/auth/login"
 TOKEN_URL = "/api/v1/auth/token"
+REFRESH_URL = "/api/v1/auth/refresh"
 INVALID = {"detail": "Invalid email or password"}
+INVALID_REFRESH = {"detail": "Invalid refresh token"}
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +84,55 @@ def _create_user(
         )
         assert response.status_code == 200
     return response.json()
+
+
+def _login(
+    email: str = "user@example.com",
+    password: str = "secret12345",
+) -> tuple[str, str]:
+    """Faz login e devolve (refresh_token, access_token) sem cookie no jar."""
+    response = client.post(
+        LOGIN_URL,
+        json={"email": email, "password": password},
+    )
+    assert response.status_code == 200
+    client.cookies.clear()
+    return response.cookies["refresh_token"], response.json()["access_token"]
+
+
+def _encode_refresh(
+    subject: str,
+    *,
+    expires_in: int = 604800,
+    token_type: str = "refresh",
+) -> str:
+    now = int(datetime.now(timezone.utc).timestamp())
+    return jwt.encode(
+        {
+            "sub": subject,
+            "type": token_type,
+            "jti": str(uuid4()),
+            "iat": now,
+            "exp": now + expires_in,
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+
+
+def _post_refresh(cookie: str | None):
+    """Chama o refresh com um cookie controlado, sem lixo no cookie jar."""
+    client.cookies.clear()
+    if cookie is not None:
+        client.cookies.set("refresh_token", cookie)
+    return client.post(REFRESH_URL)
+
+
+def _assert_refresh_unauthorized(response) -> None:
+    assert response.status_code == 401
+    assert response.json() == INVALID_REFRESH
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert "set-cookie" not in response.headers
 
 
 def test_login_json_returns_access_and_sets_refresh_cookie():
@@ -349,4 +401,101 @@ def test_token_form_is_case_insensitive():
         TOKEN_URL,
         data={"username": "  USER@EXAMPLE.COM ", "password": "secret12345"},
     )
+    assert response.status_code == 200
+
+
+def test_refresh_returns_new_access_token():
+    user = _create_user()
+    refresh_token, _ = _login()
+
+    response = _post_refresh(refresh_token)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["token_type"] == "bearer"
+    assert body["expires_in"] == 900
+    assert "refresh_token" not in body
+    assert "set-cookie" not in response.headers
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
+
+    access = _claims(body["access_token"])
+    assert access["sub"] == user["id"]
+    assert access["email"] == user["email"]
+    assert access["is_admin"] is False
+    assert access["type"] == "access"
+    assert access["exp"] - access["iat"] == 900
+
+
+def test_refresh_without_cookie_returns_401():
+    _assert_refresh_unauthorized(_post_refresh(None))
+
+
+def test_refresh_with_invalid_token_returns_401():
+    _assert_refresh_unauthorized(_post_refresh("not-a-jwt"))
+
+
+def test_refresh_with_access_token_returns_401():
+    _create_user()
+    _, access_token = _login()
+
+    _assert_refresh_unauthorized(_post_refresh(access_token))
+
+
+def test_refresh_with_expired_token_returns_401():
+    user = _create_user()
+    expired = _encode_refresh(user["id"], expires_in=-1)
+
+    _assert_refresh_unauthorized(_post_refresh(expired))
+
+
+def test_refresh_with_unknown_user_returns_401():
+    unknown = _encode_refresh(str(uuid4()))
+
+    _assert_refresh_unauthorized(_post_refresh(unknown))
+
+
+def test_refresh_with_malformed_subject_returns_401():
+    _assert_refresh_unauthorized(_post_refresh(_encode_refresh("not-a-uuid")))
+
+
+def test_refresh_inactive_user_returns_401():
+    user = _create_user()
+    refresh_token, _ = _login()
+
+    response = client.patch(
+        f"/api/v1/user/{user['id']}",
+        json={"is_active": False},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+
+    _assert_refresh_unauthorized(_post_refresh(refresh_token))
+
+
+def test_refresh_uses_current_user_state():
+    user = _create_user()
+    refresh_token, _ = _login()
+
+    response = client.patch(
+        f"/api/v1/user/{user['id']}",
+        json={"email": "changed@example.com"},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+
+    response = _post_refresh(refresh_token)
+
+    assert response.status_code == 200
+    assert _claims(response.json()["access_token"])["email"] == (
+        "changed@example.com"
+    )
+
+
+def test_refresh_does_not_require_service_token():
+    _create_user()
+    refresh_token, _ = _login()
+
+    response = _post_refresh(refresh_token)
+
     assert response.status_code == 200
