@@ -194,6 +194,33 @@ aceitos quando o agente passa a usar a nova.
 
 `infra/kubernetes/linx-jwt-secret.env` está no `.gitignore` — nunca versionar.
 
+### Chave de criptografia do `app_key` (`linx-app-key-secret`)
+
+O `identity_api` criptografa `devices.app_key` em repouso com AES-256-GCM
+(issue #85) e não sobe sem uma chave mestra de 32 bytes. O initContainer de
+migration também recebe a chave para fazer o backfill dos dispositivos
+existentes:
+
+```bash
+openssl rand -base64 32
+
+cp infra/kubernetes/linx-app-key-secret.example.env \
+  infra/kubernetes/linx-app-key-secret.env
+# editar APP_KEY_ENCRYPTION_KEY com a chave gerada
+
+kubectl create secret generic linx-app-key-secret -n linx \
+  --from-env-file=infra/kubernetes/linx-app-key-secret.env \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n linx rollout restart deployment/identity-api
+kubectl -n linx rollout status deployment/identity-api
+```
+
+O Secret fica separado de `linx-secrets` e de `linx-jwt-secret`; só o
+`identity-api` (migration e container principal) o referencia. Perder esta
+chave torna os `app_key` já gravados irrecuperáveis: inclua-a no backup de
+segredos. `infra/kubernetes/linx-app-key-secret.env` está no `.gitignore` —
+nunca versionar.
+
 ### Cutover do `PROVISIONER_SERVICE_TOKEN`
 
 O `docker_provisioner` não roda neste cluster; o provisioner externo e os

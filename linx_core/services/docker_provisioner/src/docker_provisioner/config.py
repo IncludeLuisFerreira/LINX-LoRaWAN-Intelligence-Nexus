@@ -5,14 +5,15 @@ from pydantic import field_validator, model_validator
 class DockerProvisionerSettings(Settings):
     """Configuração do serviço de provisionamento Docker.
 
-    `service_token` (herdado de `Settings`) é injetado no container do tenant;
+    `tenant_service_token` é injetado no container do tenant;
     `provisioner_service_token` autentica o gRPC. Ambos são validados por
-    `ensure_service_token()` no startup do servidor, incluindo o guard que
-    rejeita valores iguais.
+    `ensure_service_token()` no startup, incluindo o guard que rejeita valores
+    iguais e igualdade com o `SERVICE_TOKEN` do plano de controle.
     """
 
     grpc_host: str = "0.0.0.0"
     grpc_port: int = 50052
+    tenant_service_token: str = ""
 
     provision_image: str = "linx-tenant-app:latest"
     provision_port_min: int = 8100

@@ -17,6 +17,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from identity_api.chirpstack_client import ChirpStackClient
+from identity_api.config import settings as identity_settings
+from identity_api.crypto import encrypt_app_key
 from identity_api.dependencies import get_chirpstack_client
 
 router = APIRouter(prefix="/api/v1", tags=["Device"])
@@ -108,6 +110,10 @@ def create_device(
             detail="Device already exists!",
         )
 
+    encrypted_app_key = encrypt_app_key(
+        payload.app_key, identity_settings.app_key_encryption_key_bytes
+    )
+
     chirpstack_device = api.Device(
         dev_eui=payload.dev_eui,
         name=f"device-{payload.dev_eui}",
@@ -132,7 +138,7 @@ def create_device(
         dev_eui=payload.dev_eui,
         app_id=payload.app_id,
         join_eui=payload.join_eui,
-        app_key=payload.app_key,
+        app_key=encrypted_app_key,
         device_profile_id=payload.device_profile_id,
         nickname=payload.nickname,
     )

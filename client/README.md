@@ -43,8 +43,8 @@ Toda mensagem recebe `ack`.
 | Método | Rota                         | Descrição                                              |
 | :----: | ---------------------------- | ------------------------------------------------------ |
 | `GET`  | `/health`                    | Estado do banco (`SELECT 1`) e do consumidor. `200`/`ok` ou `503`/`degraded`. |
-| `GET`  | `/telemetry`                 | Lista telemetria. Filtros `dev_eui`, `limit`, `before`; retorna `items` e `next_cursor`. Requer `X-Service-Token`. |
-| `WS`   | `/ws/telemetry/{app_id}`     | Stream em tempo real. Requer `X-Service-Token`; fecha com `4401` sem credencial e com `1008` se `app_id` não bate com `APP_ID`. O socket só é registrado após a autenticação. |
+| `GET`  | `/telemetry`                 | Lista telemetria. Filtros `dev_eui`, `limit`, `before`; retorna `items` e `next_cursor`. Requer `X-Service-Token` do serviço de telemetria (não o do plano de controle). |
+| `WS`   | `/ws/telemetry/{app_id}`     | Stream em tempo real. Requer ticket efêmero `?ticket=` (`type=ws`, emitido pelo `identity_api`); fecha com `4401` sem ticket válido e com `1008` se `app_id` não bate com `APP_ID`. O socket só é registrado após a autenticação. |
 
 `GET /telemetry` responde `503` quando o banco está indisponível. `limit` é
 limitado ao intervalo `1..1000` (default `100`).
@@ -77,19 +77,20 @@ logs do serviço. O status `degraded` faz o healthcheck do container falhar,
 então uma integração que use `/health` deve tratar `503` como indisponibilidade
 operacional do tenant.
 
-> **Credencial (#211):** o plano de dados por tenant exige o header
-> `X-Service-Token` (env `SERVICE_TOKEN`, o mesmo do plano de controle) em
-> `/telemetry` e no handshake do WebSocket. O nginx do dashboard é quem injeta o
-> header server-side nos proxies `/api` e `/ws` — o browser nunca conhece o
-> segredo. Chamadas diretas ao serviço (testes, curl interno) precisam enviar o
-> header; sem ele o REST responde `401` e o WS fecha com `4401`.
+> **Credencial (#211/#325):** o REST `/telemetry` exige o header
+> `X-Service-Token` do serviço de telemetria (env `TELEMETRY_SERVICE_TOKEN` no
+> stack `client`, com valor **distinto** do plano de controle). O WebSocket exige um
+> ticket efêmero `?ticket=` (`type=ws`, emitido pelo `identity_api`) validado
+> com `JWT_PUBLIC_KEY`; sem ele fecha com `4401`. O nginx do dashboard não injeta
+> token de serviço em `/api` nem em `/ws`.
 
 ## 📦 Imagem mínima provisionada (`tenant_app/`)
 
 A imagem `linx-tenant-app:latest` é um alvo mínimo para validar o
 provisionamento Docker do Linx Core (issue #58). Ela expõe `/health` público e
-`/info` protegido por `X-Service-Token`, e o provisioner injeta `APP_ID`,
-`DB_PASSWORD`, `MQTT_TOPIC` e `SERVICE_TOKEN` no container.
+`/info` protegido por `TENANT_SERVICE_TOKEN`, e o provisioner injeta `APP_ID`,
+`DB_PASSWORD`, `MQTT_TOPIC` e `TENANT_SERVICE_TOKEN` no container — nunca o
+`SERVICE_TOKEN` do plano de controle.
 
 ```bash
 make build-tenant-image
@@ -196,7 +197,9 @@ do TimescaleDB e o dashboard é servido por nginx. O container `frontend` fica
 apenas na rede interna (porta `80` exposta); a borda `frontend-tls` publica
 `80` (redirect para HTTPS + webroot do ACME) e `443` (TLS), e encaminha para o
 nginx interno, que mantém os proxies `/api` para `BACKEND_URL` e `/ws` para
-`WS_BACKEND_URL`.
+`WS_BACKEND_URL`. O `/api` encaminha o access JWT do browser; o `/ws` usa um
+ticket efêmero `?ticket=` validado pelo `telemetry_consumer` (o nginx não
+injeta token de serviço em nenhum dos dois).
 
 ```bash
 # a partir de client/
@@ -205,8 +208,10 @@ docker compose up --build
 ```
 
 Variáveis usadas no `.env`: `APP_ID`, `RABBIT_URL`, `DB_USER`,
-`DB_PASSWORD`, `DB_NAME`, `SERVICE_TOKEN`, `BACKEND_URL`, `WS_BACKEND_URL` e,
-para HTTPS, `FRONTEND_DOMAIN`, `LE_EMAIL` e `LE_STAGING`.
+`DB_PASSWORD`, `DB_NAME`, `TELEMETRY_SERVICE_TOKEN` (REST interno de
+telemetria, distinto do token do plano de controle), `JWT_PUBLIC_KEY` (valida
+tickets do WS), `BACKEND_URL`, `WS_BACKEND_URL` e, para HTTPS,
+`FRONTEND_DOMAIN`, `LE_EMAIL` e `LE_STAGING`.
 
 Para emitir/renovar o certificado Let's Encrypt do dashboard e configurar a
 borda HTTPS, veja a seção "HTTPS no deploy (issue #73)" em

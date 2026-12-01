@@ -27,9 +27,12 @@ from identity_api.security import (
     ACCESS_TOKEN_TTL,
     DUMMY_PASSWORD_HASH,
     REFRESH_TOKEN_TTL,
+    WS_TICKET_TTL,
     create_access_token,
     create_refresh_token,
+    create_ws_ticket,
     decode_refresh_token,
+    require_user,
     verify_password,
 )
 
@@ -57,6 +60,17 @@ class LoginRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    expires_in: int
+
+
+class WsTicketRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    app_id: str = Field(min_length=1, max_length=128)
+
+
+class WsTicketResponse(BaseModel):
+    ticket: str
     expires_in: int
 
 
@@ -169,3 +183,25 @@ def refresh(
     token_response = _token_response(user, response)
     logger.info("auth.refresh_succeeded user_id=%s", user.id)
     return token_response
+
+
+@router.post(
+    "/ws-ticket",
+    response_model=WsTicketResponse,
+    responses={
+        401: {"description": "Missing or invalid access token"},
+        403: {"description": "User authentication required"},
+    },
+)
+def ws_ticket(
+    payload: WsTicketRequest,
+    response: Response,
+    user: User = Depends(require_user),
+) -> WsTicketResponse:
+    """Emite ticket efêmero para o browser abrir o WebSocket de telemetria."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return WsTicketResponse(
+        ticket=create_ws_ticket(user, payload.app_id),
+        expires_in=int(WS_TICKET_TTL.total_seconds()),
+    )

@@ -14,7 +14,10 @@ from telemetry_consumer.db import (
     ping_db,
     probe_db,
 )
+from telemetry_consumer.log_redaction import install_ticket_redaction
 from telemetry_consumer.routers.telemetry import router as telemetry_router
+
+install_ticket_redaction()
 
 logger = logging.getLogger(__name__)
 

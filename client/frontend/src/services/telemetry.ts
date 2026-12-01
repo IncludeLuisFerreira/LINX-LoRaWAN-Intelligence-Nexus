@@ -68,14 +68,31 @@ export function buildSeries(
     .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
 }
 
+export interface WsTicket {
+  ticket: string;
+  expires_in: number;
+}
+
+/** Solicita ticket efêmero (type=ws) para o app autenticado. */
+export async function fetchWsTicket(appId: string): Promise<string> {
+  const response = await api.post<WsTicket>('/auth/ws-ticket', {
+    app_id: appId,
+  });
+  return response.data.ticket;
+}
+
 /** URL absoluta do WebSocket de telemetria para o app. */
-export function buildTelemetrySocketUrl(appId: string): string {
+export function buildTelemetrySocketUrl(
+  appId: string,
+  ticket?: string,
+): string {
   const base = import.meta.env.VITE_WS_URL;
   const prefix =
     base && base.trim() !== ''
       ? base.replace(/\/$/, '')
       : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
-  return `${prefix}/ws/telemetry/${appId}`;
+  const url = `${prefix}/ws/telemetry/${appId}`;
+  return ticket ? `${url}?ticket=${encodeURIComponent(ticket)}` : url;
 }
 
 /** Valida e normaliza uma mensagem recebida do WebSocket. */

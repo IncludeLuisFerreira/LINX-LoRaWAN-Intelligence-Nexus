@@ -18,6 +18,7 @@ os.environ.setdefault(
 )
 os.environ.setdefault("RABBITMQ_ADMIN_PASSWORD", "ci-rabbit-admin-pass")
 os.environ.setdefault("RABBITMQ_TENANT_SECRET", "ci-rabbit-tenant-secret")
+os.environ.setdefault("APP_KEY_ENCRYPTION_KEY", "11" * 32)
 
 
 def _generate_jwt_private_key() -> str:

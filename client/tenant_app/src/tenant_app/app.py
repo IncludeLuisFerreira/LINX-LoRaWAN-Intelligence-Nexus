@@ -19,8 +19,9 @@ def create_app() -> FastAPI:
     """Monta o app mínimo usado para validar o provisionamento Docker.
 
     O `/health` fica público para o healthcheck do container. O `/info`
-    exige o token de serviço compartilhado, provando que o provisioner
-    injetou a credencial correta no ambiente do tenant.
+    exige o token exclusivo do tenant (`TENANT_SERVICE_TOKEN`), que não abre o
+    plano de controle; o fallback para `SERVICE_TOKEN` existe apenas para
+    compatibilidade local.
     """
     app = FastAPI(
         title="LINX Tenant App",
@@ -41,18 +42,20 @@ def create_app() -> FastAPI:
             alias=SERVICE_TOKEN_HEADER,
         ),
     ) -> InfoResponse:
-        expected = os.getenv("SERVICE_TOKEN", "")
+        expected = os.getenv("TENANT_SERVICE_TOKEN", "") or os.getenv(
+            "SERVICE_TOKEN", ""
+        )
         if not expected:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="SERVICE_TOKEN is not configured",
+                detail="TENANT_SERVICE_TOKEN is not configured",
             )
 
         provided = x_service_token or ""
         if not secrets.compare_digest(provided, expected):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid service token",
+                detail="Invalid tenant token",
             )
 
         return InfoResponse(

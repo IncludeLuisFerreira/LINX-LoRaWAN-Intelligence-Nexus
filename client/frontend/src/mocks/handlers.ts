@@ -201,6 +201,7 @@ function mockAccessToken(): string {
   const payload = encode({
     sub: 'mock-user',
     email: 'demo@linx.local',
+    type: 'access',
     permissions: [
       'tenant:read',
       'application:read',
@@ -245,6 +246,16 @@ export const handlers = [
         },
       },
     );
+  }),
+
+  http.post('*/api/v1/auth/ws-ticket', async ({ request }) => {
+    const body = (await request.json()) as { app_id?: string };
+
+    if (!body.app_id) {
+      return validationError('app_id is required');
+    }
+
+    return HttpResponse.json({ ticket: 'mock-ticket', expires_in: 60 });
   }),
 
   // --- TENANTS ---

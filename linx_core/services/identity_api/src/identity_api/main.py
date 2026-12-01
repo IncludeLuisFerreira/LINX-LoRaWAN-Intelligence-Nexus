@@ -21,7 +21,8 @@ from identity_api.routes.tenant import router
 from identity_api.routes.user import router as user_router
 from identity_api.security import (
     ensure_service_token_configured,
-    verify_service_token,
+    get_current_principal,
+    require_admin,
 )
 
 
@@ -33,10 +34,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 def create_app() -> FastAPI:
-    """Monta a aplicação com o plano de controle protegido por token.
+    """Monta a aplicação com o plano de controle autenticado.
 
-    O Swagger/OpenAPI só é exposto fora de produção. Todos os routers de
-    negócio exigem `X-Service-Token`; `/health` permanece público para os
+    O Swagger/OpenAPI só é exposto fora de produção. Os routers de negócio
+    aceitam access JWT de usuário ou `X-Service-Token` de chamadas internas;
+    `/api/v1/user` exige admin. `/health` permanece público para os
     healthchecks internos.
     """
     expose_docs = identity_settings.environment != "production"
@@ -48,7 +50,8 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if expose_docs else None,
         openapi_url="/openapi.json" if expose_docs else None,
     )
-    auth = [Depends(verify_service_token)]
+    auth = [Depends(get_current_principal)]
+    admin = [Depends(require_admin)]
 
     @application.get("/health")
     @application.head("/health", include_in_schema=False)
@@ -67,14 +70,14 @@ def create_app() -> FastAPI:
             "db": db_ok,
         }
 
-    # Login é público: o usuário ainda não possui token de serviço nem JWT.
+    # Login é público: o usuário ainda não possui access JWT.
     application.include_router(auth_router)
     application.include_router(router, dependencies=auth)
     application.include_router(application_router, dependencies=auth)
     application.include_router(application_status_router, dependencies=auth)
     application.include_router(jobs_router, dependencies=auth)
     application.include_router(devices_router, dependencies=auth)
-    application.include_router(user_router, dependencies=auth)
+    application.include_router(user_router, dependencies=admin)
     application.include_router(device_profile_router, dependencies=auth)
 
     return application

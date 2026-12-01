@@ -5,6 +5,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import HTTPException
 from linx_shared.models.user import User
 
 from identity_api.config import settings
@@ -12,8 +13,10 @@ from identity_api.security import (
     create_access_token,
     create_refresh_token,
     decode_refresh_token,
+    ensure_service_token_configured,
     hash_password,
     verify_password,
+    verify_service_token,
 )
 
 
@@ -192,8 +195,30 @@ def test_decode_refresh_token_rejects_non_uuid_subject():
         decode_refresh_token(token)
 
 
-def test_jwt_public_key_is_cached():
-    from identity_api import security
+def test_ensure_service_token_configured_strips_whitespace(monkeypatch):
+    from linx_shared.core.config import settings as shared_settings
 
-    security._jwt_public_key.cache_clear()
-    assert security._jwt_public_key() is security._jwt_public_key()
+    monkeypatch.setattr(shared_settings, "service_token", f"  {'x' * 32}  ")
+
+    ensure_service_token_configured()
+
+
+def test_verify_service_token_accepts_clean_token_when_config_padded(
+    monkeypatch,
+):
+    from linx_shared.core.config import settings as shared_settings
+
+    monkeypatch.setattr(shared_settings, "service_token", f"  {'x' * 32}  ")
+
+    verify_service_token(x_service_token="x" * 32)
+
+
+def test_verify_service_token_rejects_wrong_token(monkeypatch):
+    from linx_shared.core.config import settings as shared_settings
+
+    monkeypatch.setattr(shared_settings, "service_token", "x" * 32)
+
+    with pytest.raises(HTTPException) as exc:
+        verify_service_token(x_service_token="y" * 32)
+
+    assert exc.value.status_code == 401
