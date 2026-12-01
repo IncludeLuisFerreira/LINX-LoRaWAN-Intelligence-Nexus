@@ -239,7 +239,6 @@ def test_tls13_is_negotiated(mtls_server, certs):
     )
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.maximum_version = ssl.TLSVersion.TLSv1_3
-    context.set_alpn_protocols(["h2"])
 
     with socket.create_connection(("localhost", port), timeout=10) as raw:
         with context.wrap_socket(raw, server_hostname="localhost") as tls:

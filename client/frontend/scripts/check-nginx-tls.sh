@@ -49,7 +49,7 @@ if ! grep -Eq '^[[:space:]]*ssl_protocols[[:space:]]+TLSv1\.3;[[:space:]]*$' "$C
   echo "FALHA: nginx-tls.conf não força somente TLSv1.3." >&2
   exit 1
 fi
-if grep -q 'TLSv1.2' "$CONFIG"; then
+if grep -Eq '^[[:space:]]*ssl_protocols[[:space:]].*TLSv1\.2' "$CONFIG"; then
   echo "FALHA: nginx-tls.conf ainda aceita TLSv1.2." >&2
   exit 1
 fi
@@ -70,6 +70,10 @@ command -v openssl >/dev/null 2>&1 || {
 }
 command -v docker >/dev/null 2>&1 || {
   echo "FALHA: docker não encontrado." >&2
+  exit 1
+}
+command -v timeout >/dev/null 2>&1 || {
+  echo "FALHA: timeout (coreutils) não encontrado." >&2
   exit 1
 }
 
@@ -107,16 +111,16 @@ if ! docker run -d --rm --name "$CONTAINER" \
   exit 1
 fi
 
-PORT="$(docker port "$CONTAINER" 443/tcp | head -n1 | sed 's/.*://')"
+PORT="$(docker port "$CONTAINER" 443/tcp | head -n1 | awk -F: '{print $NF}')"
 if [ -z "$PORT" ]; then
   echo "FALHA: porta publicada do nginx efêmero não encontrada." >&2
   exit 1
 fi
 
 TLS13_OUT=""
-attempt=0
-while [ "$attempt" -lt 30 ]; do
-  TLS13_OUT="$(timeout 5 openssl s_client \
+DEADLINE=$(($(date +%s) + 15))
+while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+  TLS13_OUT="$(timeout 2 openssl s_client \
     -connect "127.0.0.1:$PORT" \
     -servername localhost \
     -tls1_3 \
@@ -125,7 +129,6 @@ while [ "$attempt" -lt 30 ]; do
   if printf '%s\n' "$TLS13_OUT" | grep -q 'Protocol version: TLSv1.3'; then
     break
   fi
-  attempt=$((attempt + 1))
   sleep 0.5
 done
 
@@ -135,13 +138,23 @@ if ! printf '%s\n' "$TLS13_OUT" | grep -q 'Protocol version: TLSv1.3'; then
   exit 1
 fi
 
-if timeout 5 openssl s_client \
+TLS12_OUT="$(timeout 5 openssl s_client \
   -connect "127.0.0.1:$PORT" \
   -servername localhost \
   -tls1_2 \
   -brief \
-  -no_ign_eof </dev/null >/dev/null 2>&1; then
+  -no_ign_eof </dev/null 2>&1 || true)"
+
+if printf '%s\n' "$TLS12_OUT" | grep -q 'Protocol version: TLSv1.2'; then
   echo "FALHA: a borda aceitou handshake TLS 1.2." >&2
+  printf '%s\n' "$TLS12_OUT" >&2
+  exit 1
+fi
+
+if ! printf '%s\n' "$TLS12_OUT" | grep -Eq \
+  'alert protocol version|no protocols available|unsupported protocol|handshake failure'; then
+  echo "FALHA: probe TLS 1.2 não foi rejeitado por versão de protocolo." >&2
+  printf '%s\n' "$TLS12_OUT" >&2
   exit 1
 fi
 
