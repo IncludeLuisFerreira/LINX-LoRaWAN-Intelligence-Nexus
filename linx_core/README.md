@@ -435,7 +435,7 @@ make build-tenant-image
 
 cd linx_core
 cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e DOCKER_GID
-cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY só no identity_api
+cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY e APP_KEY_ENCRYPTION_KEY só no identity_api
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
@@ -467,6 +467,7 @@ Resposta esperada (`200`):
 | `SERVICE_TOKEN`      | Token do plano de controle/tenant (REST; mín. 32 chars).         | *(obrigatório)*                 |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica a chamada gRPC ao `docker_provisioner` (mín. 32 chars). Nunca é injetado no container do tenant. | *(obrigatório)* |
 | `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
+| `APP_KEY_ENCRYPTION_KEY` | Chave mestra de 32 bytes (base64 ou 64 hex) para criptografar `devices.app_key` com AES-256-GCM. Obrigatória no `identity_api` e no backfill da migration; fica em `identity_api.env`/`linx-app-key-secret`, nunca no `.env` compartilhado. | *(obrigatório)* |
 | `DOCKER_GID`         | GID do grupo dono de `/var/run/docker.sock`.                     | `990`                           |
 | `RABBITMQ_ADMIN_USER` | Usuário admin do broker (Compose).                              | `linx`                          |
 | `RABBITMQ_ADMIN_PASSWORD` | Senha admin do broker (obrigatória no Compose).             | `change-me-in-production`       |
@@ -499,6 +500,14 @@ Resposta esperada (`200`):
 > uma linha, com `\n` literal se necessário). O `identity_api` não sobe sem a
 > chave privada. Ao trocar o par, faça rollout coordenado dos dois serviços;
 > tokens antigos deixam de valer.
+
+> **`app_key` em repouso (#85):** gere `APP_KEY_ENCRYPTION_KEY` com
+> `openssl rand -base64 32`. O `identity_api` grava em `devices.app_key` um
+> blob AES-256-GCM versionado e a migration faz o backfill dos dispositivos
+> antigos; sem a chave, migrar um banco com dispositivos falha de forma
+> explícita. Perder a chave torna os `app_key` irrecuperáveis, então guarde-a
+> no backup de segredos. No Kubernetes, use o Secret dedicado
+> `linx-app-key-secret` (injetado no migration e no container principal).
 
 > **Segurança (mTLS, #82):** o gRPC entre `client_agent` e `agent_bridge` exige
 > certificado de cliente assinado pela CA configurada em `GRPC_CA_CERT_PATH`

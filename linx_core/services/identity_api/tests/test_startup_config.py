@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from identity_api.config import IdentitySettings
 
 _VALID_DB = "postgresql+psycopg://u:p@h:5432/db"
+_VALID_ENCRYPTION_KEY = "22" * 32
 
 
 def _valid_env(monkeypatch):
@@ -14,6 +15,7 @@ def _valid_env(monkeypatch):
     monkeypatch.setenv("RABBITMQ_ADMIN_PASSWORD", "real-admin-pass")
     monkeypatch.setenv("RABBITMQ_TENANT_SECRET", "real-tenant-secret")
     monkeypatch.setenv("JWT_PRIVATE_KEY", os.environ["JWT_PRIVATE_KEY"])
+    monkeypatch.setenv("APP_KEY_ENCRYPTION_KEY", _VALID_ENCRYPTION_KEY)
 
 
 def test_startup_accepts_full_config(monkeypatch):
@@ -34,6 +36,63 @@ def test_startup_accepts_jwt_private_key(monkeypatch):
     assert key.key_size >= 2048
     assert "BEGIN" in settings.jwt_private_key
     assert settings.jwt_private_key not in repr(settings)
+
+
+def test_startup_accepts_app_key_encryption_key(monkeypatch):
+    _valid_env(monkeypatch)
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.app_key_encryption_key == _VALID_ENCRYPTION_KEY
+    assert settings.app_key_encryption_key_bytes == b"\x22" * 32
+    assert settings.app_key_encryption_key not in repr(settings)
+
+
+def test_startup_accepts_base64_app_key_encryption_key(monkeypatch):
+    import base64
+
+    _valid_env(monkeypatch)
+    encoded = base64.b64encode(b"k" * 32).decode()
+    monkeypatch.setenv("APP_KEY_ENCRYPTION_KEY", encoded)
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.app_key_encryption_key_bytes == b"k" * 32
+
+
+def test_startup_accepts_legacy_encryption_key_name(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENCRYPTION_KEY", _VALID_ENCRYPTION_KEY)
+    monkeypatch.delenv("APP_KEY_ENCRYPTION_KEY", raising=False)
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.app_key_encryption_key_bytes == b"\x22" * 32
+
+
+def test_startup_rejects_missing_app_key_encryption_key(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.delenv("APP_KEY_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
+
+    with pytest.raises(ValidationError, match="APP_KEY_ENCRYPTION_KEY"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_rejects_invalid_app_key_encryption_key(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("APP_KEY_ENCRYPTION_KEY", "not-a-key")
+
+    with pytest.raises(ValidationError, match="APP_KEY_ENCRYPTION_KEY"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_rejects_short_app_key_encryption_key(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("APP_KEY_ENCRYPTION_KEY", "22" * 16)
+
+    with pytest.raises(ValidationError, match="APP_KEY_ENCRYPTION_KEY"):
+        IdentitySettings(_env_file=None)
 
 
 def test_startup_rejects_missing_jwt_private_key(monkeypatch):

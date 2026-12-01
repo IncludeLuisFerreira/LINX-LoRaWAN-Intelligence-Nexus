@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, LargeBinary, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -43,8 +43,10 @@ class Device(Base):
         nullable=False,
     )
 
-    app_key: Mapped[str] = mapped_column(
-        String(32),
+    # Blob AES-256-GCM (versão + nonce + ciphertext/tag), nunca o app_key
+    # em texto claro. A descriptografia fica no identity_api (#85).
+    app_key: Mapped[bytes] = mapped_column(
+        LargeBinary(),
         nullable=False,
     )
 
