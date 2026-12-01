@@ -87,7 +87,7 @@ def test_protected_route_without_token_returns_401(method, path):
     response = getattr(client, method)(url, params=params, **kwargs)
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid service token"}
+    assert response.json() == {"detail": "Could not validate credentials"}
 
 
 def test_protected_route_with_unconfigured_token_returns_503(monkeypatch):

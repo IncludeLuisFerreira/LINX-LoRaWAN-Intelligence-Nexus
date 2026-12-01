@@ -1,3 +1,5 @@
+from typing import Literal
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from linx_shared.core.config import (
@@ -15,13 +17,26 @@ from identity_api.crypto import (
 
 
 class IdentitySettings(Settings):
-    environment: str = "development"
+    environment: Literal["development", "staging", "production"] = (
+        "development"
+    )
     jwt_private_key: str = Field(default="", repr=False)
     # Nome legado citado na issue #85. Declarado como campo (e não lido de
     # `os.environ` no validador) para que valores vindos de dotenv/.env sejam
     # honrados. O nome canônico continua sendo APP_KEY_ENCRYPTION_KEY.
     encryption_key: str = Field(default="", repr=False)
     app_key_encryption_key: str = Field(default="", repr=False)
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _normalize_environment(cls, value: str) -> str:
+        normalized = str(value).strip().lower()
+        if normalized not in {"development", "staging", "production"}:
+            raise ValueError(
+                "ENVIRONMENT must be one of: development, staging, "
+                "production."
+            )
+        return normalized
 
     chirpstack_host: str = "localhost:8080"
     chirpstack_api_token: str = ""

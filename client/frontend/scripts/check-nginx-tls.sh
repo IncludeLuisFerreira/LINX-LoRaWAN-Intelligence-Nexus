@@ -43,6 +43,13 @@ assert_contains 'resolver 127.0.0.11'
 assert_contains 'set $frontend "frontend:80";'
 assert_contains 'proxy_set_header X-Forwarded-Proto https;'
 assert_contains 'map $http_upgrade $connection_upgrade'
+assert_contains 'map $uri $access_loggable {'
+assert_contains '~^/ws/ 0;'
+log_lines="$(grep -cF 'access_log /var/log/nginx/access.log combined if=$access_loggable;' "$CONFIG" || true)"
+if [ "$log_lines" -ne 2 ]; then
+  echo "FALHA: access log do /ws não está suprimido nos dois servers." >&2
+  exit 1
+fi
 
 if [ "$STATIC_ONLY" -eq 1 ]; then
   echo "OK: diretivas obrigatórias presentes (nginx -t ignorado)."

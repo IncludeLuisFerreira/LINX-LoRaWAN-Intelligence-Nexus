@@ -5,7 +5,8 @@ startup e resolve a configuração de cada tenant sob demanda via
 `GetAppConfig(app_id)`, com cache TTL. O endpoint protegido
 `/api/v1/agent/me` valida JWT RS256 emitido pelo `identity_api` usando a
 chave pública de `JWT_PUBLIC_KEY`. O roteamento de requisições de usuários
-continua no `identity_api` (`linx_core/`); `/health` permanece público.
+continua no `identity_api` (`linx_core/`); `/health` exige o token de serviço
+compartilhado (`X-Service-Token`, #84), distinto do JWT de usuário.
 
 > A ingestão de telemetria é feita pelo serviço **routing**
 > (`middleware/services/routing`): ele consome os uplinks do ChirpStack via MQTT e
@@ -27,13 +28,30 @@ continua no `identity_api` (`linx_core/`); `/health` permanece público.
 
 | Método | Rota      | Descrição                                                        |
 | :----: | --------- | ---------------------------------------------------------------- |
-| `GET`  | `/health` | Health check: `{"status":"ok","saas_grpc":true}` (503 e `degraded` quando o SaaS está inacessível). Público. |
+| `GET`  | `/health` | Health check: `{"status":"ok","saas_grpc":true}` (503 e `degraded` quando o SaaS está inacessível). Exige `X-Service-Token`; sem header retorna `401`. |
 | `GET`  | `/api/v1/agent/me` | Endpoint protegido por JWT: devolve as claims do token. Sem token/inválido retorna `401`. |
 
 > A ingestão de telemetria **não** passa por REST: o `client_agent` deixa de expor
 > `POST /ingest`. Ele fica com o cliente gRPC (`GetAppConfig`), `GET /health` e
 > `GET /api/v1/agent/me`. A ingestão é feita pelo `routing` (MQTT → RabbitMQ) e
 > persistida pelo `telemetry_consumer`.
+
+### 🔐 Migração para `X-Service-Token` (#84)
+
+Ao atualizar um ambiente existente, **siga a ordem abaixo**. Monitores e probes
+que chamam `/health` sem o header passam a receber `401`; se `SERVICE_TOKEN` não
+estiver configurado no agente, o endpoint responde `503` (fail-closed).
+
+1. **Configure `SERVICE_TOKEN`** no ambiente do `client_agent` e nos componentes
+   internos que consultam `/health`, usando o mesmo segredo compartilhado com o
+   SaaS.
+2. **Atualize monitores e probes** para enviar
+   `X-Service-Token: <SERVICE_TOKEN>`. Contra a versão antiga do agente o header
+   extra é ignorado, então essa etapa não quebra o monitoramento.
+3. **Faça o deploy** do `client_agent` com o guard habilitado.
+
+Não inverta a ordem: deploy antes de atualizar o monitor derruba o health check
+(`401`), e deploy sem `SERVICE_TOKEN` configurado deixa o endpoint em `503`.
 
 ## 🌐 Fluxo ponta-a-ponta com `curl`
 
@@ -88,7 +106,12 @@ content-type: application/json
 ### 2. Conferir a conectividade gRPC do Client Agent
 
 ```bash
+# Sem X-Service-Token: 401
 curl -i http://<agent>:8001/health
+
+# Com o token de serviço compartilhado com o SaaS: 200
+curl -i http://<agent>:8001/health \
+  -H "X-Service-Token: <SERVICE_TOKEN>"
 # esperado: 200 {"status":"ok","saas_grpc":true}
 ```
 
@@ -115,8 +138,10 @@ Os comandos são os mesmos; mude apenas o host:
 
 - `<saas>` e `<agent>` → IP público ou DNS das instâncias EC2 (podem ser a mesma
   máquina, com portas distintas).
-- **Security Group (inbound):** libere `8000` (REST) e `8001` (`/health`). A porta
-  `50051` (gRPC) **não** deve ir para `0.0.0.0/0` — restrinja ao IP do Client Agent.
+- **Security Group (inbound):** libere `8000` (REST) e `8001` (`/health`) apenas
+  para IPs internos do SaaS; `/health` exige `X-Service-Token` e não é um probe
+  público. A porta `50051` (gRPC) **não** deve ir para `0.0.0.0/0` — restrinja
+  ao IP do Client Agent.
 - Com a borda TLS em nginx (#181), use `https://<dominio>` no lugar de
   `http://<saas>`; o encaminhamento interno para o backend permanece em HTTP.
 
@@ -126,7 +151,8 @@ Os comandos são os mesmos; mude apenas o host:
 | -------------------------- | ------------------------------------------------------------------------- |
 | `307` em `/api/v1/tenant`  | Falta a barra final (`/api/v1/tenant/`).                                 |
 | `422 Unprocessable Entity` | Payload fora do schema (`name` ausente, tipos errados).                  |
-| `503 Service Unavailable`  | gRPC do SaaS inacessível (`saas_grpc: false` em `/health`).              |
+| `401 Unauthorized`         | `X-Service-Token` ausente/inválido em `/health` (#84).                   |
+| `503 Service Unavailable`  | gRPC do SaaS inacessível (`saas_grpc: false`) ou `SERVICE_TOKEN` não configurado. |
 | `404 Not Found`            | `tenant_id`/`app_id` inexistente em rotas com `{id}`.                    |
 
 > Visão completa da topologia, contrato gRPC e variáveis de ambiente:
@@ -138,9 +164,10 @@ Os comandos são os mesmos; mude apenas o host:
 | ----------------------------- | ----------------------------------------------- |
 | `pyproject.toml`              | Dependências, pacote `agent` e tasks de dev.    |
 | `poetry.lock`                 | Versões travadas das dependências.              |
-| `src/agent/main.py`           | Aplicação FastAPI, lifespan gRPC e `/health`.   |
-| `src/agent/config.py`         | `AgentSettings` (host gRPC, timeout, TTL do cache, chave pública JWT) via env. |
+| `src/agent/main.py`           | Aplicação FastAPI, lifespan gRPC e `/health` (protegido por token de serviço). |
+| `src/agent/config.py`         | `AgentSettings` (host gRPC, timeout, TTL do cache, chave pública JWT e `SERVICE_TOKEN`) via env. |
 | `src/agent/auth.py`           | Dependency `get_current_user`: valida `Authorization: Bearer` (RS256) contra `JWT_PUBLIC_KEY`. |
+| `src/agent/service_token.py`  | Dependency `verify_service_token`: valida `X-Service-Token` em `/health` (#84). |
 | `src/agent/grpc_client.py`    | `SaasGrpcClient` (`GetAppConfig` + cache TTL + conectividade). |
 | `linx_shared.grpc`            | Stubs gRPC do contrato `linx_agent.proto` (pacote compartilhado). |
 | `tests/test_main.py`          | Testes do `/health` e do lifespan com `TestClient`. |
@@ -165,7 +192,7 @@ poetry run uvicorn agent.main:app --reload --port 8001
 Verificação:
 
 ```bash
-curl http://localhost:8001/health
+curl -H "X-Service-Token: <SERVICE_TOKEN>" http://localhost:8001/health
 # {"status":"ok","saas_grpc":true}
 ```
 
@@ -182,14 +209,16 @@ Configuração por variáveis de ambiente:
 | `GRPC_TIMEOUT_SECONDS`     | `5`             | Timeout (s) das chamadas/checagem gRPC.        |
 | `CONFIG_CACHE_TTL_SECONDS` | `60`            | TTL (s) do cache de `GetAppConfig` por `app_id`. |
 | `JWT_PUBLIC_KEY`           | `""`            | Chave pública RS256 do SaaS usada em `/api/v1/agent/me`. Deve corresponder ao `JWT_PRIVATE_KEY` do `identity_api`. Use `\n` para quebras de linha. |
+| `SERVICE_TOKEN`            | `""`            | Segredo de infraestrutura compartilhado com o SaaS, exigido no header `X-Service-Token` de `/health` (#84). Distinto do JWT de usuário; sem ele o health falha fechado com `503`. |
 
 > `SAAS_GRPC_HOST` precisa apontar para um endereço alcançável de dentro do
 > container do middleware. `localhost:50051` só funciona em dev na mesma máquina;
 > em container use o IP privado/DNS do SaaS ou um alias de rede Docker.
 
-> O `/health` revalida a conectividade com um cache curto (5 s) e retorna
-> `503`/`degraded` enquanto o SaaS estiver inacessível. Por isso não deve ser
-> usado como probe de liveness — apenas como readiness de dependência.
+> O `/health` exige `X-Service-Token` (#84) e revalida a conectividade com um
+> cache curto (5 s), retornando `503`/`degraded` enquanto o SaaS estiver
+> inacessível. Por isso não deve ser usado como probe de liveness — apenas como
+> readiness de dependência, chamado por componentes internos do SaaS.
 
 ## 🧪 Testes
 

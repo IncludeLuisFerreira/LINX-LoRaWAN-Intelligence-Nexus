@@ -10,6 +10,8 @@
 **/.pytest_cache
 **/.coverage
 **/htmlcov
+**/*.pem
+**/*.key
 site
 node_modules
 **/node_modules

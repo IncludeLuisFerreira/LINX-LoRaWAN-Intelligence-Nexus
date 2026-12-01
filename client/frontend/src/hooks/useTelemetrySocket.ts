@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   buildTelemetrySocketUrl,
+  fetchWsTicket,
   parseTelemetryMessage,
   type TelemetryItem,
 } from '../services/telemetry';
@@ -32,11 +33,11 @@ export function useTelemetrySocket(
   useEffect(() => {
     if (!appId) return;
 
-    const ws = new WebSocket(buildTelemetrySocketUrl(appId));
     // Só este efeito pode reportar status enquanto estiver ativo. Eventos de um
     // socket já substituído (StrictMode re-monta o efeito) devem ser ignorados,
     // senão um `onclose` atrasado sobrescreve o status do socket atual.
     let active = true;
+    let ws: WebSocket | null = null;
     const update = (status: TelemetrySocketStatus) => {
       if (active) setState({ appId, status });
     };
@@ -53,27 +54,42 @@ export function useTelemetrySocket(
       }
     };
 
-    ws.onopen = () => {
-      clearConnectTimeout();
-      update('online');
+    const connect = async () => {
+      let ticket: string;
+      try {
+        ticket = await fetchWsTicket(appId);
+      } catch {
+        clearConnectTimeout();
+        update('offline');
+        return;
+      }
+      if (!active) return;
+
+      ws = new WebSocket(buildTelemetrySocketUrl(appId, ticket));
+      ws.onopen = () => {
+        clearConnectTimeout();
+        update('online');
+      };
+      ws.onmessage = (event) => {
+        const item = parseTelemetryMessage(event.data);
+        if (item) onMessageRef.current(item);
+      };
+      ws.onerror = () => {
+        clearConnectTimeout();
+        update('offline');
+      };
+      ws.onclose = () => {
+        clearConnectTimeout();
+        update('offline');
+      };
     };
-    ws.onmessage = (event) => {
-      const item = parseTelemetryMessage(event.data);
-      if (item) onMessageRef.current(item);
-    };
-    ws.onerror = () => {
-      clearConnectTimeout();
-      update('offline');
-    };
-    ws.onclose = () => {
-      clearConnectTimeout();
-      update('offline');
-    };
+
+    void connect();
 
     return () => {
       active = false;
       clearConnectTimeout();
-      ws.close();
+      ws?.close();
     };
   }, [appId]);
 

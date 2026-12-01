@@ -6,5 +6,7 @@
 **/.mypy_cache
 **/.venv
 **/.coverage
+**/*.pem
+**/*.key
 .git
 **/tests

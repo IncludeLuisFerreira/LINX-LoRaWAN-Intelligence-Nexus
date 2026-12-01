@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, Request, Response, status
 from agent.auth import get_current_user
 from agent.config import AgentSettings
 from agent.grpc_client import SaasGrpcClient
+from agent.service_token import verify_service_token
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,9 @@ HEALTH_CACHE_TTL_SECONDS = 5.0
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = AgentSettings()
+    # Reutilizada pelas dependencies por request (ex.: guard do /health)
+    # para não reler o .env a cada chamada.
+    app.state.settings = settings
     client = SaasGrpcClient(
         server=settings.saas_grpc_host,
         timeout=settings.grpc_timeout_seconds,
@@ -57,7 +61,7 @@ async def _is_saas_connected(fastapi_app: FastAPI) -> bool:
     return connected
 
 
-@app.get("/health")
+@app.get("/health", dependencies=[Depends(verify_service_token)])
 async def health(request: Request, response: Response) -> dict:
     connected = await _is_saas_connected(request.app)
     if not connected:
@@ -72,7 +76,7 @@ async def health(request: Request, response: Response) -> dict:
 async def agent_me(user: dict = Depends(get_current_user)) -> dict:
     """Endpoint protegido: devolve as claims do JWT validado.
 
-    `GET /health` continua público (probe/readiness) e não é afetado por
-    esta dependência.
+    `GET /health` exige `X-Service-Token` (#84) e não usa esta dependência
+    de JWT: as duas credenciais são independentes.
     """
     return user

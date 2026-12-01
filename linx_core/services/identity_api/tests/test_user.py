@@ -72,7 +72,7 @@ def test_missing_token_returns_401():
     response = client.get(BASE)
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Invalid service token"}
+    assert response.json() == {"detail": "Could not validate credentials"}
 
 
 def test_wrong_token_returns_401():
@@ -170,7 +170,7 @@ def test_create_user_stores_argon2_hash(db_connection):
     stored = _stored_hash(db_connection, "hash@example.com")
 
     assert stored != "secret12345"
-    assert stored.startswith("$argon2")
+    assert stored.startswith("$argon2id$")
     assert password_hasher.verify(stored, "secret12345")
 
 
@@ -272,6 +272,91 @@ def test_patch_user_updates_fields_rehashes_password(db_connection):
 
     stored = _stored_hash(db_connection, "patch@example.com")
     assert password_hasher.verify(stored, "newsecret123")
+
+
+def test_patch_user_updates_role():
+    created = _create_user(email="role@example.com")
+
+    response = client.patch(
+        f"{BASE}/{created['id']}",
+        json={"role": "admin"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_admin"] is True
+
+
+def test_patch_user_rejects_demoting_last_active_admin():
+    created = _create_user(email="last-admin@example.com")
+    promoted = client.patch(
+        f"{BASE}/{created['id']}", json={"role": "admin"}, headers=AUTH
+    )
+    assert promoted.status_code == 200
+
+    response = client.patch(
+        f"{BASE}/{created['id']}", json={"role": "member"}, headers=AUTH
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Cannot remove the last active admin"}
+
+
+def test_patch_user_rejects_deactivating_last_active_admin():
+    created = _create_user(email="last-admin-deactivate@example.com")
+    promoted = client.patch(
+        f"{BASE}/{created['id']}", json={"role": "admin"}, headers=AUTH
+    )
+    assert promoted.status_code == 200
+
+    response = client.patch(
+        f"{BASE}/{created['id']}", json={"is_active": False}, headers=AUTH
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Cannot remove the last active admin"}
+
+
+def test_patch_user_allows_demoting_admin_with_another_active_admin():
+    first = _create_user(email="admin-a@example.com")
+    second = _create_user(email="admin-b@example.com")
+    for user in (first, second):
+        promoted = client.patch(
+            f"{BASE}/{user['id']}", json={"role": "admin"}, headers=AUTH
+        )
+        assert promoted.status_code == 200
+
+    response = client.patch(
+        f"{BASE}/{first['id']}", json={"role": "member"}, headers=AUTH
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_admin"] is False
+
+
+def test_delete_user_rejects_deactivating_last_active_admin():
+    created = _create_user(email="last-admin-delete@example.com")
+    promoted = client.patch(
+        f"{BASE}/{created['id']}", json={"role": "admin"}, headers=AUTH
+    )
+    assert promoted.status_code == 200
+
+    response = client.delete(f"{BASE}/{created['id']}", headers=AUTH)
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Cannot remove the last active admin"}
+
+
+def test_patch_user_rejects_invalid_role():
+    created = _create_user(email="bad-role@example.com")
+
+    response = client.patch(
+        f"{BASE}/{created['id']}",
+        json={"role": "owner"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 422
 
 
 def test_patch_user_normalizes_email():

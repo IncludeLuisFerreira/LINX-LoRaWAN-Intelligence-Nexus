@@ -113,6 +113,77 @@
         }
       }
     },
+    "/api/v1/auth/ws-ticket": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Ws Ticket",
+        "description": "Emite ticket efêmero para o browser abrir o WebSocket de telemetria.",
+        "operationId": "ws_ticket_api_v1_auth_ws_ticket_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Service-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Service-Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WsTicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WsTicketResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid access token"
+          },
+          "403": {
+            "description": "User authentication required"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tenant/": {
       "post": {
         "tags": [
@@ -120,6 +191,11 @@
         ],
         "summary": "Create Tenant",
         "operationId": "create_tenant_api_v1_tenant__post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "X-Service-Token",
@@ -179,6 +255,11 @@
         ],
         "summary": "List Tenants",
         "operationId": "list_tenants_api_v1_tenant_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -252,6 +333,11 @@
         ],
         "summary": "Get Tenant",
         "operationId": "get_tenant_api_v1_tenant__tenant_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -309,6 +395,11 @@
         ],
         "summary": "Update Tenant",
         "operationId": "update_tenant_api_v1_tenant__tenant_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -376,6 +467,11 @@
         ],
         "summary": "Delete Tenant",
         "operationId": "delete_tenant_api_v1_tenant__tenant_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -428,6 +524,11 @@
         ],
         "summary": "Create Application",
         "operationId": "create_application_api_v1_tenant__tenant_id__applications_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -495,6 +596,11 @@
         ],
         "summary": "List Applications",
         "operationId": "list_applications_api_v1_tenant__tenant_id__applications_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -581,6 +687,11 @@
         ],
         "summary": "Get Application",
         "operationId": "get_application_api_v1_tenant__tenant_id__applications__application_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -648,6 +759,11 @@
         ],
         "summary": "Update Application",
         "operationId": "update_application_api_v1_tenant__tenant_id__applications__application_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -725,6 +841,11 @@
         ],
         "summary": "Delete Application",
         "operationId": "delete_application_api_v1_tenant__tenant_id__applications__application_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -788,6 +909,11 @@
         "summary": "Provision Application",
         "description": "Enfileira o provisionamento assíncrono do container da aplicação.\n\nO identity_api valida o vínculo tenant/application no banco e grava o\njob e a mensagem de outbox na mesma transação. A execução fica a cargo\ndo worker de provisionamento, consumindo a fila pelo broker.",
         "operationId": "provision_application_api_v1_tenant__tenant_id__applications__application_id__provision_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -861,6 +987,11 @@
         "summary": "Get Application Status",
         "description": "Retorna o status do container da aplicação, escopado pelo tenant.\n\nA fonte da verdade é a tabela `application_instances`, atualizada pelo\njobs_worker a cada ciclo de provisionamento. Não inspeciona o Docker\ndiretamente: o valor reflete o resultado do último ciclo processado.\n\nO vínculo tenant/aplicação é validado no banco. Aplicação inexistente ou\npertencente a outro tenant retorna 404 (nunca 403), para não revelar a\nexistência de aplicações de outros tenants.",
         "operationId": "get_application_status_api_v1_tenant__tenant_id__applications__application_id__status_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -934,6 +1065,11 @@
         "summary": "Get Job Status",
         "description": "Retorna o estado atual de um job do tenant informado.",
         "operationId": "get_job_status_api_v1_tenant__tenant_id__jobs__job_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "tenant_id",
@@ -1006,6 +1142,11 @@
         ],
         "summary": "List Devices",
         "operationId": "list_devices_api_v1_devices_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "app_id",
@@ -1090,6 +1231,11 @@
         ],
         "summary": "Create Device",
         "operationId": "create_device_api_v1_devices_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "X-Service-Token",
@@ -1149,6 +1295,11 @@
         ],
         "summary": "Update Device",
         "operationId": "update_device_api_v1_devices__device_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "device_id",
@@ -1216,6 +1367,11 @@
         ],
         "summary": "Delete Device",
         "operationId": "delete_device_api_v1_devices__device_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "device_id",
@@ -1268,6 +1424,11 @@
         ],
         "summary": "Create User",
         "operationId": "create_user_api_v1_user_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "X-Service-Token",
@@ -1308,7 +1469,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1334,6 +1495,11 @@
         ],
         "summary": "List Users",
         "operationId": "list_users_api_v1_user_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "skip",
@@ -1391,7 +1557,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1416,6 +1582,11 @@
         ],
         "summary": "Get User",
         "operationId": "get_user_api_v1_user__user_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -1456,7 +1627,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1482,6 +1653,11 @@
         ],
         "summary": "Update User",
         "operationId": "update_user_api_v1_user__user_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -1532,7 +1708,7 @@
             }
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
@@ -1541,7 +1717,7 @@
             "description": "User not found"
           },
           "409": {
-            "description": "Email already registered"
+            "description": "Email already registered or last active admin removal"
           },
           "422": {
             "description": "Validation Error",
@@ -1561,6 +1737,11 @@
         ],
         "summary": "Delete User",
         "operationId": "delete_user_api_v1_user__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "user_id",
@@ -1594,13 +1775,16 @@
             "description": "Successful Response"
           },
           "401": {
-            "description": "Missing or invalid service token"
+            "description": "Missing or invalid credentials"
           },
           "503": {
             "description": "Service token not configured"
           },
           "404": {
             "description": "User not found"
+          },
+          "409": {
+            "description": "Cannot remove the last active admin"
           },
           "422": {
             "description": "Validation Error",
@@ -1622,6 +1806,11 @@
         ],
         "summary": "List Device Profiles",
         "operationId": "list_device_profiles_api_v1_device_profile__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "parameters": [
           {
             "name": "app_id",
@@ -2496,6 +2685,21 @@
               }
             ],
             "title": "Is Active"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "member"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
           }
         },
         "additionalProperties": false,
@@ -2541,6 +2745,45 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WsTicketRequest": {
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "App Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_id"
+        ],
+        "title": "WsTicketRequest"
+      },
+      "WsTicketResponse": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "title": "Ticket"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ticket",
+          "expires_in"
+        ],
+        "title": "WsTicketResponse"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
       }
     }
   }

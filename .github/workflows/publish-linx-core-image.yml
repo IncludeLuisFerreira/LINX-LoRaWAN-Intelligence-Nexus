@@ -63,6 +63,17 @@ jobs:
           echo "$tags" >> "$GITHUB_OUTPUT"
           echo "EOF" >> "$GITHUB_OUTPUT"
 
+      - name: Garantir que chaves privadas ficam fora do contexto Docker
+        shell: bash
+        run: |
+          ignore_file="${{ inputs.context }}/.dockerignore"
+          for pattern in '**/*.pem' '**/*.key'; do
+            if ! grep -qF "$pattern" "$ignore_file"; then
+              echo "FALHA: $ignore_file não ignora $pattern." >&2
+              exit 1
+            fi
+          done
+
       - name: Set up Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 

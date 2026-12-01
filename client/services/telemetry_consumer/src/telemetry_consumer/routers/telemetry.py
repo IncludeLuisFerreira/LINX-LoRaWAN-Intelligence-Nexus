@@ -1,15 +1,17 @@
 """Rotas de leitura: listagem REST e stream WebSocket de telemetria.
 
-O plano de dados por tenant exige credencial de serviço (header
-`X-Service-Token`). O nginx do dashboard injeta o token server-side nos
-proxies `/api` e `/ws`, então o browser nunca conhece o segredo. O `app_id`
-continua validado contra o `settings.app_id` do pod (isolamento por pod).
+O REST `/telemetry` exige `X-Service-Token` (chamadas internas). O WebSocket
+`/ws/telemetry/{app_id}` exige um ticket efêmero `type=ws`, emitido pelo
+`identity_api` para um usuário autenticado e vinculado ao `app_id`; o ticket é
+validado localmente com `JWT_PUBLIC_KEY`. O `app_id` continua validado contra
+o `settings.app_id` do pod (isolamento por pod).
 """
 
 import contextlib
 import secrets
 from typing import Any
 
+import jwt
 from fastapi import (
     APIRouter,
     HTTPException,
@@ -26,6 +28,7 @@ MIN_LIMIT = 1
 MAX_LIMIT = 1000
 DEFAULT_LIMIT = 100
 SERVICE_TOKEN_HEADER = "X-Service-Token"
+WS_TICKET_TYPE = "ws"
 WS_UNAUTHORIZED = 4401
 WS_POLICY_VIOLATION = 1008
 
@@ -39,6 +42,28 @@ def _token_matches(provided: str | None, expected: str) -> bool:
     )
 
 
+def _ws_ticket_matches(
+    ticket: str | None, app_id: str, public_key: str
+) -> bool:
+    """Valida assinatura/expiração/tipo/app_id do ticket do WebSocket."""
+    if not public_key or not ticket:
+        return False
+    try:
+        claims = jwt.decode(
+            ticket,
+            public_key,
+            algorithms=["RS256"],
+        )
+    except jwt.PyJWTError:
+        return False
+    return (
+        claims.get("type") == WS_TICKET_TYPE
+        and claims.get("app_id") == app_id
+        and isinstance(claims.get("sub"), str)
+        and bool(claims["sub"])
+    )
+
+
 @router.get("/telemetry")
 async def get_telemetry(
     request: Request,
@@ -48,7 +73,8 @@ async def get_telemetry(
 ) -> dict[str, Any]:
     settings = request.app.state.settings
     if not _token_matches(
-        request.headers.get(SERVICE_TOKEN_HEADER), settings.service_token
+        request.headers.get(SERVICE_TOKEN_HEADER),
+        settings.telemetry_service_token,
     ):
         raise HTTPException(status_code=401, detail="Invalid service token")
     pool = getattr(request.app.state, "db_pool", None)
@@ -87,9 +113,8 @@ async def ws_telemetry(websocket: WebSocket, app_id: str) -> None:
     settings = websocket.app.state.settings
     # Validação antes de registrar o socket e de ler mensagens. O accept vem
     # antes do close apenas para o uvicorn entregar o código ao cliente.
-    if not _token_matches(
-        websocket.headers.get(SERVICE_TOKEN_HEADER), settings.service_token
-    ):
+    ticket = websocket.query_params.get("ticket")
+    if not _ws_ticket_matches(ticket, app_id, settings.jwt_public_key):
         await _reject_ws(websocket, WS_UNAUTHORIZED)
         return
     if app_id != settings.app_id:

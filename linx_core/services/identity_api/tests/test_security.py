@@ -1,15 +1,19 @@
 from uuid import UUID, uuid4
 
 import jwt
+import pytest
 from cryptography.hazmat.primitives import serialization
+from fastapi import HTTPException
 from linx_shared.models.user import User
 
 from identity_api.config import settings
 from identity_api.security import (
     create_access_token,
     create_refresh_token,
+    ensure_service_token_configured,
     hash_password,
     verify_password,
+    verify_service_token,
 )
 
 
@@ -90,3 +94,32 @@ def test_tokens_use_rs256():
     assert (
         jwt.get_unverified_header(create_refresh_token(user))["alg"] == "RS256"
     )
+
+
+def test_ensure_service_token_configured_strips_whitespace(monkeypatch):
+    from linx_shared.core.config import settings as shared_settings
+
+    monkeypatch.setattr(shared_settings, "service_token", f"  {'x' * 32}  ")
+
+    ensure_service_token_configured()
+
+
+def test_verify_service_token_accepts_clean_token_when_config_padded(
+    monkeypatch,
+):
+    from linx_shared.core.config import settings as shared_settings
+
+    monkeypatch.setattr(shared_settings, "service_token", f"  {'x' * 32}  ")
+
+    verify_service_token(x_service_token="x" * 32)
+
+
+def test_verify_service_token_rejects_wrong_token(monkeypatch):
+    from linx_shared.core.config import settings as shared_settings
+
+    monkeypatch.setattr(shared_settings, "service_token", "x" * 32)
+
+    with pytest.raises(HTTPException) as exc:
+        verify_service_token(x_service_token="y" * 32)
+
+    assert exc.value.status_code == 401
