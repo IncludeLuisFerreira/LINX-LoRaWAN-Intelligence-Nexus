@@ -19,6 +19,20 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Contadores são efêmeros; sem snapshot/AOF e sem volume.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
   identity_api:
     build:
       context: .
@@ -38,10 +52,16 @@ services:
       # Deprovisionamento dos containers/redes no DELETE de aplicação.
       - PROVISIONER_GRPC_HOST=${PROVISIONER_GRPC_HOST:-docker_provisioner:50052}
       - PROVISIONER_GRPC_TIMEOUT_SECONDS=${PROVISIONER_GRPC_TIMEOUT_SECONDS:-10}
+      - RATE_LIMIT_STORAGE_URI=redis://redis:6379/0
+      - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-100/minute}
+      - RATE_LIMIT_LOGIN=${RATE_LIMIT_LOGIN:-10/minute}
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
     ports:
       - "8000:8000"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - default
