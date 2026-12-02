@@ -58,6 +58,12 @@ class IdentitySettings(Settings):
     provisioner_grpc_host: str = ""
     provisioner_grpc_timeout_seconds: float = 10.0
 
+    # Rate limiting (issue #79). Em produção o storage precisa ser um Redis
+    # compartilhado entre réplicas; memory:// fica restrito a dev/staging.
+    rate_limit_storage_uri: str = "memory://"
+    rate_limit_default: str = "100/minute"
+    rate_limit_login: str = "10/minute"
+
     @field_validator("jwt_private_key")
     @classmethod
     def _validate_jwt_private_key(cls, value: str) -> str:
@@ -131,6 +137,17 @@ class IdentitySettings(Settings):
             )
         return value
 
+    @field_validator("rate_limit_storage_uri")
+    @classmethod
+    def _validate_rate_limit_storage_uri(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned.startswith(("memory://", "redis://", "rediss://")):
+            raise ValueError(
+                "RATE_LIMIT_STORAGE_URI must start with memory://, "
+                "redis:// or rediss://."
+            )
+        return cleaned
+
     @model_validator(mode="after")
     def _validate_provisioner_service_token(self) -> "IdentitySettings":
         # Host vazio desabilita o deprovisionamento; nesse caso o token não é
@@ -141,6 +158,20 @@ class IdentitySettings(Settings):
                 "PROVISIONER_SERVICE_TOKEN",
                 self.provisioner_service_token,
                 min_length=32,
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_rate_limit_storage_in_production(
+        self,
+    ) -> "IdentitySettings":
+        # memory:// não é compartilhado entre réplicas: em produção cada
+        # instância teria seu próprio contador e o limite seria multiplicado.
+        if self.environment == "production" and (
+            self.rate_limit_storage_uri.startswith("memory://")
+        ):
+            raise ValueError(
+                "RATE_LIMIT_STORAGE_URI must use Redis in production."
             )
         return self
 
