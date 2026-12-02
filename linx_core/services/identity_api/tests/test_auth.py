@@ -520,6 +520,19 @@ def test_login_returns_429_on_eleventh_attempt(rate_limiter_enabled):
     assert response.headers["Retry-After"].isdigit()
 
 
+def test_malformed_login_bodies_count_toward_limit(rate_limiter_enabled):
+    malformed = {"email": "not-an-email", "password": "x"}
+
+    for _ in range(10):
+        response = client.post(LOGIN_URL, json=malformed)
+        assert response.status_code == 422
+
+    response = client.post(LOGIN_URL, json=malformed)
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"].isdigit()
+
+
 def test_login_and_token_share_the_same_limit(rate_limiter_enabled):
     _create_user()
 

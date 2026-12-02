@@ -49,6 +49,18 @@ INVALID_REFRESH_TOKEN = "Invalid refresh token"
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
 
 
+@limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
+def login_rate_limit(request: Request, response: Response) -> None:
+    """Consome o limite de login antes da validação do corpo.
+
+    O FastAPI resolve dependências antes de validar o body; por isso uma
+    tentativa malformada (422) também conta. O `response` é exigido pelo
+    slowapi para injetar os headers `X-RateLimit-*`; ele não entra no
+    contrato OpenAPI.
+    """
+    return None
+
+
 class LoginRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -135,11 +147,13 @@ def _refresh_unauthorized() -> NoReturn:
 @router.post(
     "/login",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid credentials"}},
+    responses={
+        401: {"description": "Invalid credentials"},
+        429: {"description": "Too many login attempts"},
+    },
+    dependencies=[Depends(login_rate_limit)],
 )
-@limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
 def login(
-    request: Request,
     payload: LoginRequest,
     response: Response,
     db: Session = Depends(get_db),
@@ -151,11 +165,13 @@ def login(
 @router.post(
     "/token",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid credentials"}},
+    responses={
+        401: {"description": "Invalid credentials"},
+        429: {"description": "Too many login attempts"},
+    },
+    dependencies=[Depends(login_rate_limit)],
 )
-@limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
 def token(
-    request: Request,
     response: Response,
     form: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),

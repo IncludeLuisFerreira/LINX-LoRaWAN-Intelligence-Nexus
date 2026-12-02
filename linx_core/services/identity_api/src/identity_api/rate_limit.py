@@ -6,6 +6,11 @@ para contornar os routers aninhados do FastAPI 0.141. Por isso o slowapi é
 pinado exatamente em 0.1.10: ao atualizar a biblioteca, revalide os testes
 de limite global e de isenção do `/health` e remova o shim se o middleware
 upstream voltar a resolver as rotas incluídas sozinho.
+
+O limite global usa `application_limits` (escopo `global`) e não
+`default_limits`: o bucket fica compartilhado entre todas as rotas, em vez de
+um bucket por URL. O middleware também roda as chamadas síncronas ao storage
+em threadpool para não bloquear o event loop quando o Redis demora.
 """
 
 from collections.abc import Callable, Sequence
@@ -19,6 +24,7 @@ from slowapi.middleware import (
     sync_check_limits,
 )
 from slowapi.util import get_remote_address
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import (
     RequestResponseEndpoint,
 )
@@ -29,10 +35,21 @@ from starlette.types import Scope
 
 from identity_api.config import settings
 
+# Timeouts curtos para o Redis: uma falha de rede não pode segurar o event
+# loop nem a requisição por mais de um segundo por operação. O
+# `swallow_errors=True` cobre o erro e a API segue (falha aberta).
+_STORAGE_OPTIONS = {
+    "socket_connect_timeout": 1.0,
+    "socket_timeout": 1.0,
+}
+
 limiter = Limiter(
     key_func=get_remote_address,
-    default_limits=[settings.rate_limit_default],
+    application_limits=[settings.rate_limit_default],
     storage_uri=settings.rate_limit_storage_uri,
+    # O tipo do slowapi declara dict[str, str], mas o redis-py aceita
+    # float e converte o timeout; strings quebrariam settimeout.
+    storage_options=_STORAGE_OPTIONS,  # type: ignore[arg-type]
     headers_enabled=True,
     swallow_errors=True,
     key_prefix="identity_api",
@@ -84,8 +101,8 @@ class IdentityRateLimitMiddleware(SlowAPIMiddleware):
         if _should_exempt(current_limiter, handler):
             return await call_next(request)
 
-        error_response, should_inject_headers = sync_check_limits(
-            current_limiter, request, handler, app
+        error_response, should_inject_headers = await run_in_threadpool(
+            sync_check_limits, current_limiter, request, handler, app
         )
         if error_response is not None:
             return error_response
@@ -93,7 +110,7 @@ class IdentityRateLimitMiddleware(SlowAPIMiddleware):
         response = await call_next(request)
         view_rate_limit = getattr(request.state, "view_rate_limit", None)
         if should_inject_headers and view_rate_limit is not None:
-            response = current_limiter._inject_headers(
-                response, view_rate_limit
+            response = await run_in_threadpool(
+                current_limiter._inject_headers, response, view_rate_limit
             )
         return response

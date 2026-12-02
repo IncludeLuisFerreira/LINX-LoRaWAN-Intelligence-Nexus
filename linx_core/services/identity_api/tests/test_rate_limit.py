@@ -17,6 +17,7 @@ from identity_api.rate_limit import IdentityRateLimitMiddleware
 
 client = TestClient(app)
 REFRESH_URL = "/api/v1/auth/refresh"
+USER_URL = "/api/v1/user"
 
 
 class _OkSession:
@@ -53,6 +54,41 @@ def test_untrusted_peer_ignores_forwarded_ip():
     )
 
     assert response.text == "203.0.113.50"
+
+
+def test_trusted_proxy_uses_rightmost_untrusted_forwarded_ip():
+    proxy_client = TestClient(_proxy_app, client=("10.1.2.3", 12345))
+
+    response = proxy_client.get(
+        "/", headers={"X-Forwarded-For": "6.6.6.6, 203.0.113.9"}
+    )
+
+    # O 6.6.6.6 à esquerda foi forjado; o primeiro valor não confiável da
+    # direita para a esquerda é o cliente real.
+    assert response.text == "203.0.113.9"
+
+
+def test_global_limit_bucket_is_shared_across_routes(rate_limiter_enabled):
+    for _ in range(99):
+        response = client.post(REFRESH_URL)
+        assert response.status_code == 401
+
+    # Uma rota diferente consome o mesmo bucket global.
+    response = client.get(USER_URL)
+    assert response.status_code == 401
+
+    response = client.post(REFRESH_URL)
+    assert response.status_code == 429
+
+
+def test_limiter_configures_short_redis_timeouts():
+    from identity_api.rate_limit import _STORAGE_OPTIONS, limiter
+
+    assert _STORAGE_OPTIONS == {
+        "socket_connect_timeout": 1.0,
+        "socket_timeout": 1.0,
+    }
+    assert limiter._storage_options == _STORAGE_OPTIONS
 
 
 def test_global_limit_returns_429_after_100_requests(rate_limiter_enabled):
