@@ -430,7 +430,7 @@ do Certbot em `client/certbot/` (gitignored).
 ```bash
 curl -I http://$FRONTEND_DOMAIN    # 301 -> https://$FRONTEND_DOMAIN
 curl -I https://$FRONTEND_DOMAIN   # 200
-curl -vkI https://$FRONTEND_DOMAIN # handshake TLSv1.2/1.3, emissor Let's Encrypt
+curl -vkI https://$FRONTEND_DOMAIN # handshake TLSv1.3 (TLS 1.2 rejeitado), emissor Let's Encrypt
 FRONTEND_DOMAIN=$FRONTEND_DOMAIN ./scripts/frontend-cert.sh status
 ```
 
@@ -459,4 +459,5 @@ curl -kI https://localhost   # 200 com certificado autoassinado
 ```
 
 A validação de CI da borda roda `scripts/check-nginx-tls.sh` (diretivas +
-`nginx -t`) e a guarda de headers de segurança cobre o HSTS do bloco TLS.
+`nginx -t` + handshake TLS 1.3 real e rejeição de 1.2) e a guarda de headers de
+segurança cobre o HSTS do bloco TLS.
