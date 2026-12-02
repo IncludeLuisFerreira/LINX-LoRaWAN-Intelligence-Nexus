@@ -38,9 +38,11 @@ derrubar o serviço quando o Redis falhar.
   helpers privados desta versão).
 - `redis` `>=5.0,<6.0`; **não** instalar `slowapi[redis]`, cujo extra pina
   `redis<4`.
+- `limits` `>=5.8.0,<6.0.0` como dependência direta, para não pular major em
+  updates futuros.
 - `identity_api` roda Python 3.12, FastAPI síncrono nos endpoints de auth.
-- O stack `linx_core` ainda não tem Redis; o Redis do `infra/` pertence ao
-  ChirpStack e não está na rede `linx-network`.
+- O Redis do rate limit é interno à rede do `linx_core`; o Redis do `infra/`
+  pertence ao ChirpStack e não é reaproveitado.
 - Kubernetes roda 2 réplicas de `identity_api`; storage em memória seria
   por pod e não atende.
 - Nenhum segredo/porta pública nova: Redis acessível só pela rede interna.
@@ -48,9 +50,10 @@ derrubar o serviço quando o Redis falhar.
 ## Abordagens consideradas
 
 1. **slowapi com limite global, middleware de compatibilidade e limite
-   compartilhado (escolhida).** Usa `default_limits` + middleware para todas as
-   rotas, e `shared_limit` para unir login/token. Menos código, cobre rotas
-   futuras e mantém o 429 padrão da biblioteca.
+   compartilhado (escolhida).** Usa `application_limits` (escopo `global`) +
+   middleware para um bucket único em todas as rotas, e `shared_limit` em uma
+   dependência que roda antes da validação do corpo de login/token. Menos
+   código, cobre rotas futuras e mantém o 429 padrão da biblioteca.
 2. **Decorators manuais em cada rota.** Rejeitada: qualquer rota nova fica sem
    limite por esquecimento e o limite global deixa de ser garantido.
 3. **Middleware próprio com Redis (`INCR`/`EXPIRE`).** Rejeitada: reimplementa
@@ -63,11 +66,12 @@ derrubar o serviço quando o Redis falhar.
 
 | Arquivo | Ação | Responsabilidade |
 | --- | --- | --- |
-| `linx_core/services/identity_api/pyproject.toml` | editar | Adicionar `slowapi` e `redis`. |
-| `linx_core/services/identity_api/src/identity_api/config.py` | editar | Configuração `RATE_LIMIT_*` e validação de produção. |
-| `linx_core/services/identity_api/src/identity_api/rate_limit.py` | criar | Instância única do `Limiter`. |
+| `linx_core/services/identity_api/pyproject.toml` | editar | Adicionar `slowapi`, `redis` e `limits`. |
+| `linx_core/services/identity_api/src/identity_api/config.py` | editar | Configuração `RATE_LIMIT_*`, validação de formato e de produção. |
+| `linx_core/services/identity_api/src/identity_api/rate_limit.py` | criar | Instância única do `Limiter` e middleware em threadpool. |
 | `linx_core/services/identity_api/src/identity_api/main.py` | editar | `app.state.limiter`, handler 429, middleware e `/health` isento. |
-| `linx_core/services/identity_api/src/identity_api/routes/auth.py` | editar | `Request` e `shared_limit` em `/login` e `/token`. |
+| `linx_core/services/identity_api/src/identity_api/routes/auth.py` | editar | Dependência `login_rate_limit` em `/login` e `/token`. |
+| `docs/openapi-stub.json` | editar | Respostas 429 de login/token no contrato. |
 | `linx_core/services/identity_api/tests/conftest.py` | editar | Storage em memória e limiter desabilitado por padrão nos testes. |
 | `linx_core/services/identity_api/tests/test_rate_limit.py` | criar | Limite global, health isento, falha aberta e proxy. |
 | `linx_core/services/identity_api/tests/test_auth.py` | editar | 11º login/token retorna 429; contador compartilhado. |
@@ -86,7 +90,7 @@ derrubar o serviço quando o Redis falhar.
 Novos campos em `IdentitySettings`:
 
 ```python
-rate_limit_storage_uri: str = "memory://"
+rate_limit_storage_uri: str = Field(default="memory://", repr=False)
 rate_limit_default: str = "100/minute"
 rate_limit_login: str = "10/minute"
 ```
@@ -94,8 +98,12 @@ rate_limit_login: str = "10/minute"
 Regras:
 
 - `RATE_LIMIT_STORAGE_URI` aceita `memory://`, `redis://` e `rediss://`.
-- Em `ENVIRONMENT=production`, `memory://` é rejeitado no startup.
-- `RATE_LIMIT_DEFAULT` e `RATE_LIMIT_LOGIN` são strings do formato do `limits`.
+- Em `ENVIRONMENT=production`, só `redis://` e `rediss://` são aceitos no
+  startup (checagem positiva).
+- `RATE_LIMIT_DEFAULT` e `RATE_LIMIT_LOGIN` são validados com
+  `limits.parse` no startup, após `strip`; um valor inválido falha o startup em
+  vez de enfraquecer o limite silenciosamente.
+- A URI pode conter credenciais, por isso usa `repr=False`.
 - Em desenvolvimento/teste, o default é memória; Compose e K8s sobrescrevem
   para Redis.
 
@@ -106,14 +114,23 @@ Regras:
 ```python
 limiter = Limiter(
     key_func=get_remote_address,
-    default_limits=[settings.rate_limit_default],
+    application_limits=[settings.rate_limit_default],
     storage_uri=settings.rate_limit_storage_uri,
+    storage_options={
+        "socket_connect_timeout": 1.0,
+        "socket_timeout": 1.0,
+    },
     headers_enabled=True,
     swallow_errors=True,
     key_prefix="identity_api",
 )
 ```
 
+- `application_limits` cria um único bucket com escopo `global`, compartilhado
+  por todas as rotas. `default_limits` criaria um bucket por URL e permitiria
+  burlar o limite global variando o path.
+- `storage_options` limita conexão/leitura do Redis a 1s cada, para uma falha
+  de rede não segurar a requisição indefinidamente.
 - `swallow_errors=True`: Redis fora do ar gera log e a requisição segue sem
   limite; a API não cai. Isso é uma decisão consciente de disponibilidade.
 - `headers_enabled=True`: respostas limitadas e `429` trazem
@@ -130,9 +147,16 @@ Em `create_app()`:
 3. `application.add_middleware(IdentityRateLimitMiddleware)`.
 4. `/health` recebe `@limiter.exempt` (GET e HEAD), para probes de Docker/K8s.
 
-O `IdentityRateLimitMiddleware` aplica o limite global a qualquer rota sem
-decorator. Rotas com `@limiter.*` são avaliadas pelo decorator, não pelo
-middleware, evitando contagem dupla.
+O `IdentityRateLimitMiddleware` aplica o limite global (`application_limits`)
+a qualquer rota não isenta. Rotas cujo handler tem `@limiter.*` são avaliadas
+pelo decorator e o middleware as pula; como o `shared_limit` de login fica em
+uma dependência (e não no handler), o limite global continua valendo para
+`/auth/login` e `/auth/token`. Não há contagem dupla: o middleware checa o
+bucket global uma vez e a dependência checa apenas o bucket `auth_login`.
+
+O middleware roda `sync_check_limits` e `_inject_headers` com
+`starlette.concurrency.run_in_threadpool`, porque são chamadas síncronas ao
+Redis e não podem bloquear o event loop.
 
 Motivo do middleware próprio: no FastAPI 0.141, routers incluídos via
 `include_router` aparecem como `_IncludedRouter` sem `endpoint`; o
@@ -146,17 +170,28 @@ o shim.
 
 ### Login e token
 
-Ambos os endpoints recebem `request: Request` e o mesmo decorator:
+As duas rotas declaram a mesma dependência, que consome o limite antes da
+validação do corpo:
 
 ```python
-@limiter.shared_limit(settings.rate_limit_login, scope="auth_login")
+@limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
+def login_rate_limit(request: Request, response: Response) -> None:
+    return None
 ```
 
-- `/api/v1/auth/login` (JSON) e `/api/v1/auth/token` (form OAuth2) compartilham
-  o contador `auth_login`.
-- O limite de 10/min substitui o global para essas rotas (é mais restritivo).
-- A checagem ocorre antes de consultar o banco, então tentativas de brute-force
-  não geram carga de autenticação.
+- `/api/v1/auth/login` (JSON) e `/api/v1/auth/token` (form OAuth2) usam
+  `dependencies=[Depends(login_rate_limit)]` e compartilham o contador
+  `auth_login`.
+- O FastAPI resolve dependências antes de validar o body, então tentativas
+  malformadas (422) também consomem o contador. Com o decorator no handler,
+  bodies inválidos retornavam 422 sem contar.
+- `response: Response` é exigido pelo slowapi para injetar os headers
+  `X-RateLimit-*`; não aparece no contrato OpenAPI.
+- O limite de 10/min é adicional ao global de 100/min (mais restritivo); como
+  o handler não tem decorator, o middleware continua aplicando o bucket
+  global.
+- A checagem ocorre antes de consultar o banco, então tentativas de
+  brute-force não geram carga de autenticação.
 
 ### IP real atrás de proxies
 
@@ -167,14 +202,22 @@ header da direita para a esquerda e ignora valores forjados à esquerda.
 
 Configuração:
 
-- Compose: `FORWARDED_ALLOW_IPS=172.16.0.0/12,10.0.0.0/8,192.168.0.0/16`
-  (redes privadas usadas pelos containers nginx).
-- K8s: `FORWARDED_ALLOW_IPS=10.0.0.0/8` (pod network do k3s).
-- Nunca usar `*`: a porta 8000 do Compose continua publicada e um cliente
-  direto poderia forjar `X-Forwarded-For`.
+- Compose: a porta 8000 é publicada em
+  `${IDENTITY_API_BIND_IP:-127.0.0.1}:8000:8000`. O default loopback impede
+  que um cliente da LAN alcance a API direto e forje `X-Forwarded-For`.
+- Compose: `FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12}`,
+  apenas as redes bridge do Docker onde os containers nginx vivem. Não confiar
+  em `10.0.0.0/8` nem `192.168.0.0/16` por default.
+- K8s: `FORWARDED_ALLOW_IPS=10.42.0.0/16` (pod network do k3s), ajustável ao
+  CIDR real do ingress/proxy.
+- Nunca usar `*`. Só altere `IDENTITY_API_BIND_IP` se um proxy realmente
+  precisar da porta pelo host; nesse caso mantenha `FORWARDED_ALLOW_IPS`
+  restrito à rede do proxy.
 
 Se o peer não estiver na lista confiável, o header é ignorado e o limite usa o
-IP TCP real.
+IP TCP real. Em múltiplos hops, o uvicorn percorre o XFF da direita para a
+esquerda e usa o primeiro IP não confiável, ignorando valores forjados à
+esquerda.
 
 ### Redis
 
@@ -195,10 +238,12 @@ redis:
     start_period: 5s
 ```
 
-- Sem `ports`: não exposto no host.
+- Sem `ports`: o Redis não é exposto no host. O único acesso é pela rede
+  Docker / pelo Service do K8s.
 - Sem volume: contadores são efêmeros; reinício zera limites.
 - `identity_api` recebe `RATE_LIMIT_STORAGE_URI=redis://redis:6379/0` e
   `depends_on: redis: condition: service_healthy`.
+- A porta da API usa `IDENTITY_API_BIND_IP` (default `127.0.0.1`).
 
 K8s (`infra/kubernetes/base/redis.yaml`):
 
@@ -208,21 +253,31 @@ K8s (`infra/kubernetes/base/redis.yaml`):
 - `linx-config` aponta `RATE_LIMIT_STORAGE_URI` para
   `redis://redis.linx.svc.cluster.local:6379/0`.
 - `identity-api.yaml` ganha init container `wait-for-redis` que tenta
-  `redis.from_url(os.environ["RATE_LIMIT_STORAGE_URI"]).ping()` por até 30s.
-- `kustomization.yaml` inclui `redis.yaml`.
+  `client.ping()` por até 30s, com `socket_connect_timeout=1`,
+  `socket_timeout=1` e `client.close()` no `finally`.
+- A imagem do `identity-api` precisa ser rebuildada/publicada com a
+  dependência `redis` antes do apply; validar com `python -c "import redis"`.
+- `kustomization.yaml` inclui `redis.yaml`. Aplicar Redis/ConfigMap antes (ou
+  junto) do Deployment e verificar o rollout.
 
 ### Falha do Redis
 
 Com `swallow_errors=True`, erros de storage são logados e a requisição segue.
-O limite fica temporariamente inativo; um alerta de logs
-`Failed to rate limit` deve ser monitorado. Não há fallback em memória porque
-ele seria por réplica e daria uma falsa sensação de proteção distribuída.
+As chamadas síncronas ao Redis são feitas em threadpool pelo middleware, com
+timeouts de conexão/leitura de 1s, para não bloquear o event loop. O limite
+fica temporariamente inativo; um alerta de logs `Failed to rate limit` deve ser
+monitorado. Não há fallback em memória porque ele seria por réplica e daria uma
+falsa sensação de proteção distribuída.
 
 ## Critérios de aceite
 
 - [ ] 101 requisições do mesmo IP em menos de 1 min: a 101ª retorna `429`.
+- [ ] O bucket global é compartilhado: 99 em uma rota + 1 em outra já esgotam
+      o limite e a próxima retorna `429`.
 - [ ] 11ª tentativa de login em `/auth/login` retorna `429` com `Retry-After`.
 - [ ] 11ª tentativa de login em `/auth/token` retorna `429`.
+- [ ] Corpo de login malformado retorna `422` nas 10 primeiras tentativas e
+      `429` na 11ª (a dependência roda antes da validação do body).
 - [ ] Cinco tentativas em cada endpoint somam 10 e a 11ª retorna `429`
       (contador compartilhado).
 - [ ] `/health` não retorna `429` em 101 requisições.
@@ -279,7 +334,8 @@ kubectl kustomize infra/kubernetes/base >/dev/null
 - **NAT compartilhado:** vários usuários atrás do mesmo IP dividem o limite.
   É o comportamento pedido pela issue; limite por usuário/e-mail fica como
   evolução.
-- **XFF forjado:** só confiar em proxies nas redes listadas; nunca `*`.
+- **XFF forjado:** porta da API em loopback por default e confiança restrita
+  às redes de proxy; nunca `*`.
 - **Redis fora do ar:** falha aberta consciente; monitorar logs.
 - **Testes flaky:** limiter desabilitado por autouse e storage `memory://`;
   testes de limite habilitam/resetam explicitamente.
@@ -290,11 +346,14 @@ kubectl kustomize infra/kubernetes/base >/dev/null
 
 ## Rollout
 
-1. Subir Redis e validar saúde.
-2. Aplicar ConfigMap/Secret e o novo `identity_api`.
-3. Em K8s, aplicar `redis.yaml` e o init container antes do Deployment.
-4. Verificar 11º login = 429 e `/health` sem 429.
-5. Se o Redis falhar, confirmar que a API segue respondendo e que o log de
+1. Rebuild/publicar a imagem do `identity_api` com `redis` (validar
+   `python -c "import redis"`).
+2. Subir Redis e validar saúde.
+3. Aplicar ConfigMap/Secret e o novo `identity_api`.
+4. Em K8s, aplicar `redis.yaml` e o init container antes (ou junto) do
+   Deployment; verificar o rollout.
+5. Verificar 11º login = 429 e `/health` sem 429.
+6. Se o Redis falhar, confirmar que a API segue respondendo e que o log de
    falha aberta aparece.
 
 ## Fora de escopo

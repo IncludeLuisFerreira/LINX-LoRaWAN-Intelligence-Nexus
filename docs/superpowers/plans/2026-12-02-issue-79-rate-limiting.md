@@ -4,7 +4,7 @@
 
 **Goal:** Aplicar limite global de 100 req/min por IP e limite compartilhado de 10 req/min nos dois endpoints de login, com contadores em Redis e resposta 429.
 
-**Architecture:** O `identity_api` ganha um `Limiter` único do slowapi, aplicado por `SlowAPIMiddleware` a todas as rotas HTTP e por `shared_limit` em `/auth/login` + `/auth/token`. O storage é `memory://` em dev/teste e Redis no Compose/K8s. O IP real vem do `ProxyHeadersMiddleware` do uvicorn, configurado com redes de proxies confiáveis.
+**Architecture:** O `identity_api` ganha um `Limiter` único do slowapi, com `application_limits` (bucket `global` compartilhado entre rotas) aplicado pelo `IdentityRateLimitMiddleware`, e `shared_limit` em uma dependência de `/auth/login` + `/auth/token` que roda antes da validação do body. O storage é `memory://` em dev/teste e Redis no Compose/K8s, com timeouts curtos e chamadas ao storage em threadpool. O IP real vem do `ProxyHeadersMiddleware` do uvicorn, configurado apenas com a rede do proxy; a porta do Compose fica em loopback por default.
 
 **Tech Stack:** Python 3.12, FastAPI 0.141, slowapi 0.1.10, limits 5.x, redis 5.x, pytest 9, Docker Compose, Kubernetes/k3s, Redis 7.
 
@@ -16,7 +16,8 @@
 ## Global Constraints
 
 - `slowapi == 0.1.10` (pin exato: o middleware de compatibilidade usa helpers
-  privados desta versão); `redis >=5.0,<6.0`.
+  privados desta versão); `redis >=5.0,<6.0` e `limits >=5.8.0,<6.0.0`
+  (dependência direta para não pular major em updates futuros).
 - Não instalar `slowapi[redis]` (o extra pina `redis<4`).
 - Limite global: `100/minute`; login/token: `10/minute`.
 - Storage em produção: apenas `redis://` ou `rediss://`; `memory://` deve falhar no startup.
@@ -54,10 +55,11 @@ Run:
 
 ```bash
 cd linx_core/services/identity_api
-poetry add "slowapi>=0.1.10,<0.2.0" "redis>=5.0,<6.0"
+poetry add "slowapi>=0.1.10,<0.2.0" "redis>=5.0,<6.0" "limits>=5.8.0,<6.0.0"
 ```
 
-Expected: `pyproject.toml` lista `slowapi` e `redis`; `poetry.lock` atualiza sem erro de resolução.
+Expected: `pyproject.toml` lista `slowapi`, `redis` e `limits`;
+`poetry.lock` atualiza sem erro de resolução.
 
 - [ ] **Step 2: Verificar as versões instaladas**
 
@@ -108,6 +110,7 @@ Adicionar em `tests/test_startup_config.py`:
 ```python
 def test_startup_accepts_memory_rate_limit_in_development(monkeypatch):
     _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "memory://")
 
     settings = IdentitySettings(_env_file=None)
@@ -144,6 +147,33 @@ def test_startup_rejects_invalid_rate_limit_storage(monkeypatch):
 
     with pytest.raises(ValidationError, match="RATE_LIMIT_STORAGE_URI"):
         IdentitySettings(_env_file=None)
+
+
+def test_startup_accepts_rediss_rate_limit_in_production(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "rediss://redis:6379/0")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.rate_limit_storage_uri == "rediss://redis:6379/0"
+
+
+@pytest.mark.parametrize(
+    ("env_name", "value"),
+    [
+        ("RATE_LIMIT_LOGIN", "10/minuto"),
+        ("RATE_LIMIT_DEFAULT", "cem/minuto"),
+    ],
+)
+def test_startup_rejects_invalid_rate_limit_string(
+    monkeypatch, env_name, value
+):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv(env_name, value)
+
+    with pytest.raises(ValidationError, match=env_name):
+        IdentitySettings(_env_file=None)
 ```
 
 - [ ] **Step 2: Rodar os testes para confirmar a falha**
@@ -159,16 +189,16 @@ Expected: FAIL; os campos ainda não existem (ou o default não é validado).
 
 - [ ] **Step 3: Implementar os campos e validadores**
 
-Em `config.py`, adicionar os campos em `IdentitySettings` perto das demais
-configurações de runtime:
+Em `config.py`, adicionar `from limits import parse` aos imports e os campos
+em `IdentitySettings` perto das demais configurações de runtime:
 
 ```python
-    rate_limit_storage_uri: str = "memory://"
+    rate_limit_storage_uri: str = Field(default="memory://", repr=False)
     rate_limit_default: str = "100/minute"
     rate_limit_login: str = "10/minute"
 ```
 
-Adicionar o validador de formato:
+Adicionar os validadores de formato (`parse` vem de `limits`):
 
 ```python
     @field_validator("rate_limit_storage_uri")
@@ -181,18 +211,36 @@ Adicionar o validador de formato:
                 "redis:// or rediss://."
             )
         return cleaned
+
+    @field_validator("rate_limit_default", "rate_limit_login")
+    @classmethod
+    def _validate_rate_limit_value(
+        cls, value: str, info: ValidationInfo
+    ) -> str:
+        cleaned = (value or "").strip()
+        env_name = {
+            "rate_limit_default": "RATE_LIMIT_DEFAULT",
+            "rate_limit_login": "RATE_LIMIT_LOGIN",
+        }[info.field_name]
+        try:
+            parse(cleaned)
+        except ValueError as exc:
+            raise ValueError(
+                f"{env_name} must be a valid rate limit string, "
+                "e.g. '100/minute'."
+            ) from exc
+        return cleaned
 ```
 
-Adicionar ao `@model_validator(mode="after")` existente, ou em um novo
-`model_validator`, a regra:
+Adicionar ao `@model_validator(mode="after")` a regra positiva de produção:
 
 ```python
-        if (
-            self.environment == "production"
-            and self.rate_limit_storage_uri.startswith("memory://")
+        if self.environment == "production" and not (
+            self.rate_limit_storage_uri.startswith(("redis://", "rediss://"))
         ):
             raise ValueError(
-                "RATE_LIMIT_STORAGE_URI must use Redis in production."
+                "RATE_LIMIT_STORAGE_URI must use Redis (redis:// or "
+                "rediss://) in production."
             )
 ```
 
@@ -298,6 +346,15 @@ def test_global_limit_returns_429_after_100_requests(rate_limiter_enabled):
     assert response.json()["error"].startswith("Rate limit exceeded")
 
 
+def test_global_limit_bucket_is_shared_across_routes(rate_limiter_enabled):
+    for _ in range(99):
+        assert client.post(REFRESH_URL).status_code == 401
+
+    assert client.get("/api/v1/user").status_code == 401
+
+    assert client.post(REFRESH_URL).status_code == 429
+
+
 def test_health_is_exempt_from_global_limit(rate_limiter_enabled):
     app.dependency_overrides[get_db] = lambda: _OkSession()
     try:
@@ -328,15 +385,24 @@ from slowapi.util import get_remote_address
 
 from identity_api.config import settings
 
+_STORAGE_OPTIONS = {
+    "socket_connect_timeout": 1.0,
+    "socket_timeout": 1.0,
+}
+
 limiter = Limiter(
     key_func=get_remote_address,
-    default_limits=[settings.rate_limit_default],
+    application_limits=[settings.rate_limit_default],
     storage_uri=settings.rate_limit_storage_uri,
+    storage_options=_STORAGE_OPTIONS,
     headers_enabled=True,
     swallow_errors=True,
     key_prefix="identity_api",
 )
 ```
+
+`application_limits` cria o bucket `global`, compartilhado entre rotas;
+`default_limits` criaria um bucket por URL.
 
 - [ ] **Step 5: Ligar o limiter na aplicação**
 
@@ -409,13 +475,15 @@ git commit -m "feat(backend): aplica limite global por IP (#79)"
 
 **Files:**
 - Modify: `linx_core/services/identity_api/src/identity_api/routes/auth.py`
+- Modify: `docs/openapi-stub.json`
 - Test: `linx_core/services/identity_api/tests/test_auth.py`
 
 **Interfaces:**
 - Consumes: `identity_api.rate_limit.limiter` da Task 3; fixture
   `rate_limiter_enabled` do conftest.
-- Produces: ambos os endpoints com `shared_limit("10/minute",
-  scope="auth_login")`; 11ª tentativa retorna 429.
+- Produces: dependência `login_rate_limit` com
+  `shared_limit("10/minute", scope="auth_login")` usada por `/login` e
+  `/token`; 11ª tentativa retorna 429, inclusive com body inválido.
 
 - [ ] **Step 1: Escrever os testes que falham**
 
@@ -464,6 +532,15 @@ def test_login_and_token_share_the_same_limit(rate_limiter_enabled):
     )
 
     assert response.status_code == 429
+
+
+def test_malformed_login_bodies_count_toward_limit(rate_limiter_enabled):
+    malformed = {"email": "not-an-email", "password": "x"}
+
+    for _ in range(10):
+        assert client.post(LOGIN_URL, json=malformed).status_code == 422
+
+    assert client.post(LOGIN_URL, json=malformed).status_code == 429
 ```
 
 - [ ] **Step 2: Rodar os testes para confirmar a falha**
@@ -475,43 +552,46 @@ cd linx_core/services/identity_api
 poetry run pytest -q tests/test_auth.py -k "429 or share"
 ```
 
-Expected: FAIL; a 11ª tentativa ainda retorna 401.
+Expected: FAIL; a 11ª tentativa ainda retorna 401 e bodies malformados não
+consomem o contador.
 
-- [ ] **Step 3: Aplicar o limite compartilhado**
+- [ ] **Step 3: Aplicar o limite compartilhado como dependência**
 
-Em `routes/auth.py`, adicionar `Request` ao import do FastAPI:
-
-```python
-from fastapi import (
-    APIRouter,
-    Cookie,
-    Depends,
-    HTTPException,
-    Request,
-    Response,
-    status,
-)
-```
-
-Adicionar o import do limiter:
+Em `routes/auth.py`, garantir `Request` e `Response` no import do FastAPI e o
+import do limiter:
 
 ```python
 from identity_api.rate_limit import limiter
 ```
 
-Alterar as assinaturas e decorators:
+Criar a dependência antes das rotas:
+
+```python
+@limiter.shared_limit(
+    identity_settings.rate_limit_login, scope="auth_login"
+)
+def login_rate_limit(request: Request, response: Response) -> None:
+    return None
+```
+
+O `response: Response` é exigido pelo slowapi para injetar os headers
+`X-RateLimit-*` quando a requisição não é bloqueada; nem `request` nem
+`response` aparecem no contrato OpenAPI.
+
+Alterar as rotas para depender dela, documentar o 429 e remover o decorator e
+o parâmetro `request` dos handlers:
 
 ```python
 @router.post(
     "/login",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid credentials"}},
-)
-@limiter.shared_limit(
-    identity_settings.rate_limit_login, scope="auth_login"
+    responses={
+        401: {"description": "Invalid credentials"},
+        429: {"description": "Too many login attempts"},
+    },
+    dependencies=[Depends(login_rate_limit)],
 )
 def login(
-    request: Request,
     payload: LoginRequest,
     response: Response,
     db: Session = Depends(get_db),
@@ -523,13 +603,13 @@ def login(
 @router.post(
     "/token",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid credentials"}},
-)
-@limiter.shared_limit(
-    identity_settings.rate_limit_login, scope="auth_login"
+    responses={
+        401: {"description": "Invalid credentials"},
+        429: {"description": "Too many login attempts"},
+    },
+    dependencies=[Depends(login_rate_limit)],
 )
 def token(
-    request: Request,
     response: Response,
     form: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
@@ -537,9 +617,11 @@ def token(
     ...
 ```
 
-O parâmetro `request` é exigido pelo slowapi; ele não aparece no contrato
-OpenAPI. Não adicionar o decorator em `/refresh` nem `/ws-ticket`: eles ficam
-cobertos pelo limite global.
+O FastAPI resolve dependências antes de validar o body: um corpo malformado
+retorna 422, mas consome o contador. Não adicionar o limite em `/refresh` nem
+`/ws-ticket`: eles ficam cobertos apenas pelo limite global. Como o handler de
+login/token não tem decorator, o middleware continua aplicando o bucket
+global; a dependência checa somente o bucket `auth_login`.
 
 - [ ] **Step 4: Rodar os testes para confirmar o verde**
 
@@ -562,12 +644,30 @@ poetry run pytest -q tests/test_auth.py tests/test_auth_all_routers.py
 Expected: PASS; login válido continua retornando 200 quando o limite não foi
 esgotado.
 
+Regenerar `docs/openapi-stub.json` porque as duas rotas ganharam a resposta
+429 (o teste `test_openapi_stub_file_matches_live_spec` compara o arquivo com
+`app.openapi()`):
+
+```bash
+cd linx_core/services/identity_api
+poetry run python -c "
+import json
+from pathlib import Path
+from identity_api.main import app
+Path('../../../docs/openapi-stub.json').write_text(
+    json.dumps(app.openapi(), indent=2, ensure_ascii=False) + '\n'
+)
+"
+poetry run pytest -q tests/test_openapi.py
+```
+
 - [ ] **Step 6: Commit**
 
 ```bash
 cd /home/includeluisferreira/Documentos/projetos/reais/Linx-79-rate-limiting
 git add linx_core/services/identity_api/src/identity_api/routes/auth.py \
-  linx_core/services/identity_api/tests/test_auth.py
+  linx_core/services/identity_api/tests/test_auth.py \
+  docs/openapi-stub.json
 git commit -m "feat(backend): limita login e token a 10 req/min (#79)"
 ```
 
@@ -612,6 +712,16 @@ def test_trusted_proxy_uses_forwarded_client_ip():
 
     response = proxy_client.get(
         "/", headers={"X-Forwarded-For": "203.0.113.9"}
+    )
+
+    assert response.text == "203.0.113.9"
+
+
+def test_trusted_proxy_uses_rightmost_untrusted_forwarded_ip():
+    proxy_client = TestClient(_proxy_app, client=("10.1.2.3", 12345))
+
+    response = proxy_client.get(
+        "/", headers={"X-Forwarded-For": "6.6.6.6, 203.0.113.9"}
     )
 
     assert response.text == "203.0.113.9"
@@ -679,8 +789,9 @@ cd linx_core/services/identity_api
 poetry run pytest -q tests/test_rate_limit.py -k "proxy or storage_failure"
 ```
 
-Expected: PASS. O peer confiável usa `203.0.113.9`; o peer não confiável mantém
-o IP TCP; o storage quebrado é engolido e a rota responde 200.
+Expected: PASS. O peer confiável usa `203.0.113.9`; em multi-hop
+`6.6.6.6, 203.0.113.9` prevalece o direito não confiável; o peer não confiável
+mantém o IP TCP; o storage quebrado é engolido e a rota responde 200.
 
 - [ ] **Step 4: Rodar a suíte completa novamente**
 
@@ -743,7 +854,11 @@ No serviço `identity_api`, adicionar ao bloco `environment`:
       - RATE_LIMIT_STORAGE_URI=redis://redis:6379/0
       - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-100/minute}
       - RATE_LIMIT_LOGIN=${RATE_LIMIT_LOGIN:-10/minute}
-      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}
+      # Apenas redes bridge do Docker; não confie em 10/8 ou 192.168/16.
+      - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
+    ports:
+      # Loopback por default para impedir spoof de X-Forwarded-For na LAN.
+      - "${IDENTITY_API_BIND_IP:-127.0.0.1}:8000:8000"
 ```
 
 Adicionar ao `depends_on`:
@@ -763,9 +878,11 @@ Adicionar ao final de `linx_core/.env.example`:
 RATE_LIMIT_STORAGE_URI=memory://
 RATE_LIMIT_DEFAULT=100/minute
 RATE_LIMIT_LOGIN=10/minute
+# Bind da porta 8000 no host; loopback por default.
+IDENTITY_API_BIND_IP=127.0.0.1
 # Redes de proxies confiáveis para ler X-Forwarded-For. Nunca use "*".
-# O Compose define o default para as redes Docker; ajuste se necessário.
-# FORWARDED_ALLOW_IPS=172.16.0.0/12,10.0.0.0/8,192.168.0.0/16
+# O Compose usa 172.16.0.0/12 (redes bridge); ajuste ao CIDR do proxy.
+# FORWARDED_ALLOW_IPS=172.16.0.0/12
 ```
 
 - [ ] **Step 4: Validar a configuração do Compose**
@@ -814,6 +931,8 @@ git commit -m "feat(devops): adiciona redis interno para rate limiting (#79)"
 
 **Pré-requisito:** rebuildar/publicar a imagem `identity-api` com as dependências
 da Task 1 antes de aplicar o Deployment; o init container importa `redis`.
+Validar com `python -c "import redis"` na imagem. Aplicar Redis/ConfigMap antes
+(ou junto) do Deployment e confirmar o rollout.
 
 - [ ] **Step 1: Criar o manifesto do Redis**
 
@@ -876,8 +995,8 @@ Em `infra/kubernetes/base/linx-config.yaml`, adicionar:
   RATE_LIMIT_STORAGE_URI: "redis://redis.linx.svc.cluster.local:6379/0"
   RATE_LIMIT_DEFAULT: "100/minute"
   RATE_LIMIT_LOGIN: "10/minute"
-  # Pod network do k3s. Ajuste se o cluster usar outro CIDR; nunca use "*".
-  FORWARDED_ALLOW_IPS: "10.0.0.0/8"
+  # Pod network do k3s. Ajuste ao CIDR real do ingress/proxy; nunca use "*".
+  FORWARDED_ALLOW_IPS: "10.42.0.0/16"
 ```
 
 - [ ] **Step 3: Adicionar o init container de espera**
@@ -898,14 +1017,20 @@ depois do `wait-for-db`:
               import redis
               url = os.environ["RATE_LIMIT_STORAGE_URI"]
               deadline = time.time() + 30
-              while time.time() < deadline:
-                  try:
-                      redis.from_url(url).ping()
-                      break
-                  except Exception:
-                      time.sleep(1)
-              else:
-                  raise SystemExit("redis not ready")
+              client = redis.from_url(
+                  url, socket_connect_timeout=1, socket_timeout=1
+              )
+              try:
+                  while time.time() < deadline:
+                      try:
+                          client.ping()
+                          break
+                      except Exception:
+                          time.sleep(1)
+                  else:
+                      raise SystemExit("redis not ready")
+              finally:
+                  client.close()
           envFrom:
             - configMapRef:
                 name: linx-config
@@ -966,9 +1091,13 @@ O `identity_api` aplica `100/minute` por IP em todas as rotas HTTP e
 `POST /api/v1/auth/token`. O `/health` é isento para não afetar probes.
 
 - `RATE_LIMIT_STORAGE_URI`: `memory://` em dev/teste; Redis no Compose e no
-  K8s. Em produção, `memory://` é rejeitado no startup.
-- `RATE_LIMIT_DEFAULT` e `RATE_LIMIT_LOGIN`: limites no formato do `limits`.
-- `FORWARDED_ALLOW_IPS`: redes de proxies confiáveis; nunca `*`.
+  K8s. Em produção, só `redis://`/`rediss://` são aceitos no startup.
+- `RATE_LIMIT_DEFAULT` e `RATE_LIMIT_LOGIN`: limites no formato do `limits`;
+  valor inválido falha o startup.
+- `IDENTITY_API_BIND_IP`: bind da porta 8000 no host (default `127.0.0.1`);
+  só altere se um proxy realmente precisar da porta pelo host.
+- `FORWARDED_ALLOW_IPS`: rede do proxy; no Compose o default é
+  `172.16.0.0/12`. Nunca `*`.
 
 Verificação rápida:
 
@@ -985,18 +1114,24 @@ done
 
 - [ ] **Step 2: Documentar no README do Kubernetes**
 
-Adicionar uma seção `### Redis e rate limiting (#79)` com:
+Adicionar uma seção `## Redis e rate limiting (#79)` com:
 
 - Redis é Deployment/Service interno (`redis.linx.svc.cluster.local:6379`),
   sem persistência e sem NodePort.
-- `linx-config` define `RATE_LIMIT_STORAGE_URI` e `FORWARDED_ALLOW_IPS`.
-- O init container `wait-for-redis` bloqueia o `identity_api` até o `PING`.
+- `linx-config` define `RATE_LIMIT_STORAGE_URI`, `RATE_LIMIT_DEFAULT`,
+  `RATE_LIMIT_LOGIN` e `FORWARDED_ALLOW_IPS`.
+- Rebuild/push da imagem `identity-api` antes do apply, validando
+  `python -c "import redis"`.
+- Aplicar Redis/ConfigMap antes (ou junto) do Deployment; confirmar o rollout.
+- O init container `wait-for-redis` bloqueia o `identity_api` até o `PING`,
+  com timeouts de 1s e `close()` no `finally`.
 - Verificação:
 
 ```bash
 kubectl -n linx exec deploy/redis -- redis-cli ping   # PONG
 kubectl -n linx rollout status deploy/identity-api
-kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern 'identity_api*'
+kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern '*identity_api*'
+# chaves reais: LIMITS:LIMITER/identity_api/...
 ```
 
 - [ ] **Step 3: Verificar as inserções**
