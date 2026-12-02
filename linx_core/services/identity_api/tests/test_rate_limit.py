@@ -6,6 +6,11 @@ from linx_shared.db.base import get_db
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse
+from starlette.routing import Route
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from identity_api.main import app
 from identity_api.rate_limit import IdentityRateLimitMiddleware
@@ -17,6 +22,37 @@ REFRESH_URL = "/api/v1/auth/refresh"
 class _OkSession:
     def execute(self, *args, **kwargs):
         return None
+
+
+async def _client_ip(request: Request) -> PlainTextResponse:
+    host = request.client.host if request.client else ""
+    return PlainTextResponse(host)
+
+
+_proxy_app = ProxyHeadersMiddleware(
+    Starlette(routes=[Route("/", _client_ip)]),  # type: ignore[arg-type]
+    trusted_hosts="10.0.0.0/8",
+)
+
+
+def test_trusted_proxy_uses_forwarded_client_ip():
+    proxy_client = TestClient(_proxy_app, client=("10.1.2.3", 12345))
+
+    response = proxy_client.get(
+        "/", headers={"X-Forwarded-For": "203.0.113.9"}
+    )
+
+    assert response.text == "203.0.113.9"
+
+
+def test_untrusted_peer_ignores_forwarded_ip():
+    direct_client = TestClient(_proxy_app, client=("203.0.113.50", 12345))
+
+    response = direct_client.get(
+        "/", headers={"X-Forwarded-For": "198.51.100.7"}
+    )
+
+    assert response.text == "203.0.113.50"
 
 
 def test_global_limit_returns_429_after_100_requests(rate_limiter_enabled):
