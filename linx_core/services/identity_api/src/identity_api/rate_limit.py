@@ -1,3 +1,13 @@
+"""Rate limiting global do identity_api.
+
+O `IdentityRateLimitMiddleware` depende de detalhes privados do slowapi
+0.1.10 (`_should_exempt`, `sync_check_limits` e `Limiter._inject_headers`)
+para contornar os routers aninhados do FastAPI 0.141. Por isso o slowapi é
+pinado exatamente em 0.1.10: ao atualizar a biblioteca, revalide os testes
+de limite global e de isenção do `/health` e remova o shim se o middleware
+upstream voltar a resolver as rotas incluídas sozinho.
+"""
+
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -61,6 +71,11 @@ class IdentityRateLimitMiddleware(SlowAPIMiddleware):
     ) -> Response:
         app = request.app
         current_limiter: Limiter = app.state.limiter
+        # `view_rate_limit` só é definido após uma checagem bem-sucedida. Com
+        # o storage fora do ar e `swallow_errors=True` ele fica ausente;
+        # inicializar aqui preserva a falha aberta (sem 500), inclusive para
+        # endpoints com `@limiter.limit`, que leem o mesmo estado.
+        request.state.view_rate_limit = None
 
         if not current_limiter.enabled:
             return await call_next(request)
@@ -76,8 +91,9 @@ class IdentityRateLimitMiddleware(SlowAPIMiddleware):
             return error_response
 
         response = await call_next(request)
-        if should_inject_headers:
+        view_rate_limit = getattr(request.state, "view_rate_limit", None)
+        if should_inject_headers and view_rate_limit is not None:
             response = current_limiter._inject_headers(
-                response, request.state.view_rate_limit
+                response, view_rate_limit
             )
         return response
