@@ -42,14 +42,20 @@ spec:
               import redis
               url = os.environ["RATE_LIMIT_STORAGE_URI"]
               deadline = time.time() + 30
-              while time.time() < deadline:
-                  try:
-                      redis.from_url(url).ping()
-                      break
-                  except Exception:
-                      time.sleep(1)
-              else:
-                  raise SystemExit("redis not ready")
+              client = redis.from_url(
+                  url, socket_connect_timeout=1, socket_timeout=1
+              )
+              try:
+                  while time.time() < deadline:
+                      try:
+                          client.ping()
+                          break
+                      except Exception:
+                          time.sleep(1)
+                  else:
+                      raise SystemExit("redis not ready")
+              finally:
+                  client.close()
           envFrom:
             - configMapRef:
                 name: linx-config
