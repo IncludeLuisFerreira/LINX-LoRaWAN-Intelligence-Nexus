@@ -305,6 +305,23 @@ O `agent-bridge` usa `tcpSocket` na porta 50051 para readiness e liveness, pois
 não expõe HTTP. O `wait-for-db` cobre a disponibilidade inicial do banco. O
 `postgres` usa `pg_isready` em readiness e liveness.
 
+### Redis e rate limiting (#79)
+
+O rate limiting do `identity-api` usa um Redis interno, sem exposição externa:
+
+- Redis é Deployment/Service interno (`redis.linx.svc.cluster.local:6379`),
+  sem persistência e sem NodePort.
+- `linx-config` define `RATE_LIMIT_STORAGE_URI` e `FORWARDED_ALLOW_IPS`.
+- O init container `wait-for-redis` bloqueia o `identity_api` até o `PING`.
+
+Verificação:
+
+```bash
+kubectl -n linx exec deploy/redis -- redis-cli ping   # PONG
+kubectl -n linx rollout status deploy/identity-api
+kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern 'identity_api*'
+```
+
 ## Apply e overlays
 
 Caminho padrão (Docker Hub):

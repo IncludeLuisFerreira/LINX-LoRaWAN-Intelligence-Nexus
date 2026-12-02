@@ -106,6 +106,29 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 |  `GET`  | `/api/v1/devices?app_id={id}`              | Lista os devices de uma application.               |
 | `DELETE`| `/api/v1/devices/{id}`                     | Remove um device (`204`) e deleta no ChirpStack.   |
 
+### Rate limiting (#79)
+
+O `identity_api` aplica `100/minute` por IP em todas as rotas HTTP e
+`10/minute` compartilhado entre `POST /api/v1/auth/login` e
+`POST /api/v1/auth/token`. O `/health` é isento para não afetar probes.
+
+- `RATE_LIMIT_STORAGE_URI`: `memory://` em dev/teste; Redis no Compose e no
+  K8s. Em produção, `memory://` é rejeitado no startup.
+- `RATE_LIMIT_DEFAULT` e `RATE_LIMIT_LOGIN`: limites no formato do `limits`.
+- `FORWARDED_ALLOW_IPS`: redes de proxies confiáveis; nunca `*`.
+
+Verificação rápida:
+
+```bash
+for i in $(seq 1 11); do
+  curl -s -o /dev/null -w '%{http_code}\n' \
+    -X POST http://localhost:8000/api/v1/auth/login \
+    -H 'Content-Type: application/json' \
+    -d '{"email":"naoexiste@example.com","password":"errada"}'
+done
+# dez 401 e o 11º 429
+```
+
 ### `agent_bridge` (gRPC — porta 50051)
 
 Servidor gRPC do contrato `AgentBridge`:
