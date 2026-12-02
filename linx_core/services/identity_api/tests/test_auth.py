@@ -499,3 +499,47 @@ def test_refresh_does_not_require_service_token():
     response = _post_refresh(refresh_token)
 
     assert response.status_code == 200
+
+
+def test_login_returns_429_on_eleventh_attempt(rate_limiter_enabled):
+    _create_user()
+
+    for _ in range(10):
+        response = client.post(
+            LOGIN_URL,
+            json={"email": "user@example.com", "password": "wrong"},
+        )
+        assert response.status_code == 401
+
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "wrong"},
+    )
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"].isdigit()
+
+
+def test_login_and_token_share_the_same_limit(rate_limiter_enabled):
+    _create_user()
+
+    for _ in range(5):
+        response = client.post(
+            LOGIN_URL,
+            json={"email": "user@example.com", "password": "wrong"},
+        )
+        assert response.status_code == 401
+
+    for _ in range(5):
+        response = client.post(
+            TOKEN_URL,
+            data={"username": "user@example.com", "password": "wrong"},
+        )
+        assert response.status_code == 401
+
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "user@example.com", "password": "wrong"},
+    )
+
+    assert response.status_code == 429

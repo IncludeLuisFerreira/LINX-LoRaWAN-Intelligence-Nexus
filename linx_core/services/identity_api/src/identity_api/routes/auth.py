@@ -6,6 +6,7 @@ from fastapi import (
     Cookie,
     Depends,
     HTTPException,
+    Request,
     Response,
     status,
 )
@@ -23,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
+from identity_api.rate_limit import limiter
 from identity_api.security import (
     ACCESS_TOKEN_TTL,
     DUMMY_PASSWORD_HASH,
@@ -135,7 +137,9 @@ def _refresh_unauthorized() -> NoReturn:
     response_model=TokenResponse,
     responses={401: {"description": "Invalid credentials"}},
 )
+@limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
 def login(
+    request: Request,
     payload: LoginRequest,
     response: Response,
     db: Session = Depends(get_db),
@@ -149,7 +153,9 @@ def login(
     response_model=TokenResponse,
     responses={401: {"description": "Invalid credentials"}},
 )
+@limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
 def token(
+    request: Request,
     response: Response,
     form: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
