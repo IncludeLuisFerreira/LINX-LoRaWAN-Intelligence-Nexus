@@ -34,7 +34,8 @@ derrubar o serviço quando o Redis falhar.
 
 ## Restrições
 
-- `slowapi` `>=0.1.10,<0.2.0` (API ainda alpha; fixar a minor).
+- `slowapi` `==0.1.10` (pin exato: o middleware de compatibilidade usa
+  helpers privados desta versão).
 - `redis` `>=5.0,<6.0`; **não** instalar `slowapi[redis]`, cujo extra pina
   `redis<4`.
 - `identity_api` roda Python 3.12, FastAPI síncrono nos endpoints de auth.
@@ -46,10 +47,10 @@ derrubar o serviço quando o Redis falhar.
 
 ## Abordagens consideradas
 
-1. **slowapi com limite global, middleware e limite compartilhado (escolhida).**
-   Usa `default_limits` + `SlowAPIMiddleware` para todas as rotas, e
-   `shared_limit` para unir login/token. Menos código, cobre rotas futuras e
-   mantém o 429 padrão da biblioteca.
+1. **slowapi com limite global, middleware de compatibilidade e limite
+   compartilhado (escolhida).** Usa `default_limits` + middleware para todas as
+   rotas, e `shared_limit` para unir login/token. Menos código, cobre rotas
+   futuras e mantém o 429 padrão da biblioteca.
 2. **Decorators manuais em cada rota.** Rejeitada: qualquer rota nova fica sem
    limite por esquecimento e o limite global deixa de ser garantido.
 3. **Middleware próprio com Redis (`INCR`/`EXPIRE`).** Rejeitada: reimplementa
@@ -126,12 +127,22 @@ Em `create_app()`:
 
 1. `application.state.limiter = limiter`.
 2. `application.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)`.
-3. `application.add_middleware(SlowAPIMiddleware)`.
+3. `application.add_middleware(IdentityRateLimitMiddleware)`.
 4. `/health` recebe `@limiter.exempt` (GET e HEAD), para probes de Docker/K8s.
 
-`SlowAPIMiddleware` aplica o limite global a qualquer rota sem decorator. Rotas
-com `@limiter.*` são avaliadas pelo decorator, não pelo middleware, evitando
-contagem dupla.
+O `IdentityRateLimitMiddleware` aplica o limite global a qualquer rota sem
+decorator. Rotas com `@limiter.*` são avaliadas pelo decorator, não pelo
+middleware, evitando contagem dupla.
+
+Motivo do middleware próprio: no FastAPI 0.141, routers incluídos via
+`include_router` aparecem como `_IncludedRouter` sem `endpoint`; o
+`SlowAPIMiddleware` do slowapi 0.1.10 não os resolve e pula o limite
+silenciosamente. O middleware do projeto resolve o handler com
+`fastapi.routing.iter_route_contexts`, inicializa
+`request.state.view_rate_limit = None` (para a falha aberta do Redis não virar
+500) e reutiliza os helpers do slowapi 0.1.10. Por depender de helpers
+privados, a versão do slowapi é fixada em `0.1.10`; subir a versão exige revisar
+o shim.
 
 ### Login e token
 
@@ -272,7 +283,8 @@ kubectl kustomize infra/kubernetes/base >/dev/null
 - **Redis fora do ar:** falha aberta consciente; monitorar logs.
 - **Testes flaky:** limiter desabilitado por autouse e storage `memory://`;
   testes de limite habilitam/resetam explicitamente.
-- **slowapi alpha:** versão fixada em `0.1.x`; testes cobrem o contrato 429.
+- **slowapi alpha:** versão fixada em `0.1.10`; testes cobrem o contrato 429 e
+  o shim precisa ser revisto a cada upgrade.
 - **Probes K8s:** `/health` isento evita que kubelet compartilhe bucket com
   tráfego de usuários.
 

@@ -15,7 +15,8 @@
 
 ## Global Constraints
 
-- `slowapi >=0.1.10,<0.2.0`; `redis >=5.0,<6.0`.
+- `slowapi == 0.1.10` (pin exato: o middleware de compatibilidade usa helpers
+  privados desta versão); `redis >=5.0,<6.0`.
 - Não instalar `slowapi[redis]` (o extra pina `redis<4`).
 - Limite global: `100/minute`; login/token: `10/minute`.
 - Storage em produção: apenas `redis://` ou `rediss://`; `memory://` deve falhar no startup.
@@ -638,8 +639,9 @@ import logging
 from fastapi import FastAPI
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
+
+from identity_api.rate_limit import IdentityRateLimitMiddleware
 
 
 def test_storage_failure_is_swallowed(caplog):
@@ -655,7 +657,7 @@ def test_storage_failure_is_swallowed(caplog):
     failing_app.add_exception_handler(
         RateLimitExceeded, _rate_limit_exceeded_handler
     )
-    failing_app.add_middleware(SlowAPIMiddleware)
+    failing_app.add_middleware(IdentityRateLimitMiddleware)
 
     @failing_app.get("/ping")
     def ping():
