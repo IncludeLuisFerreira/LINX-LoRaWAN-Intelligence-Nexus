@@ -95,7 +95,7 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 |  `GET`  | `/api/v1/tenant/{id}`      | Busca um tenant pelo `id` (`404` se não existir).  |
 | `PATCH` | `/api/v1/tenant/{id}`      | Atualiza parcialmente um tenant.                   |
 | `DELETE`| `/api/v1/tenant/{id}`      | Remove um tenant (`204`).                          |
-| `POST`  | `/api/v1/tenant/{tenant_id}/invite` | Gera convite admin-only (TTL 48h no Redis). |
+| `POST`  | `/api/v1/tenant/{tenant_id}/invite`         | Gera convite admin-only (TTL 48h).    |
 | `POST`  | `/api/v1/tenant/{id}/applications`          | Cria uma application no tenant.       |
 |  `GET`  | `/api/v1/tenant/{id}/applications`          | Lista as applications do tenant.      |
 |  `GET`  | `/api/v1/tenant/{id}/applications/{app_id}` | Busca uma application.                |
@@ -502,6 +502,7 @@ Resposta esperada (`200`):
 | `RATE_LIMIT_STORAGE_URI` | Storage do rate limit; `memory://` só em dev/teste.          | `memory://`                     |
 | `RATE_LIMIT_DEFAULT` | Limite global por IP (formato do `limits`).                      | `100/minute`                    |
 | `RATE_LIMIT_LOGIN`   | Limite compartilhado de login/token por IP.                      | `10/minute`                     |
+| `REDIS_URL`          | Redis de convites no DB 1 (TTL 48h). O Compose aponta para `redis://redis:6379/1`; o default `localhost` exige um Redis acessível pelo host (o do Compose é `expose`-only). | `redis://localhost:6379/1` |
 | `FORWARDED_ALLOW_IPS` | Redes de proxies confiáveis para `X-Forwarded-For`.             | `172.16.0.0/12`                 |
 | `GRPC_HOST`          | Endereço de bind do `agent_bridge`.                              | `0.0.0.0`                       |
 | `GRPC_PORT`          | Porta do `agent_bridge`.                                         | `50051`                         |

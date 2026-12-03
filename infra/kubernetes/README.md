@@ -319,8 +319,6 @@ O rate limiting do `identity-api` usa um Redis interno, sem exposição externa:
   client é fechado no `finally`.
 - `REDIS_URL` aponta para o Redis interno no DB 1 e é usado pelos convites
   (`invite:{token}`, TTL 48h).
-- A imagem do `identity-api` precisa ser rebuildada após mudanças de código
-  antes do rollout.
 
 ### Pré-requisito: rebuild da imagem
 

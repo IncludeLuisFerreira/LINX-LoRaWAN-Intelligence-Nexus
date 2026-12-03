@@ -4,7 +4,7 @@
 
 **Goal:** Implementar `POST /api/v1/tenant/{tenant_id}/invite` no `identity_api`, gerando token de convite com TTL de 48h no Redis e retornando `invite_token`.
 
-**Architecture:** Um novo router admin-only reutiliza `get_tenant_or_404` e grava um JSON `{tenant_id, email, role}` em `invite:{token}` no Redis (DB 1, separado do rate limit). O client Redis é criado no lifespan com timeouts e fechado no shutdown. Testes usam `fakeredis`; nenhum teste toca Redis real.
+**Architecture:** Um novo router admin-only reutiliza `get_tenant_or_404` e grava um JSON `{tenant_id, email, role}` em `invite:{token}` no Redis (DB 1, separado do rate limit). O client Redis é construído sob demanda no primeiro `get_redis` (com timeouts) e apenas fechado no shutdown do lifespan. Testes usam `fakeredis`; nenhum teste toca Redis real.
 
 **Tech Stack:** Python 3.12, FastAPI 0.141, SQLAlchemy 2, redis-py 5.x, fakeredis 2.x, pytest 9.
 

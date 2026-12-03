@@ -149,7 +149,8 @@ def close_redis() -> None:
         _build_redis.cache_clear()
 ```
 
-- O lifespan de `main.py` chama `close_redis()` no shutdown.
+- O client é construído sob demanda no primeiro `get_redis`; o lifespan de
+  `main.py` apenas chama `close_redis()` no shutdown.
 - `REDIS_URL` é uma configuração própria, separada de
   `RATE_LIMIT_STORAGE_URI`; usa o DB 1 (`.../1`) para não colidir com os
   contadores de rate limit no DB 0.
