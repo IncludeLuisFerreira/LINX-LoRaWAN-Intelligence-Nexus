@@ -42,6 +42,7 @@ dev = [
     "pytest-cov (>=7.1.0,<8.0.0)",
     "taskipy (>=1.14.1,<2.0.0)",
     "isort (>=9.0.1,<10.0.0)",
+    "fakeredis (>=2.30,<3.0)",
 ]
 
 [tool.pytest.ini_options]

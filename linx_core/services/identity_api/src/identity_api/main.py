@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from identity_api.config import settings as identity_settings
 from identity_api.dependencies import close_chirpstack_client
 from identity_api.rate_limit import IdentityRateLimitMiddleware, limiter
+from identity_api.redis_client import close_redis
 from identity_api.routes.application import router as application_router
 from identity_api.routes.application_status import (
     router as application_status_router,
@@ -19,6 +20,7 @@ from identity_api.routes.application_status import (
 from identity_api.routes.auth import router as auth_router
 from identity_api.routes.device_profile import router as device_profile_router
 from identity_api.routes.devices import router as devices_router
+from identity_api.routes.invite import router as invite_router
 from identity_api.routes.jobs import router as jobs_router
 from identity_api.routes.tenant import router
 from identity_api.routes.user import router as user_router
@@ -32,8 +34,14 @@ from identity_api.security import (
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     ensure_service_token_configured()
-    yield
-    close_chirpstack_client()
+    try:
+        yield
+    finally:
+        # Fecha os dois clients mesmo se o primeiro falhar no shutdown.
+        try:
+            close_chirpstack_client()
+        finally:
+            close_redis()
 
 
 def create_app() -> FastAPI:
@@ -89,6 +97,7 @@ def create_app() -> FastAPI:
     application.include_router(jobs_router, dependencies=auth)
     application.include_router(devices_router, dependencies=auth)
     application.include_router(user_router, dependencies=admin)
+    application.include_router(invite_router, dependencies=admin)
     application.include_router(device_profile_router, dependencies=auth)
 
     return application

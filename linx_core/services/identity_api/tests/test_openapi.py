@@ -118,3 +118,12 @@ def test_openapi_stub_file_matches_live_spec():
     stub = json.loads(STUB_PATH.read_text())
 
     assert stub == app.openapi()
+
+
+def test_openapi_exposes_invite_endpoint():
+    paths = _openapi()["paths"]
+
+    post = paths["/api/v1/tenant/{tenant_id}/invite"]["post"]
+    assert post["responses"]["201"]
+    schema = _openapi()["components"]["schemas"]["InviteResponse"]
+    assert "invite_token" in schema["properties"]

@@ -317,6 +317,8 @@ O rate limiting do `identity-api` usa um Redis interno, sem exposição externa:
 - O init container `wait-for-redis` bloqueia o `identity_api` até o `PING`.
   As tentativas usam `socket_connect_timeout`/`socket_timeout` de 1s e o
   client é fechado no `finally`.
+- `REDIS_URL` aponta para o Redis interno no DB 1 e é usado pelos convites
+  (`invite:{token}`, TTL 48h).
 
 ### Pré-requisito: rebuild da imagem
 
