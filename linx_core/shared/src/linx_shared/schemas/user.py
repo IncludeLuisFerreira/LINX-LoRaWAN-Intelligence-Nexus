@@ -50,3 +50,17 @@ class UserResponse(BaseModel):
 
     created_at: datetime
     updated_at: datetime
+
+
+class InviteCreate(BaseModel):
+    email: EmailStr
+    role: Literal["admin", "member"]
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        return value.strip().lower()
+
+
+class InviteResponse(BaseModel):
+    invite_token: str

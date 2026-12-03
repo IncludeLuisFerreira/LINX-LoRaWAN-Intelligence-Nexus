@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from identity_api.config import settings as identity_settings
 from identity_api.dependencies import close_chirpstack_client
 from identity_api.rate_limit import IdentityRateLimitMiddleware, limiter
+from identity_api.redis_client import close_redis
 from identity_api.routes.application import router as application_router
 from identity_api.routes.application_status import (
     router as application_status_router,
@@ -34,6 +35,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     ensure_service_token_configured()
     yield
     close_chirpstack_client()
+    close_redis()
 
 
 def create_app() -> FastAPI:
