@@ -305,6 +305,56 @@ O `agent-bridge` usa `tcpSocket` na porta 50051 para readiness e liveness, pois
 não expõe HTTP. O `wait-for-db` cobre a disponibilidade inicial do banco. O
 `postgres` usa `pg_isready` em readiness e liveness.
 
+## Redis e rate limiting (#79)
+
+O rate limiting do `identity-api` usa um Redis interno, sem exposição externa:
+
+- Redis é Deployment/Service interno (`redis.linx.svc.cluster.local:6379`),
+  sem persistência e sem NodePort.
+- `linx-config` define `RATE_LIMIT_STORAGE_URI`, `RATE_LIMIT_DEFAULT`,
+  `RATE_LIMIT_LOGIN` e `FORWARDED_ALLOW_IPS` (pod network do k3s,
+  `10.42.0.0/16`; ajuste para o CIDR real do ingress/proxy e nunca use `*`).
+- O init container `wait-for-redis` bloqueia o `identity_api` até o `PING`.
+  As tentativas usam `socket_connect_timeout`/`socket_timeout` de 1s e o
+  client é fechado no `finally`.
+
+### Pré-requisito: rebuild da imagem
+
+O init container `wait-for-redis` importa `redis` dentro da imagem do
+`identity-api`. Rebuild e push da imagem são obrigatórios **antes** do apply;
+sem isso o pod fica em `Init:Error`/`ImportError`.
+
+```bash
+# a partir da raiz do repositório
+docker build -f linx_core/services/identity_api/Dockerfile \
+  -t includeluisferreira/identity-api:dev linx_core
+docker run --rm --entrypoint python includeluisferreira/identity-api:dev \
+  -c "import redis; print(redis.__version__)"
+docker push includeluisferreira/identity-api:dev
+```
+
+### Ordem de apply
+
+Aplique o Redis e o ConfigMap antes (ou junto) do Deployment e confirme o
+rollout:
+
+```bash
+kubectl apply -f infra/kubernetes/base/redis.yaml
+kubectl apply -f infra/kubernetes/base/linx-config.yaml
+kubectl -n linx rollout status deploy/redis
+kubectl apply -k infra/kubernetes
+kubectl -n linx rollout status deploy/identity-api
+```
+
+Verificação:
+
+```bash
+kubectl -n linx exec deploy/redis -- redis-cli ping   # PONG
+kubectl -n linx rollout status deploy/identity-api
+kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern '*identity_api*'
+# as chaves reais começam com LIMITS:LIMITER/identity_api/...
+```
+
 ## Apply e overlays
 
 Caminho padrão (Docker Hub):
@@ -485,7 +535,8 @@ kubectl -n linx logs deploy/jobs-worker -c jobs-worker | grep "leader election"
 ```bash
 kubectl -n linx get pods -o wide
 # 2x agent-bridge, 2x identity-api, 3x jobs-worker, 2x jobs-status-worker,
-# 1x rabbitmq, postgres-0 + postgres-1, todos Running (initContainers concluídos)
+# 1x rabbitmq, 1x redis, postgres-0 + postgres-1, todos Running
+# (initContainers concluídos)
 
 kubectl -n linx get endpoints agent-bridge identity-api
 # endpoints não vazios (selector OK)

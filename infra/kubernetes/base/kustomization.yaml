@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - postgres.yaml
+  - redis.yaml
   - rabbitmq.yaml
   - linx-config.yaml
   - agent-bridge.yaml

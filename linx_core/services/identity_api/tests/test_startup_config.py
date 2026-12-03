@@ -384,3 +384,93 @@ def test_docker_provisioner_client_is_none_when_host_unset(monkeypatch):
     )
 
     assert list(dependencies.get_docker_provisioner_client()) == [None]
+
+
+def test_startup_accepts_memory_rate_limit_in_development(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "memory://")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.rate_limit_storage_uri == "memory://"
+    assert settings.rate_limit_default == "100/minute"
+    assert settings.rate_limit_login == "10/minute"
+
+
+def test_startup_accepts_rediss_rate_limit_in_production(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "rediss://redis:6379/0")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.rate_limit_storage_uri == "rediss://redis:6379/0"
+
+
+def test_startup_trims_rate_limit_values(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "  memory://  ")
+    monkeypatch.setenv("RATE_LIMIT_DEFAULT", " 100/minute ")
+    monkeypatch.setenv("RATE_LIMIT_LOGIN", " 10/minute ")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.rate_limit_storage_uri == "memory://"
+    assert settings.rate_limit_default == "100/minute"
+    assert settings.rate_limit_login == "10/minute"
+
+
+@pytest.mark.parametrize(
+    ("env_name", "value"),
+    [
+        ("RATE_LIMIT_LOGIN", "10/minuto"),
+        ("RATE_LIMIT_DEFAULT", "cem/minuto"),
+    ],
+)
+def test_startup_rejects_invalid_rate_limit_string(
+    monkeypatch, env_name, value
+):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv(env_name, value)
+
+    with pytest.raises(ValidationError, match=env_name):
+        IdentitySettings(_env_file=None)
+
+
+def test_rate_limit_storage_uri_is_hidden_from_repr(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv(
+        "RATE_LIMIT_STORAGE_URI", "redis://user:secret@redis:6379/0"
+    )
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert "redis://user:secret@redis:6379/0" not in repr(settings)
+
+
+def test_startup_rejects_memory_rate_limit_in_production(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "memory://")
+
+    with pytest.raises(ValidationError, match="RATE_LIMIT_STORAGE_URI"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_accepts_redis_rate_limit_in_production(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "redis://redis:6379/0")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.rate_limit_storage_uri == "redis://redis:6379/0"
+
+
+def test_startup_rejects_invalid_rate_limit_storage(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "http://redis:6379/0")
+
+    with pytest.raises(ValidationError, match="RATE_LIMIT_STORAGE_URI"):
+        IdentitySettings(_env_file=None)

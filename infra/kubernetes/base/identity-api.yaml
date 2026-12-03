@@ -30,6 +30,35 @@ spec:
                 name: linx-config
             - secretRef:
                 name: linx-secrets
+        - name: wait-for-redis
+          image: includeluisferreira/identity-api:dev
+          imagePullPolicy: Always
+          command:
+            - python
+            - -c
+            - |
+              import os
+              import time
+              import redis
+              url = os.environ["RATE_LIMIT_STORAGE_URI"]
+              deadline = time.time() + 30
+              client = redis.from_url(
+                  url, socket_connect_timeout=1, socket_timeout=1
+              )
+              try:
+                  while time.time() < deadline:
+                      try:
+                          client.ping()
+                          break
+                      except Exception:
+                          time.sleep(1)
+                  else:
+                      raise SystemExit("redis not ready")
+              finally:
+                  client.close()
+          envFrom:
+            - configMapRef:
+                name: linx-config
         - name: migrate
           image: includeluisferreira/identity-api:dev
           imagePullPolicy: Always

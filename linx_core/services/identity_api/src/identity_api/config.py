@@ -2,6 +2,7 @@ from typing import Literal
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from limits import parse
 from linx_shared.core.config import (
     Settings,
     require_connection_string,
@@ -57,6 +58,13 @@ class IdentitySettings(Settings):
     # continuam podendo excluir aplicações sem depender do Docker.
     provisioner_grpc_host: str = ""
     provisioner_grpc_timeout_seconds: float = 10.0
+
+    # Rate limiting (issue #79). Em produção o storage precisa ser um Redis
+    # compartilhado entre réplicas; memory:// fica restrito a dev/staging.
+    # A URI pode conter credenciais, então fica fora do `repr`.
+    rate_limit_storage_uri: str = Field(default="memory://", repr=False)
+    rate_limit_default: str = "100/minute"
+    rate_limit_login: str = "10/minute"
 
     @field_validator("jwt_private_key")
     @classmethod
@@ -131,6 +139,39 @@ class IdentitySettings(Settings):
             )
         return value
 
+    @field_validator("rate_limit_storage_uri")
+    @classmethod
+    def _validate_rate_limit_storage_uri(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned.startswith(("memory://", "redis://", "rediss://")):
+            raise ValueError(
+                "RATE_LIMIT_STORAGE_URI must start with memory://, "
+                "redis:// or rediss://."
+            )
+        return cleaned
+
+    @field_validator("rate_limit_default", "rate_limit_login")
+    @classmethod
+    def _validate_rate_limit_value(
+        cls, value: str, info: ValidationInfo
+    ) -> str:
+        # Valida no startup: um typo em RATE_LIMIT_* não pode enfraquecer o
+        # limite silenciosamente em runtime.
+        cleaned = (value or "").strip()
+        env_name = (
+            "RATE_LIMIT_DEFAULT"
+            if info.field_name == "rate_limit_default"
+            else "RATE_LIMIT_LOGIN"
+        )
+        try:
+            parse(cleaned)
+        except ValueError as exc:
+            raise ValueError(
+                f"{env_name} must be a valid rate limit string, "
+                "e.g. '100/minute'."
+            ) from exc
+        return cleaned
+
     @model_validator(mode="after")
     def _validate_provisioner_service_token(self) -> "IdentitySettings":
         # Host vazio desabilita o deprovisionamento; nesse caso o token não é
@@ -141,6 +182,22 @@ class IdentitySettings(Settings):
                 "PROVISIONER_SERVICE_TOKEN",
                 self.provisioner_service_token,
                 min_length=32,
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_rate_limit_storage_in_production(
+        self,
+    ) -> "IdentitySettings":
+        # memory:// não é compartilhado entre réplicas: em produção cada
+        # instância teria seu próprio contador e o limite seria multiplicado.
+        # A checagem é positiva: só redis:// ou rediss:// são aceitos.
+        if self.environment == "production" and not (
+            self.rate_limit_storage_uri.startswith(("redis://", "rediss://"))
+        ):
+            raise ValueError(
+                "RATE_LIMIT_STORAGE_URI must use Redis (redis:// or "
+                "rediss://) in production."
             )
         return self
 

@@ -23,3 +23,9 @@ data:
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"
   LEADER_ELECTION_NAMESPACE: "linx"
+  RATE_LIMIT_STORAGE_URI: "redis://redis.linx.svc.cluster.local:6379/0"
+  RATE_LIMIT_DEFAULT: "100/minute"
+  RATE_LIMIT_LOGIN: "10/minute"
+  # Pod network do k3s (10.42.0.0/16). Ajuste para o CIDR real do
+  # ingress/proxy do cluster; nunca use "*". Não inclua redes de clientes.
+  FORWARDED_ALLOW_IPS: "10.42.0.0/16"

@@ -3,12 +3,15 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
 from linx_shared.db.base import get_db
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
 from identity_api.dependencies import close_chirpstack_client
+from identity_api.rate_limit import IdentityRateLimitMiddleware, limiter
 from identity_api.routes.application import router as application_router
 from identity_api.routes.application_status import (
     router as application_status_router,
@@ -50,11 +53,19 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if expose_docs else None,
         openapi_url="/openapi.json" if expose_docs else None,
     )
+    application.state.limiter = limiter
+    application.add_exception_handler(
+        RateLimitExceeded,
+        _rate_limit_exceeded_handler,  # type: ignore[arg-type]
+    )
+    application.add_middleware(IdentityRateLimitMiddleware)
+
     auth = [Depends(get_current_principal)]
     admin = [Depends(require_admin)]
 
     @application.get("/health")
     @application.head("/health", include_in_schema=False)
+    @limiter.exempt
     def health(response: Response, db: Session = Depends(get_db)) -> dict:
         try:
             db.execute(text("SELECT 1"))

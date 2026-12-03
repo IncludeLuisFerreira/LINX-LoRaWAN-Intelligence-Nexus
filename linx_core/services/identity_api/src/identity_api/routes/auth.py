@@ -6,6 +6,7 @@ from fastapi import (
     Cookie,
     Depends,
     HTTPException,
+    Request,
     Response,
     status,
 )
@@ -23,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
+from identity_api.rate_limit import limiter
 from identity_api.security import (
     ACCESS_TOKEN_TTL,
     DUMMY_PASSWORD_HASH,
@@ -45,6 +47,18 @@ REFRESH_COOKIE_PATH = "/api/v1/auth"
 INVALID_CREDENTIALS = "Invalid email or password"
 INVALID_REFRESH_TOKEN = "Invalid refresh token"
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
+
+
+@limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
+def login_rate_limit(request: Request, response: Response) -> None:
+    """Consome o limite de login antes da validação do corpo.
+
+    O FastAPI resolve dependências antes de validar o body; por isso uma
+    tentativa malformada (422) também conta. O `response` é exigido pelo
+    slowapi para injetar os headers `X-RateLimit-*`; ele não entra no
+    contrato OpenAPI.
+    """
+    return None
 
 
 class LoginRequest(BaseModel):
@@ -133,7 +147,11 @@ def _refresh_unauthorized() -> NoReturn:
 @router.post(
     "/login",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid credentials"}},
+    responses={
+        401: {"description": "Invalid credentials"},
+        429: {"description": "Too many login attempts"},
+    },
+    dependencies=[Depends(login_rate_limit)],
 )
 def login(
     payload: LoginRequest,
@@ -147,7 +165,11 @@ def login(
 @router.post(
     "/token",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid credentials"}},
+    responses={
+        401: {"description": "Invalid credentials"},
+        429: {"description": "Too many login attempts"},
+    },
+    dependencies=[Depends(login_rate_limit)],
 )
 def token(
     response: Response,

@@ -106,6 +106,36 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 |  `GET`  | `/api/v1/devices?app_id={id}`              | Lista os devices de uma application.               |
 | `DELETE`| `/api/v1/devices/{id}`                     | Remove um device (`204`) e deleta no ChirpStack.   |
 
+### Rate limiting (#79)
+
+O `identity_api` aplica `100/minute` por IP em todas as rotas HTTP e
+`10/minute` compartilhado entre `POST /api/v1/auth/login` e
+`POST /api/v1/auth/token`. O `/health` é isento para não afetar probes.
+
+- `RATE_LIMIT_STORAGE_URI`: `memory://` em dev/teste; Redis no Compose e no
+  K8s. Em produção, `memory://` é rejeitado no startup.
+- `RATE_LIMIT_DEFAULT` e `RATE_LIMIT_LOGIN`: limites no formato do `limits`;
+  valores inválidos impedem o startup.
+- `IDENTITY_API_BIND_IP`: interface de bind da porta 8000 no host. O default
+  é `127.0.0.1` (loopback). Só altere se um proxy realmente precisar alcançar
+  a API pelo host; nesse caso, mantenha `FORWARDED_ALLOW_IPS` restrito à rede
+  do proxy.
+- `FORWARDED_ALLOW_IPS`: redes de proxies confiáveis; no Compose o default é
+  `172.16.0.0/12` (redes bridge do Docker). Nunca use `*` e não inclua redes
+  de clientes.
+
+Verificação rápida:
+
+```bash
+for i in $(seq 1 11); do
+  curl -s -o /dev/null -w '%{http_code}\n' \
+    -X POST http://localhost:8000/api/v1/auth/login \
+    -H 'Content-Type: application/json' \
+    -d '{"email":"naoexiste@example.com","password":"errada"}'
+done
+# dez 401 e o 11º 429
+```
+
 ### `agent_bridge` (gRPC — porta 50051)
 
 Servidor gRPC do contrato `AgentBridge`:
@@ -424,11 +454,12 @@ bash scripts/gen_proto.sh
 
 ## Docker / Deploy
 
-O `docker-compose.yml` sobe sete serviços: `db` (Postgres), `rabbitmq`,
-`identity_api`, `agent_bridge`, `docker_provisioner`, `jobs_worker` e
-`jobs_status_worker`. O `jobs_worker` depende do Postgres saudável, do RabbitMQ
-saudável e do provisioner iniciado; o `jobs_status_worker` depende do Postgres e
-do RabbitMQ saudáveis.
+O `docker-compose.yml` sobe oito serviços: `db` (Postgres), `redis`,
+`rabbitmq`, `identity_api`, `agent_bridge`, `docker_provisioner`, `jobs_worker`
+e `jobs_status_worker`. O `jobs_worker` depende do Postgres saudável, do
+RabbitMQ saudável e do provisioner iniciado; o `jobs_status_worker` depende do
+Postgres e do RabbitMQ saudáveis; o `identity_api` depende do Postgres e do
+Redis saudáveis.
 
 ```bash
 # a partir da raiz: builda a imagem mínima usada no provisionamento
@@ -459,6 +490,11 @@ Resposta esperada (`200`):
 | `POSTGRES_DB`        | Banco do Postgres.                                               | `linx`                          |
 | `DATABASE_URL`       | URL SQLAlchemy (o Compose sobrescreve o host para `db`).         | `postgresql+psycopg://linx:...@localhost:5432/linx` |
 | `DB_CONNECT_TIMEOUT` | Timeout de conexão com o banco (segundos).                       | `5`                             |
+| `IDENTITY_API_BIND_IP` | Interface de bind da porta 8000 do `identity_api` no host.      | `127.0.0.1`                     |
+| `RATE_LIMIT_STORAGE_URI` | Storage do rate limit; `memory://` só em dev/teste.          | `memory://`                     |
+| `RATE_LIMIT_DEFAULT` | Limite global por IP (formato do `limits`).                      | `100/minute`                    |
+| `RATE_LIMIT_LOGIN`   | Limite compartilhado de login/token por IP.                      | `10/minute`                     |
+| `FORWARDED_ALLOW_IPS` | Redes de proxies confiáveis para `X-Forwarded-For`.             | `172.16.0.0/12`                 |
 | `GRPC_HOST`          | Endereço de bind do `agent_bridge`.                              | `0.0.0.0`                       |
 | `GRPC_PORT`          | Porta do `agent_bridge`.                                         | `50051`                         |
 | `CHIRPSTACK_HOST`    | Endereço gRPC do ChirpStack.                                     | `localhost:8080`                |
@@ -526,12 +562,16 @@ Resposta esperada (`200`):
 
 ### Runbook — EC2 `t3.small`
 
-1. **Security Group (inbound):** `22` (SSH, restrito), `8000` (REST),
-   `50051` (gRPC, **somente** o IP do Client Agent).
+1. **Security Group (inbound):** `22` (SSH, restrito), `8000` (REST, apenas
+   se houver proxy/cliente externo), `50051` (gRPC, **somente** o IP do Client
+   Agent). O bind default do `identity_api` é `127.0.0.1`; a porta só fica
+   acessível externamente com `IDENTITY_API_BIND_IP` ajustado.
 2. Instale Docker e o plugin Compose, clone o repositório.
 3. `cd linx_core && cp .env.example .env` e defina uma senha forte.
 4. `./scripts/deploy.sh`.
-5. Verifique de fora: `curl -i http://<ec2-ip>:8000/health`.
+5. Verifique no host (`curl -i http://localhost:8000/health`) ou pelo proxy.
+   Expor a porta 8000 direto na internet exige
+   `IDENTITY_API_BIND_IP=0.0.0.0` e não é o default seguro.
 6. **Ordem de upgrade:** ao atualizar, suba o `docker_provisioner` (com
    `DeprovisionApplication`) **antes** do `identity_api`. Um `identity_api` novo
    contra um provisioner antigo apenas ignora a limpeza Docker no delete (ver

@@ -19,6 +19,9 @@ os.environ.setdefault(
 os.environ.setdefault("RABBITMQ_ADMIN_PASSWORD", "ci-rabbit-admin-pass")
 os.environ.setdefault("RABBITMQ_TENANT_SECRET", "ci-rabbit-tenant-secret")
 os.environ.setdefault("APP_KEY_ENCRYPTION_KEY", "11" * 32)
+# Testes nunca podem tocar um Redis real: força o storage em memória para o
+# limiter global, independente do ambiente onde a suíte é executada.
+os.environ["RATE_LIMIT_STORAGE_URI"] = "memory://"
 
 
 def _generate_jwt_private_key() -> str:
@@ -87,3 +90,26 @@ def rabbitmq() -> Generator[object, None, None]:
     app.dependency_overrides[get_rabbitmq_client] = override
     yield fake
     app.dependency_overrides.pop(get_rabbitmq_client, None)
+
+
+@pytest.fixture(autouse=True)
+def rate_limiter_disabled():
+    from identity_api.rate_limit import limiter
+
+    previous = limiter.enabled
+    limiter.enabled = False
+    limiter.reset()
+    yield
+    limiter.reset()
+    limiter.enabled = previous
+
+
+@pytest.fixture
+def rate_limiter_enabled():
+    from identity_api.rate_limit import limiter
+
+    limiter.reset()
+    limiter.enabled = True
+    yield limiter
+    limiter.enabled = False
+    limiter.reset()
