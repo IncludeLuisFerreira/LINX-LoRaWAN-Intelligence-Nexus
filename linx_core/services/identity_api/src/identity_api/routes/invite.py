@@ -1,0 +1,64 @@
+import json
+import logging
+import secrets
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from linx_shared.models.tenant import Tenant
+from linx_shared.schemas.user import InviteCreate, InviteResponse
+from redis import Redis
+from redis.exceptions import RedisError
+
+from identity_api.redis_client import get_redis
+from identity_api.routes.tenant import get_tenant_or_404
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/tenant", tags=["Invites"])
+
+INVITE_TOKEN_TTL = timedelta(hours=48)
+INVITE_TOKEN_TTL_SECONDS = int(INVITE_TOKEN_TTL.total_seconds())
+
+
+@router.post(
+    "/{tenant_id}/invite",
+    status_code=status.HTTP_201_CREATED,
+    response_model=InviteResponse,
+    responses={
+        status.HTTP_401_UNAUTHORIZED: {"description": "Missing credentials"},
+        status.HTTP_403_FORBIDDEN: {"description": "Admin required"},
+        status.HTTP_404_NOT_FOUND: {"description": "Tenant not found"},
+        status.HTTP_422_UNPROCESSABLE_ENTITY: {"description": "Invalid data"},
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "description": "Invite service unavailable"
+        },
+    },
+)
+def invite_user(
+    payload: InviteCreate,
+    tenant: Tenant = Depends(get_tenant_or_404),
+    redis: Redis = Depends(get_redis),
+) -> InviteResponse:
+    token = secrets.token_urlsafe(32)
+    stored = json.dumps(
+        {
+            "tenant_id": str(tenant.id),
+            "email": payload.email,
+            "role": payload.role,
+        }
+    )
+    try:
+        redis.setex(
+            f"invite:{token}",
+            INVITE_TOKEN_TTL_SECONDS,
+            stored,
+        )
+    except RedisError as exc:
+        logger.warning("invite.redis_unavailable tenant_id=%s", tenant.id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Invite service unavailable",
+        ) from exc
+
+    logger.info("invite.created tenant_id=%s role=%s", tenant.id, payload.role)
+    return InviteResponse(invite_token=token)

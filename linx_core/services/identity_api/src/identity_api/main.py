@@ -20,6 +20,7 @@ from identity_api.routes.application_status import (
 from identity_api.routes.auth import router as auth_router
 from identity_api.routes.device_profile import router as device_profile_router
 from identity_api.routes.devices import router as devices_router
+from identity_api.routes.invite import router as invite_router
 from identity_api.routes.jobs import router as jobs_router
 from identity_api.routes.tenant import router
 from identity_api.routes.user import router as user_router
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     application.include_router(jobs_router, dependencies=auth)
     application.include_router(devices_router, dependencies=auth)
     application.include_router(user_router, dependencies=admin)
+    application.include_router(invite_router, dependencies=admin)
     application.include_router(device_profile_router, dependencies=auth)
 
     return application
