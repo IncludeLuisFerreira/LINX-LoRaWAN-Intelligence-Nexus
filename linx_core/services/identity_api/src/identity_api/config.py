@@ -66,6 +66,11 @@ class IdentitySettings(Settings):
     rate_limit_default: str = "100/minute"
     rate_limit_login: str = "10/minute"
 
+    # Redis de aplicação (issue #80). Separado do storage do rate limit:
+    # convites ficam no DB 1. A URI pode conter credenciais, então fica fora
+    # do `repr`.
+    redis_url: str = Field(default="redis://localhost:6379/1", repr=False)
+
     @field_validator("jwt_private_key")
     @classmethod
     def _validate_jwt_private_key(cls, value: str) -> str:
@@ -147,6 +152,16 @@ class IdentitySettings(Settings):
             raise ValueError(
                 "RATE_LIMIT_STORAGE_URI must start with memory://, "
                 "redis:// or rediss://."
+            )
+        return cleaned
+
+    @field_validator("redis_url")
+    @classmethod
+    def _validate_redis_url(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned.startswith(("redis://", "rediss://")):
+            raise ValueError(
+                "REDIS_URL must start with redis:// or rediss://."
             )
         return cleaned
 

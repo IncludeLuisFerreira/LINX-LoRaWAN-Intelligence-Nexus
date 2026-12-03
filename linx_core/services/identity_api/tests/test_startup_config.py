@@ -474,3 +474,39 @@ def test_startup_rejects_invalid_rate_limit_storage(monkeypatch):
 
     with pytest.raises(ValidationError, match="RATE_LIMIT_STORAGE_URI"):
         IdentitySettings(_env_file=None)
+
+
+def test_startup_accepts_redis_url(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/1")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.redis_url == "redis://localhost:6379/1"
+
+
+def test_startup_trims_redis_url(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("REDIS_URL", "  redis://redis:6379/1  ")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.redis_url == "redis://redis:6379/1"
+
+
+def test_startup_rejects_invalid_redis_url(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("REDIS_URL", "http://redis:6379/1")
+
+    with pytest.raises(ValidationError, match="REDIS_URL"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_does_not_repr_redis_url_credentials(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("REDIS_URL", "redis://user:secret@redis:6379/1")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.redis_url == "redis://user:secret@redis:6379/1"
+    assert "user:secret@" not in repr(settings)
