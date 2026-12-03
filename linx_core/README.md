@@ -95,6 +95,7 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 |  `GET`  | `/api/v1/tenant/{id}`      | Busca um tenant pelo `id` (`404` se não existir).  |
 | `PATCH` | `/api/v1/tenant/{id}`      | Atualiza parcialmente um tenant.                   |
 | `DELETE`| `/api/v1/tenant/{id}`      | Remove um tenant (`204`).                          |
+| `POST`  | `/api/v1/tenant/{tenant_id}/invite` | Gera convite admin-only (TTL 48h no Redis). |
 | `POST`  | `/api/v1/tenant/{id}/applications`          | Cria uma application no tenant.       |
 |  `GET`  | `/api/v1/tenant/{id}/applications`          | Lista as applications do tenant.      |
 |  `GET`  | `/api/v1/tenant/{id}/applications/{app_id}` | Busca uma application.                |
@@ -135,6 +136,13 @@ for i in $(seq 1 11); do
 done
 # dez 401 e o 11º 429
 ```
+
+### Convites de usuário (#80)
+
+`POST /api/v1/tenant/{tenant_id}/invite` exige admin global (JWT) ou
+`X-Service-Token`. Gera `invite:{token}` no Redis (`REDIS_URL`, DB 1) com
+`{tenant_id, email, role}` e TTL de 48h. A resposta é `{"invite_token": "..."}`;
+o frontend monta o link de convite.
 
 ### `agent_bridge` (gRPC — porta 50051)
 
