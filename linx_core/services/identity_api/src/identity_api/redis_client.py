@@ -23,5 +23,8 @@ def get_redis() -> Redis:
 
 def close_redis() -> None:
     if _build_redis.cache_info().currsize:
-        _build_redis().close()
-        _build_redis.cache_clear()
+        try:
+            # `close()` é síncrono no redis-py 5.x; não usar `aclose()` aqui.
+            _build_redis().close()
+        finally:
+            _build_redis.cache_clear()

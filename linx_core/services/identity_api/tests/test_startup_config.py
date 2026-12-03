@@ -502,6 +502,35 @@ def test_startup_rejects_invalid_redis_url(monkeypatch):
         IdentitySettings(_env_file=None)
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "redis://redis:notaport/1",
+        "redis://redis:6379",
+        "redis://redis:6379/0",
+        "redis://redis:6379/abc",
+        "redis://redis:6379/1/extra",
+        "redis://:6379/1",
+        "",
+    ],
+)
+def test_startup_rejects_invalid_redis_url_shapes(monkeypatch, value):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("REDIS_URL", value)
+
+    with pytest.raises(ValidationError, match="REDIS_URL"):
+        IdentitySettings(_env_file=None)
+
+
+def test_startup_accepts_rediss_redis_url(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("REDIS_URL", "rediss://redis:6379/1")
+
+    settings = IdentitySettings(_env_file=None)
+
+    assert settings.redis_url == "rediss://redis:6379/1"
+
+
 def test_startup_does_not_repr_redis_url_credentials(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("REDIS_URL", "redis://user:secret@redis:6379/1")

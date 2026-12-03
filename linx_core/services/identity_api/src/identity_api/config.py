@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlparse
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -158,10 +159,33 @@ class IdentitySettings(Settings):
     @field_validator("redis_url")
     @classmethod
     def _validate_redis_url(cls, value: str) -> str:
+        # Valida no startup o essencial para não trocar o DB dos convites
+        # silenciosamente: o rate limit usa o DB 0, os convites usam o DB 1.
         cleaned = (value or "").strip()
-        if not cleaned.startswith(("redis://", "rediss://")):
+        if not cleaned:
+            raise ValueError("REDIS_URL must be a redis:// or rediss:// URL.")
+        try:
+            parsed = urlparse(cleaned)
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError(
+                "REDIS_URL must include a numeric port between 1 and 65535."
+            ) from exc
+        if parsed.scheme not in {"redis", "rediss"}:
             raise ValueError(
                 "REDIS_URL must start with redis:// or rediss://."
+            )
+        if not parsed.hostname:
+            raise ValueError("REDIS_URL must include a hostname.")
+        if port is None or not 1 <= port <= 65535:
+            raise ValueError(
+                "REDIS_URL must include an explicit numeric port between "
+                "1 and 65535."
+            )
+        if parsed.path != "/1":
+            raise ValueError(
+                "REDIS_URL must point to database 1 (path '/1'); database 0 "
+                "is reserved for rate limiting."
             )
         return cleaned
 

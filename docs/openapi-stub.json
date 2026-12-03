@@ -1927,11 +1927,18 @@
           "404": {
             "description": "Tenant not found"
           },
-          "422": {
-            "description": "Invalid data"
-          },
           "503": {
             "description": "Invite service unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       }

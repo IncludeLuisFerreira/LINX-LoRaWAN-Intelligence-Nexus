@@ -1,4 +1,5 @@
 import json
+import logging
 from collections.abc import Generator
 from uuid import uuid4
 
@@ -57,6 +58,7 @@ def _create_user(
 def test_invite_persists_token_with_48h_ttl(
     db_session: Session, fake_redis: fakeredis.FakeRedis, caplog
 ) -> None:
+    caplog.set_level(logging.INFO)
     tenant = _create_tenant(db_session)
 
     response = client.post(
@@ -65,6 +67,8 @@ def test_invite_persists_token_with_48h_ttl(
     )
 
     assert response.status_code == 201
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Pragma"] == "no-cache"
     token = response.json()["invite_token"]
     assert token
     key = f"invite:{token}"
@@ -79,7 +83,14 @@ def test_invite_persists_token_with_48h_ttl(
     ttl = fake_redis.ttl(key)
     assert isinstance(ttl, int)
     assert 172700 <= ttl <= 172800
+    created = [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("invite.created")
+    ]
+    assert created
     assert token not in caplog.text
+    assert "new@example.com" not in caplog.text
 
 
 def test_invite_returns_404_for_unknown_tenant(fake_redis) -> None:
@@ -92,6 +103,23 @@ def test_invite_returns_404_for_unknown_tenant(fake_redis) -> None:
     assert fake_redis.keys("invite:*") == []
 
 
+def test_invite_normalizes_whitespace_email(
+    db_session: Session, fake_redis
+) -> None:
+    tenant = _create_tenant(db_session)
+
+    response = client.post(
+        f"/api/v1/tenant/{tenant.id}/invite",
+        json={"email": " New@Example.com ", "role": "admin"},
+    )
+
+    assert response.status_code == 201
+    token = response.json()["invite_token"]
+    stored = json.loads(fake_redis.get(f"invite:{token}"))
+    assert stored["email"] == "new@example.com"
+    assert stored["role"] == "admin"
+
+
 def test_invite_rejects_invalid_payload(
     db_session: Session, fake_redis
 ) -> None:
@@ -102,6 +130,16 @@ def test_invite_rejects_invalid_payload(
     )
 
     assert response.status_code == 422
+
+
+def test_invite_rejects_invalid_uuid_path(fake_redis) -> None:
+    response = client.post(
+        "/api/v1/tenant/not-a-uuid/invite",
+        json={"email": "user@example.com", "role": "member"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]
 
 
 def test_invite_requires_authentication(fake_redis) -> None:

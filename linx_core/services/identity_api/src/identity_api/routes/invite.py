@@ -3,7 +3,7 @@ import logging
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from linx_shared.models.tenant import Tenant
 from linx_shared.schemas.user import InviteCreate, InviteResponse
 from redis import Redis
@@ -28,7 +28,6 @@ INVITE_TOKEN_TTL_SECONDS = int(INVITE_TOKEN_TTL.total_seconds())
         status.HTTP_401_UNAUTHORIZED: {"description": "Missing credentials"},
         status.HTTP_403_FORBIDDEN: {"description": "Admin required"},
         status.HTTP_404_NOT_FOUND: {"description": "Tenant not found"},
-        status.HTTP_422_UNPROCESSABLE_ENTITY: {"description": "Invalid data"},
         status.HTTP_503_SERVICE_UNAVAILABLE: {
             "description": "Invite service unavailable"
         },
@@ -36,6 +35,7 @@ INVITE_TOKEN_TTL_SECONDS = int(INVITE_TOKEN_TTL.total_seconds())
 )
 def invite_user(
     payload: InviteCreate,
+    response: Response,
     tenant: Tenant = Depends(get_tenant_or_404),
     redis: Redis = Depends(get_redis),
 ) -> InviteResponse:
@@ -54,11 +54,19 @@ def invite_user(
             stored,
         )
     except RedisError as exc:
-        logger.warning("invite.redis_unavailable tenant_id=%s", tenant.id)
+        logger.warning(
+            "invite.redis_unavailable tenant_id=%s error=%s",
+            tenant.id,
+            type(exc).__name__,
+            exc_info=True,
+        )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Invite service unavailable",
         ) from exc
 
     logger.info("invite.created tenant_id=%s role=%s", tenant.id, payload.role)
+    # O corpo carrega um bearer credential: não pode ser cacheado.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return InviteResponse(invite_token=token)

@@ -34,9 +34,14 @@ from identity_api.security import (
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     ensure_service_token_configured()
-    yield
-    close_chirpstack_client()
-    close_redis()
+    try:
+        yield
+    finally:
+        # Fecha os dois clients mesmo se o primeiro falhar no shutdown.
+        try:
+            close_chirpstack_client()
+        finally:
+            close_redis()
 
 
 def create_app() -> FastAPI:
