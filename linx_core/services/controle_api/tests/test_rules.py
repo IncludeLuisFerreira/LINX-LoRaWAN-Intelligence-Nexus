@@ -83,6 +83,60 @@ def test_create_rule_persists_and_syncs(
     assert fake.calls == [rule.id]
 
 
+class ClaimedElsewhereSyncService:
+    def claim_rule(self, rule_id, session):
+        return False
+
+    def sync_rule(self, rule_id, session):
+        raise AssertionError("sync_rule must not run when claim fails")
+
+
+class BrokenSyncService:
+    def claim_rule(self, rule_id, session):
+        return True
+
+    def sync_rule(self, rule_id, session):
+        raise RuntimeError("boom")
+
+
+def test_create_rule_does_not_duplicate_when_worker_claimed(
+    db_session, auth_headers, tenant_application
+):
+    _, application = tenant_application
+    _override_sync(ClaimedElsewhereSyncService())
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/rules",
+                headers=auth_headers,
+                json=_payload(application.id),
+            )
+    finally:
+        app.dependency_overrides.pop(get_rule_sync_service, None)
+
+    assert response.status_code == 201
+    assert response.json()["sync_status"] == "pending"
+
+
+def test_create_rule_handles_unexpected_sync_exception(
+    db_session, auth_headers, tenant_application
+):
+    _, application = tenant_application
+    _override_sync(BrokenSyncService())
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/rules",
+                headers=auth_headers,
+                json=_payload(application.id),
+            )
+    finally:
+        app.dependency_overrides.pop(get_rule_sync_service, None)
+
+    assert response.status_code == 201
+    assert response.json()["sync_status"] == "pending"
+
+
 def test_create_rule_returns_201_when_sync_fails(
     db_session, auth_headers, tenant_application
 ):

@@ -49,6 +49,17 @@ def _rule(db_session):
     return rule
 
 
+def test_claim_rule_is_atomic(db_session):
+    rule = _rule(db_session)
+    service = RuleSyncService(
+        client=FakeClient(), max_attempts=5, claim_ttl_seconds=30
+    )
+    assert service.claim_rule(rule.id, db_session) is True
+    db_session.refresh(rule)
+    assert rule.next_sync_attempt_at is not None
+    assert service.claim_rule(rule.id, db_session) is False
+
+
 def test_sync_success_marks_synced(db_session):
     rule = _rule(db_session)
     service = RuleSyncService(client=FakeClient(), max_attempts=5)

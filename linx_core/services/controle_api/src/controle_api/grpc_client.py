@@ -40,6 +40,7 @@ class RuleSyncClient:
         target_override: str | None = None,
         timeout: float | None = None,
         service_token: str | None = None,
+        allow_insecure: bool | None = None,
     ) -> None:
         self._resolver = resolver or TenantAgentTargetResolver()
         self._target_override = target_override
@@ -53,6 +54,11 @@ class RuleSyncClient:
             if service_token is not None
             else settings.tenant_agent_service_token
         )
+        self._allow_insecure = (
+            allow_insecure
+            if allow_insecure is not None
+            else settings.tenant_agent_grpc_allow_insecure
+        )
 
     def _metadata(self) -> list[tuple[str, str]]:
         if not self._service_token:
@@ -60,6 +66,11 @@ class RuleSyncClient:
         return [("authorization", f"Bearer {self._service_token}")]
 
     def sync(self, rule: Rule, db: Session | None) -> None:
+        if self._service_token and not self._allow_insecure:
+            raise RuleSyncError(
+                "refusing to send tenant service token over insecure gRPC; "
+                "configure TLS or set TENANT_AGENT_GRPC_ALLOW_INSECURE=true"
+            )
         target = self._target_override or self._resolver.resolve(
             rule.application_id, db
         )

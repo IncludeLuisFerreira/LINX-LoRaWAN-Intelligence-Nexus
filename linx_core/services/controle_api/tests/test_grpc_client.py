@@ -85,6 +85,16 @@ def test_sync_rule_transport_error_becomes_rule_sync_error():
         client.sync(FakeRule(), db=None)
 
 
+def test_service_token_refused_over_insecure_channel():
+    client = RuleSyncClient(
+        target_override="127.0.0.1:1",
+        timeout=0.2,
+        service_token="segredo-do-tenant",
+    )
+    with pytest.raises(RuleSyncError, match="insecure"):
+        client.sync(FakeRule(), db=None)
+
+
 def test_resolver_uses_explicit_override(monkeypatch):
     monkeypatch.setattr(settings, "tenant_agent_grpc_target", "tenant:50053")
     assert (

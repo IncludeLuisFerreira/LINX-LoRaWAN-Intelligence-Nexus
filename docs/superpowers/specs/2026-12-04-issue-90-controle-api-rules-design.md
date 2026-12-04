@@ -155,9 +155,12 @@ Detalhes para não deixar regra presa ou contagem ambígua:
   `sync_attempts`;
 - `Ack.ok=false` é falha de replicação: grava `Ack.error` em
   `last_sync_error`, agenda retry e, ao esgotar, marca `failed`;
-- se o loop e a tentativa imediata disputarem a mesma regra, o
-  `SKIP LOCKED` evita bloqueio e o reenvio duplicado é aceitável porque o
-  receptor é idempotente.
+- o POST e o loop disputam a mesma regra com um **claim atômico**:
+  `UPDATE rule SET next_sync_attempt_at=now()+TTL WHERE id=... AND
+  sync_status='pending' AND (next_sync_attempt_at IS NULL OR <= now())`.
+  Só quem vence o UPDATE envia o `SyncRule`; se o processo cair, o TTL
+  libera a regra para o retry. Reenvio duplicado por falha de commit continua
+  aceitável porque o receptor é idempotente.
 
 ### 4. Autenticação JWT via `linx_shared` (escolhida)
 
@@ -332,12 +335,14 @@ Novas variáveis do `controle_api`:
 | `TENANT_AGENT_GRPC_TARGET` | vazio | override de destino (`host:porta`) |
 | `TENANT_AGENT_GRPC_PORT` | `50053` | porta quando o host vem de `application_instances` |
 | `TENANT_AGENT_GRPC_TIMEOUT_SECONDS` | `5` | timeout do `SyncRule` |
-| `TENANT_AGENT_SERVICE_TOKEN` | vazio | metadado `authorization: Bearer ...` opcional |
+| `TENANT_AGENT_GRPC_ALLOW_INSECURE` | `false` | permite token de serviço em canal plaintext; default falha fechado |
+| `TENANT_AGENT_SERVICE_TOKEN` | vazio | metadado `authorization: Bearer ...` opcional (só com TLS ou allow-insecure explícito) |
 | `RULE_SYNC_WORKER_ENABLED` | `true` | liga o loop de retry |
 | `RULE_SYNC_INTERVAL_SECONDS` | `30` | intervalo do loop |
 | `RULE_SYNC_MAX_ATTEMPTS` | `5` | tentativas antes de `failed` |
 | `RULE_SYNC_BACKOFF_SECONDS` | `10` | base do backoff |
 | `RULE_SYNC_BACKOFF_MAX_SECONDS` | `3600` | teto do backoff |
+| `RULE_SYNC_CLAIM_TTL_SECONDS` | `30` | janela do claim atômico POST × worker |
 
 `JWT_PUBLIC_KEY` fica em `linx_core/controle_api.env` (não no `.env`
 compartilhado), espelhando o `identity_api.env`. O `.env.example` documenta

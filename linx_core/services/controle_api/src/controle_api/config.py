@@ -18,12 +18,14 @@ class ControleSettings(Settings):
     tenant_agent_grpc_target: str = ""
     tenant_agent_grpc_port: int = 50053
     tenant_agent_grpc_timeout_seconds: float = 5.0
+    tenant_agent_grpc_allow_insecure: bool = False
     tenant_agent_service_token: str = Field(default="", repr=False)
     rule_sync_worker_enabled: bool = True
     rule_sync_interval_seconds: float = 30.0
     rule_sync_max_attempts: int = 5
     rule_sync_backoff_seconds: float = 10.0
     rule_sync_backoff_max_seconds: float = 3600.0
+    rule_sync_claim_ttl_seconds: float = 30.0
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -62,6 +64,7 @@ class ControleSettings(Settings):
         "tenant_agent_grpc_timeout_seconds",
         "rule_sync_backoff_seconds",
         "rule_sync_backoff_max_seconds",
+        "rule_sync_claim_ttl_seconds",
     )
     @classmethod
     def _validate_positive_float(cls, value: float) -> float:

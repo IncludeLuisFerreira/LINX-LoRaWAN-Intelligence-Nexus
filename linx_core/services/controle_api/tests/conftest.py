@@ -34,6 +34,23 @@ os.environ["JWT_PUBLIC_KEY"] = JWT_PUBLIC_KEY
 os.environ["RULE_SYNC_WORKER_ENABLED"] = "false"
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _ensure_schema() -> None:
+    """Garante as tabelas mesmo em um Postgres limpo.
+
+    O CI aplica as duas cadeias Alembic, mas o comando de teste documentado
+    deve funcionar em um banco vazio. `create_all` é idempotente e inclui
+    tenant/application/rule; não substitui migrations em produção.
+    """
+    import linx_shared.models  # noqa: F401
+    from linx_shared.db.base import engine
+    from linx_shared.db.base_class import Base
+
+    import controle_api.models  # noqa: F401
+
+    Base.metadata.create_all(engine)
+
+
 @pytest.fixture
 def db_session() -> Generator[object, None, None]:
     from linx_shared.db.base import engine, get_db

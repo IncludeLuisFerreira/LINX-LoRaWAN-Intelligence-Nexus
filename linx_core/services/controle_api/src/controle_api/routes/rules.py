@@ -63,4 +63,12 @@ def create_rule(
         ) from None
     db.refresh(rule)
 
-    return sync_service.sync_rule(rule.id, db)
+    try:
+        if sync_service.claim_rule(rule.id, db):
+            return sync_service.sync_rule(rule.id, db)
+    except Exception:
+        logger.exception("rule sync crashed rule_id=%s", rule.id)
+        db.rollback()
+
+    db.refresh(rule)
+    return rule

@@ -28,6 +28,7 @@ class Rule(Base):
         UUID(as_uuid=True),
         ForeignKey("tenant.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
     application_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

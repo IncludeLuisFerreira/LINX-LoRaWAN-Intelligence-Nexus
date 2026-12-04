@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from linx_shared.db.base import SessionLocal
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from controle_api.config import settings
@@ -22,11 +22,16 @@ class RuleSyncService:
         max_attempts: int | None = None,
         backoff_seconds: float | None = None,
         backoff_max_seconds: float | None = None,
+        claim_ttl_seconds: float | None = None,
         now=None,
     ) -> None:
         self._client = client or RuleSyncClient()
         self._session_factory = session_factory
-        self._max_attempts = max_attempts or settings.rule_sync_max_attempts
+        self._max_attempts = (
+            max_attempts
+            if max_attempts is not None
+            else settings.rule_sync_max_attempts
+        )
         self._backoff_seconds = (
             backoff_seconds
             if backoff_seconds is not None
@@ -37,7 +42,40 @@ class RuleSyncService:
             if backoff_max_seconds is not None
             else settings.rule_sync_backoff_max_seconds
         )
+        self._claim_ttl_seconds = (
+            claim_ttl_seconds
+            if claim_ttl_seconds is not None
+            else settings.rule_sync_claim_ttl_seconds
+        )
         self._now = now or (lambda: datetime.now(timezone.utc))
+
+    def claim_rule(self, rule_id: UUID, session: Session) -> bool:
+        """Reserva atômica de uma regra pendente para um único emissor.
+
+        O POST e o worker disputam a mesma regra; o UPDATE condicional
+        garante que só um deles faça o SyncRule. Se o processo cair depois
+        do claim, o worker retoma quando o TTL vencer.
+        """
+        now = self._now()
+        claimed_id = session.scalar(
+            update(Rule)
+            .where(
+                Rule.id == rule_id,
+                Rule.sync_status == "pending",
+                or_(
+                    Rule.next_sync_attempt_at.is_(None),
+                    Rule.next_sync_attempt_at <= now,
+                ),
+            )
+            .values(
+                next_sync_attempt_at=now
+                + timedelta(seconds=self._claim_ttl_seconds)
+            )
+            .returning(Rule.id)
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+        return claimed_id is not None
 
     def _backoff(self, attempts: int) -> timedelta:
         seconds = min(
@@ -116,25 +154,13 @@ class RuleSyncService:
         ).all()
         attempted = 0
         for rule_id in due_ids:
-            # Lock por regra: o commit de uma não libera o lote inteiro e
-            # outro worker não pega a mesma regra.
-            rule = session.scalar(
-                select(Rule)
-                .where(
-                    Rule.id == rule_id,
-                    Rule.sync_status == "pending",
-                    Rule.sync_attempts < self._max_attempts,
-                    due,
-                )
-                .with_for_update(skip_locked=True)
-            )
-            if rule is None:
+            if not self.claim_rule(rule_id, session):
                 continue
             try:
-                self.sync_rule(rule.id, session)
+                self.sync_rule(rule_id, session)
                 attempted += 1
             except Exception:
-                logger.exception("rule retry crashed rule_id=%s", rule.id)
+                logger.exception("rule retry crashed rule_id=%s", rule_id)
                 session.rollback()
         return attempted
 

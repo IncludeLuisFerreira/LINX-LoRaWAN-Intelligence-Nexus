@@ -83,10 +83,16 @@ def upgrade() -> None:
         "rule",
         ["application_id"],
     )
+    op.create_index(
+        "ix_rule_tenant_id",
+        "rule",
+        ["tenant_id"],
+    )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    op.drop_index("ix_rule_tenant_id", table_name="rule")
     op.drop_index("ix_rule_application_id", table_name="rule")
     op.drop_index("ix_rule_sync_due", table_name="rule")
     op.drop_table("rule")
