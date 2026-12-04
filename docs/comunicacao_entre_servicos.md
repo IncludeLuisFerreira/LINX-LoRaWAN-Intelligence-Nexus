@@ -475,8 +475,11 @@ audiência por tipo: access `aud=linx-platform`, refresh
 `aud=linx-identity-api` e ticket WS `aud=linx-telemetry`. O `identity_api` e o
 `telemetry_consumer` exigem `exp`, `sub`, `type`, `iss` e `aud` (e `app_id` no
 ticket) na validação; tokens antigos sem essas claims são rejeitados e exigem
-novo login. O `client_agent`, depreciado junto com o `agent_bridge`, não valida
-as novas claims e não faz parte deste endurecimento.
+novo login. O `client_agent`, depreciado junto com o `agent_bridge`, não faz
+parte deste endurecimento e foi deixado intocado; como o `python-jose` rejeita
+`aud` sem `audience`, os novos access tokens retornam `401` nele até o serviço
+ser removido. Desative o `client_agent` antes do deploy do `identity_api` ou
+aceite o `401` em `/api/v1/agent/me`.
 
 O `id` e o `app_id` são `UUID` v4 gerados pelo banco. O `app_id` criado aqui é o mesmo
 `APP_ID` usado pelo `telemetry_consumer` (fila/binding) e pelo `client_agent` para

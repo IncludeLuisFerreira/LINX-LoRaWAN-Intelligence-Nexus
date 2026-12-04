@@ -23,8 +23,10 @@ cliente gRPC e único consumidor de access token fora do `identity_api`, fica
   `type=ws`, `app_id`, `sub` e expiração opcional; não exige `exp` nem valida
   `iss`/`aud`.
 - `client_agent` valida access token com `python-jose`, mas será removido e
-  não faz parte desta issue. Tokens novos continuam sendo aceitos por ele,
-  porque claims extras são ignoradas.
+  não faz parte desta issue. `python-jose` rejeita qualquer token com `aud`
+  quando o `audience` não é informado; como ele não recebe o novo parâmetro,
+  access tokens novos passam a retornar `401` em `/api/v1/agent/me` até o
+  serviço ser removido/desativado.
 - `/auth/login` e `/auth/token` passam por `_authenticate`; `/auth/refresh`
   não recebe senha.
 
@@ -79,17 +81,21 @@ Constantes no código dos serviços:
 ### 2. Sem mudança no `client_agent`
 
 O `agent_bridge` e o fluxo do `client_agent` estão depreciados. Não alterar
-esse consumidor evita trabalho em código que será removido. Tokens novos
-continuam funcionando nele porque `python-jose` ignora `iss`/`aud` extras.
-A documentação registra essa exceção consciente.
+esse consumidor evita trabalho em código que será removido. O efeito colateral
+é que `python-jose` rejeita tokens com `aud` sem `audience`, então os novos
+access tokens retornam `401` no `client_agent` até ele ser removido. A
+documentação e o rollout registram essa exceção consciente; o serviço deve ser
+desativado antes do deploy do `identity_api` ou o endpoint aceita o `401`.
 
 ### 3. Rehash no `_authenticate`
 
 Após senha válida e usuário ativo, `_authenticate` chama
-`password_hasher.check_needs_rehash`. Se verdadeiro, regrava o hash com
-`hash_password(candidate)` e faz commit antes de emitir a sessão. A checagem
-fica no caminho compartilhado por `/auth/login` e `/auth/token`; `/refresh`
-não tem senha e não participa.
+`password_hasher.check_needs_rehash`. Se verdadeiro, calcula o novo hash e o
+grava com um `UPDATE ... WHERE id = :id AND password_hash = :hash_anterior`
+(compare-and-swap), antes de emitir a sessão. Se a senha tiver mudado entre a
+verificação e o rehash, o update afeta zero linhas e o hash novo não
+sobrescreve o da troca concorrente. A checagem fica no caminho compartilhado
+por `/auth/login` e `/auth/token`; `/refresh` não tem senha e não participa.
 
 **Alternativa rejeitada:** rehash em background. Introduz concorrência e
 estado extra sem benefício para uma operação rara e barata.
@@ -119,8 +125,10 @@ Regras de validação:
 - Refresh tokens antigos (cookie de 7 dias) deixam de ser aceitos; o usuário
   precisa fazer login novamente.
 - Tickets WS antigos têm TTL de 60 s; impacto desprezível.
-- O `client_agent` depreciado continua aceitando tokens antigos e novos até
-  ser removido.
+- O `client_agent` depreciado não é alterado e passa a retornar `401` para os
+  novos access tokens (`python-jose` rejeita `aud` sem `audience`). Desative-o
+  antes do deploy do `identity_api` ou aceite o `401` em `/api/v1/agent/me`
+  até a remoção.
 
 ## Arquivos previstos
 
@@ -134,6 +142,7 @@ Regras de validação:
 - `linx_core/services/identity_api/tests/test_security.py`
 - `linx_core/services/identity_api/tests/test_auth.py`
 - `linx_core/services/identity_api/tests/test_control_plane_auth.py`
+- `linx_core/services/identity_api/tests/test_rehash_concurrency.py`
 - `client/services/telemetry_consumer/src/telemetry_consumer/routers/telemetry.py`
 - `client/services/telemetry_consumer/tests/jwt_helpers.py`
 - `client/services/telemetry_consumer/tests/test_routers.py`
@@ -152,7 +161,8 @@ Regras de validação:
   fecha com `4401`.
 - `/auth/login` e `/auth/token` regravam hash argon2id antigo; hash atual não
   é regravado.
-- `client_agent` e `agent_bridge` permanecem intocados.
+- `client_agent` e `agent_bridge` permanecem intocados; o impacto do `401`
+  nos access tokens novos está documentado no rollout.
 - `pytest`, `black --check`, `isort --check`, `flake8` e `mypy` passam no
   `identity_api` e no `telemetry_consumer`.
 
