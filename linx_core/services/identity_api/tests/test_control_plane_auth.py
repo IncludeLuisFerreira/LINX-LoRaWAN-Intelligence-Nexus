@@ -13,7 +13,13 @@ from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
 from identity_api.main import app
-from identity_api.security import JWT_PUBLIC_KEY
+from identity_api.security import (
+    ACCESS_TOKEN_AUDIENCE,
+    JWT_ISSUER,
+    JWT_PUBLIC_KEY,
+    REFRESH_TOKEN_AUDIENCE,
+    WS_TICKET_AUDIENCE,
+)
 from tests.auth import AUTH
 
 client = TestClient(app)
@@ -79,9 +85,21 @@ def _auth_header(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _access_token(claims: dict) -> str:
+def _access_token(
+    claims: dict | None = None, *, omit: tuple[str, ...] = ()
+) -> str:
+    payload = {
+        "sub": str(uuid4()),
+        "type": "access",
+        "iss": JWT_ISSUER,
+        "aud": ACCESS_TOKEN_AUDIENCE,
+        "exp": int(time.time()) + 60,
+        **(claims or {}),
+    }
+    for name in omit:
+        payload.pop(name, None)
     return jwt.encode(
-        claims,
+        payload,
         identity_settings.jwt_private_key,
         algorithm="RS256",
     )
@@ -212,10 +230,13 @@ def test_ws_ticket_is_scoped_to_user_and_app():
         body["ticket"],
         JWT_PUBLIC_KEY,
         algorithms=["RS256"],
+        options={"verify_aud": False},
     )
     assert claims["sub"] == user["id"]
     assert claims["type"] == "ws"
     assert claims["app_id"] == "app-1"
+    assert claims["iss"] == JWT_ISSUER
+    assert claims["aud"] == WS_TICKET_AUDIENCE
     assert claims["exp"] - claims["iat"] == 60
 
 
@@ -230,6 +251,34 @@ def test_ws_ticket_rejects_blank_app_id():
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "claims,omit",
+    [
+        ({"type": "access"}, ("exp",)),
+        ({"type": "access"}, ("iss",)),
+        ({"type": "access"}, ("aud",)),
+        ({"type": "access", "iss": "other-issuer"}, ()),
+        ({"type": "access", "aud": REFRESH_TOKEN_AUDIENCE}, ()),
+    ],
+    ids=[
+        "missing-exp",
+        "missing-iss",
+        "missing-aud",
+        "wrong-iss",
+        "wrong-aud",
+    ],
+)
+def test_access_token_requires_valid_issuer_audience_and_exp(
+    claims, omit
+):
+    user = _create_user(email=f"claims-{uuid4()}@example.com")
+    token = _access_token({"sub": user["id"], **claims}, omit=omit)
+
+    response = client.get(TENANT_URL, headers=_auth_header(token))
+
+    assert response.status_code == 401
 
 
 def test_invalid_access_token_returns_401():

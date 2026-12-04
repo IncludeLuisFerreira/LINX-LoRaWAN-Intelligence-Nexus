@@ -12,6 +12,11 @@ from sqlalchemy.orm import Session
 
 from identity_api.config import settings
 from identity_api.main import app
+from identity_api.security import (
+    ACCESS_TOKEN_AUDIENCE,
+    JWT_ISSUER,
+    REFRESH_TOKEN_AUDIENCE,
+)
 from tests.auth import AUTH
 
 client = TestClient(app)
@@ -61,7 +66,14 @@ def _public_key() -> str:
 
 
 def _claims(token: str) -> dict:
-    return jwt.decode(token, _public_key(), algorithms=["RS256"])
+    # PyJWT 2.15 recusa tokens com aud quando o audience não é informado.
+    # A audiência é verificada explicitamente nos testes de validação.
+    return jwt.decode(
+        token,
+        _public_key(),
+        algorithms=["RS256"],
+        options={"verify_aud": False},
+    )
 
 
 def _create_user(
@@ -105,19 +117,22 @@ def _encode_refresh(
     *,
     expires_in: int = 604800,
     token_type: str = "refresh",
+    issuer: str | None = JWT_ISSUER,
+    audience: str | None = REFRESH_TOKEN_AUDIENCE,
 ) -> str:
     now = int(datetime.now(timezone.utc).timestamp())
-    return jwt.encode(
-        {
-            "sub": subject,
-            "type": token_type,
-            "jti": str(uuid4()),
-            "iat": now,
-            "exp": now + expires_in,
-        },
-        settings.jwt_private_key,
-        algorithm="RS256",
-    )
+    claims: dict = {
+        "sub": subject,
+        "type": token_type,
+        "jti": str(uuid4()),
+        "iat": now,
+        "exp": now + expires_in,
+    }
+    if issuer is not None:
+        claims["iss"] = issuer
+    if audience is not None:
+        claims["aud"] = audience
+    return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
 
 
 def _post_refresh(cookie: str | None):
@@ -152,11 +167,15 @@ def test_login_json_returns_access_and_sets_refresh_cookie():
     assert access["email"] == "user@example.com"
     assert access["is_admin"] is False
     assert access["type"] == "access"
+    assert access["iss"] == JWT_ISSUER
+    assert access["aud"] == ACCESS_TOKEN_AUDIENCE
     assert access["exp"] - access["iat"] == 900
 
     refresh = _claims(response.cookies["refresh_token"])
     assert refresh["sub"] == user["id"]
     assert refresh["type"] == "refresh"
+    assert refresh["iss"] == JWT_ISSUER
+    assert refresh["aud"] == REFRESH_TOKEN_AUDIENCE
     assert refresh["exp"] - refresh["iat"] == 604800
     assert UUID(refresh["jti"]).version == 4
 
@@ -447,6 +466,27 @@ def test_refresh_with_expired_token_returns_401():
     expired = _encode_refresh(user["id"], expires_in=-1)
 
     _assert_refresh_unauthorized(_post_refresh(expired))
+
+
+@pytest.mark.parametrize(
+    "issuer,audience",
+    [
+        (None, REFRESH_TOKEN_AUDIENCE),
+        ("other-issuer", REFRESH_TOKEN_AUDIENCE),
+        (JWT_ISSUER, ACCESS_TOKEN_AUDIENCE),
+        (JWT_ISSUER, None),
+    ],
+    ids=["missing-iss", "wrong-iss", "access-audience", "missing-aud"],
+)
+def test_refresh_with_invalid_issuer_or_audience_returns_401(
+    issuer, audience
+):
+    user = _create_user()
+    token = _encode_refresh(
+        user["id"], issuer=issuer, audience=audience
+    )
+
+    _assert_refresh_unauthorized(_post_refresh(token))
 
 
 def test_refresh_with_unknown_user_returns_401():
