@@ -1,5 +1,5 @@
 import logging
-from typing import Annotated, NoReturn
+from typing import Annotated, NoReturn, cast
 
 from fastapi import (
     APIRouter,
@@ -20,7 +20,8 @@ from pydantic import (
     Field,
     StringConstraints,
 )
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
@@ -90,6 +91,25 @@ class WsTicketResponse(BaseModel):
     expires_in: int
 
 
+def _rehash_password_if_unchanged(
+    db: Session, user: User, new_password_hash: str
+) -> bool:
+    """Regrava o hash somente se ninguém alterou a senha nesse meio-tempo."""
+    old_password_hash = user.password_hash
+    result = db.execute(
+        update(User)
+        .where(
+            User.id == user.id,
+            User.password_hash == old_password_hash,
+        )
+        .values(password_hash=new_password_hash)
+    )
+    if cast(CursorResult, result).rowcount != 1:
+        return False
+    db.commit()
+    return True
+
+
 def _authenticate(email: str, password: str, db: Session) -> User:
     """Valida e-mail/senha e devolve o usuário ativo ou levanta 401."""
     normalized = email.strip().lower()
@@ -107,9 +127,13 @@ def _authenticate(email: str, password: str, db: Session) -> User:
             headers=AUTH_HEADERS,
         )
     if password_needs_rehash(user.password_hash):
-        user.password_hash = hash_password(candidate)
-        db.commit()
-        logger.info("auth.password_rehashed user_id=%s", user.id)
+        new_password_hash = hash_password(candidate)
+        rehashed = _rehash_password_if_unchanged(db, user, new_password_hash)
+        logger.info(
+            "auth.password_rehashed user_id=%s updated=%s",
+            user.id,
+            rehashed,
+        )
     return user
 
 
