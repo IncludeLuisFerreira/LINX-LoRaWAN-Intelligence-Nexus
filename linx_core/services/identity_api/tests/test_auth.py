@@ -4,9 +4,11 @@ from uuid import UUID, uuid4
 
 import jwt
 import pytest
+from argon2 import PasswordHasher
 from cryptography.hazmat.primitives import serialization
 from fastapi.testclient import TestClient
 from linx_shared.db.base import engine, get_db
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
@@ -16,6 +18,7 @@ from identity_api.security import (
     ACCESS_TOKEN_AUDIENCE,
     JWT_ISSUER,
     REFRESH_TOKEN_AUDIENCE,
+    verify_password,
 )
 from tests.auth import AUTH
 
@@ -26,6 +29,7 @@ TOKEN_URL = "/api/v1/auth/token"
 REFRESH_URL = "/api/v1/auth/refresh"
 INVALID = {"detail": "Invalid email or password"}
 INVALID_REFRESH = {"detail": "Invalid refresh token"}
+WEAK_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 
 
 @pytest.fixture(autouse=True)
@@ -135,6 +139,22 @@ def _encode_refresh(
     return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
 
 
+def _set_password_hash(connection, user_id, password_hash: str) -> None:
+    connection.execute(
+        text(
+            'UPDATE "user" SET password_hash = :hash WHERE id = :id'
+        ),
+        {"hash": password_hash, "id": user_id},
+    )
+
+
+def _get_password_hash(connection, user_id) -> str:
+    return connection.execute(
+        text('SELECT password_hash FROM "user" WHERE id = :id'),
+        {"id": user_id},
+    ).scalar_one()
+
+
 def _post_refresh(cookie: str | None):
     """Chama o refresh com um cookie controlado, sem lixo no cookie jar."""
     client.cookies.clear()
@@ -217,6 +237,50 @@ def test_login_json_unknown_email_returns_401():
     )
     assert response.status_code == 401
     assert response.json() == INVALID
+
+
+def test_login_rehashes_outdated_password_hash(db_connection):
+    user = _create_user()
+    weak_hash = WEAK_HASHER.hash("secret12345")
+    _set_password_hash(db_connection, UUID(user["id"]), weak_hash)
+
+    response = client.post(
+        LOGIN_URL,
+        json={"email": user["email"], "password": "secret12345"},
+    )
+
+    assert response.status_code == 200
+    stored = _get_password_hash(db_connection, UUID(user["id"]))
+    assert stored != weak_hash
+    assert stored.startswith("$argon2id$")
+    assert verify_password("secret12345", stored)
+
+
+def test_token_form_rehashes_outdated_password_hash(db_connection):
+    user = _create_user()
+    weak_hash = WEAK_HASHER.hash("secret12345")
+    _set_password_hash(db_connection, UUID(user["id"]), weak_hash)
+
+    response = client.post(
+        TOKEN_URL,
+        data={"username": user["email"], "password": "secret12345"},
+    )
+
+    assert response.status_code == 200
+    assert _get_password_hash(db_connection, UUID(user["id"])) != weak_hash
+
+
+def test_login_does_not_rehash_current_password_hash(db_connection):
+    user = _create_user()
+    before = _get_password_hash(db_connection, UUID(user["id"]))
+
+    response = client.post(
+        LOGIN_URL,
+        json={"email": user["email"], "password": "secret12345"},
+    )
+
+    assert response.status_code == 200
+    assert _get_password_hash(db_connection, UUID(user["id"])) == before
 
 
 def test_login_json_inactive_user_returns_401():

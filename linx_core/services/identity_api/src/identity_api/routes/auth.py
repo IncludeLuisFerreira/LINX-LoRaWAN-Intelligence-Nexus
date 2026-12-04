@@ -34,6 +34,8 @@ from identity_api.security import (
     create_refresh_token,
     create_ws_ticket,
     decode_refresh_token,
+    hash_password,
+    password_needs_rehash,
     require_user,
     verify_password,
 )
@@ -104,6 +106,10 @@ def _authenticate(email: str, password: str, db: Session) -> User:
             detail=INVALID_CREDENTIALS,
             headers=AUTH_HEADERS,
         )
+    if password_needs_rehash(user.password_hash):
+        user.password_hash = hash_password(candidate)
+        db.commit()
+        logger.info("auth.password_rehashed user_id=%s", user.id)
     return user
 
 

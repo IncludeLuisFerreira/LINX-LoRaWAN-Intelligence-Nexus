@@ -83,6 +83,11 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+def password_needs_rehash(password_hash: str) -> bool:
+    """True quando o hash usa parâmetros diferentes do hasher atual."""
+    return password_hasher.check_needs_rehash(password_hash)
+
+
 def _encode_token(claims: dict, ttl: timedelta, audience: str) -> str:
     now = int(datetime.now(timezone.utc).timestamp())
     return jwt.encode(
