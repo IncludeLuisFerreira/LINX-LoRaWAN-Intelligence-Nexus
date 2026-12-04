@@ -4,14 +4,22 @@ from uuid import UUID, uuid4
 
 import jwt
 import pytest
+from argon2 import PasswordHasher
 from cryptography.hazmat.primitives import serialization
 from fastapi.testclient import TestClient
 from linx_shared.db.base import engine, get_db
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings
 from identity_api.main import app
+from identity_api.security import (
+    ACCESS_TOKEN_AUDIENCE,
+    JWT_ISSUER,
+    REFRESH_TOKEN_AUDIENCE,
+    verify_password,
+)
 from tests.auth import AUTH
 
 client = TestClient(app)
@@ -21,6 +29,7 @@ TOKEN_URL = "/api/v1/auth/token"
 REFRESH_URL = "/api/v1/auth/refresh"
 INVALID = {"detail": "Invalid email or password"}
 INVALID_REFRESH = {"detail": "Invalid refresh token"}
+WEAK_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +70,14 @@ def _public_key() -> str:
 
 
 def _claims(token: str) -> dict:
-    return jwt.decode(token, _public_key(), algorithms=["RS256"])
+    # PyJWT 2.15 recusa tokens com aud quando o audience não é informado.
+    # A audiência é verificada explicitamente nos testes de validação.
+    return jwt.decode(
+        token,
+        _public_key(),
+        algorithms=["RS256"],
+        options={"verify_aud": False},
+    )
 
 
 def _create_user(
@@ -105,19 +121,36 @@ def _encode_refresh(
     *,
     expires_in: int = 604800,
     token_type: str = "refresh",
+    issuer: str | None = JWT_ISSUER,
+    audience: str | None = REFRESH_TOKEN_AUDIENCE,
 ) -> str:
     now = int(datetime.now(timezone.utc).timestamp())
-    return jwt.encode(
-        {
-            "sub": subject,
-            "type": token_type,
-            "jti": str(uuid4()),
-            "iat": now,
-            "exp": now + expires_in,
-        },
-        settings.jwt_private_key,
-        algorithm="RS256",
+    claims: dict = {
+        "sub": subject,
+        "type": token_type,
+        "jti": str(uuid4()),
+        "iat": now,
+        "exp": now + expires_in,
+    }
+    if issuer is not None:
+        claims["iss"] = issuer
+    if audience is not None:
+        claims["aud"] = audience
+    return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
+
+
+def _set_password_hash(connection, user_id, password_hash: str) -> None:
+    connection.execute(
+        text('UPDATE "user" SET password_hash = :hash WHERE id = :id'),
+        {"hash": password_hash, "id": user_id},
     )
+
+
+def _get_password_hash(connection, user_id) -> str:
+    return connection.execute(
+        text('SELECT password_hash FROM "user" WHERE id = :id'),
+        {"id": user_id},
+    ).scalar_one()
 
 
 def _post_refresh(cookie: str | None):
@@ -152,11 +185,15 @@ def test_login_json_returns_access_and_sets_refresh_cookie():
     assert access["email"] == "user@example.com"
     assert access["is_admin"] is False
     assert access["type"] == "access"
+    assert access["iss"] == JWT_ISSUER
+    assert access["aud"] == ACCESS_TOKEN_AUDIENCE
     assert access["exp"] - access["iat"] == 900
 
     refresh = _claims(response.cookies["refresh_token"])
     assert refresh["sub"] == user["id"]
     assert refresh["type"] == "refresh"
+    assert refresh["iss"] == JWT_ISSUER
+    assert refresh["aud"] == REFRESH_TOKEN_AUDIENCE
     assert refresh["exp"] - refresh["iat"] == 604800
     assert UUID(refresh["jti"]).version == 4
 
@@ -198,6 +235,50 @@ def test_login_json_unknown_email_returns_401():
     )
     assert response.status_code == 401
     assert response.json() == INVALID
+
+
+def test_login_rehashes_outdated_password_hash(db_connection):
+    user = _create_user()
+    weak_hash = WEAK_HASHER.hash("secret12345")
+    _set_password_hash(db_connection, UUID(user["id"]), weak_hash)
+
+    response = client.post(
+        LOGIN_URL,
+        json={"email": user["email"], "password": "secret12345"},
+    )
+
+    assert response.status_code == 200
+    stored = _get_password_hash(db_connection, UUID(user["id"]))
+    assert stored != weak_hash
+    assert stored.startswith("$argon2id$")
+    assert verify_password("secret12345", stored)
+
+
+def test_token_form_rehashes_outdated_password_hash(db_connection):
+    user = _create_user()
+    weak_hash = WEAK_HASHER.hash("secret12345")
+    _set_password_hash(db_connection, UUID(user["id"]), weak_hash)
+
+    response = client.post(
+        TOKEN_URL,
+        data={"username": user["email"], "password": "secret12345"},
+    )
+
+    assert response.status_code == 200
+    assert _get_password_hash(db_connection, UUID(user["id"])) != weak_hash
+
+
+def test_login_does_not_rehash_current_password_hash(db_connection):
+    user = _create_user()
+    before = _get_password_hash(db_connection, UUID(user["id"]))
+
+    response = client.post(
+        LOGIN_URL,
+        json={"email": user["email"], "password": "secret12345"},
+    )
+
+    assert response.status_code == 200
+    assert _get_password_hash(db_connection, UUID(user["id"])) == before
 
 
 def test_login_json_inactive_user_returns_401():
@@ -447,6 +528,23 @@ def test_refresh_with_expired_token_returns_401():
     expired = _encode_refresh(user["id"], expires_in=-1)
 
     _assert_refresh_unauthorized(_post_refresh(expired))
+
+
+@pytest.mark.parametrize(
+    "issuer,audience",
+    [
+        (None, REFRESH_TOKEN_AUDIENCE),
+        ("other-issuer", REFRESH_TOKEN_AUDIENCE),
+        (JWT_ISSUER, ACCESS_TOKEN_AUDIENCE),
+        (JWT_ISSUER, None),
+    ],
+    ids=["missing-iss", "wrong-iss", "access-audience", "missing-aud"],
+)
+def test_refresh_with_invalid_issuer_or_audience_returns_401(issuer, audience):
+    user = _create_user()
+    token = _encode_refresh(user["id"], issuer=issuer, audience=audience)
+
+    _assert_refresh_unauthorized(_post_refresh(token))
 
 
 def test_refresh_with_unknown_user_returns_401():

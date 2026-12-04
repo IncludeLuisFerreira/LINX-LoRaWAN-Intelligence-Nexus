@@ -24,6 +24,9 @@ PUBLIC_KEY_PEM = (
     .decode("utf-8")
 )
 
+JWT_ISSUER = "linx-identity-api"
+WS_TICKET_AUDIENCE = "linx-telemetry"
+
 
 def make_ws_ticket(
     app_id: str = "app-abc123",
@@ -31,16 +34,27 @@ def make_ws_ticket(
     sub: str = "user-1",
     token_type: str = "ws",
     ttl_seconds: int = 60,
+    issuer: str | None = JWT_ISSUER,
+    audience: str | None = WS_TICKET_AUDIENCE,
+    include_exp: bool = True,
+    include_app_id: bool = True,
 ) -> str:
     now = int(time.time())
+    claims: dict = {
+        "sub": sub,
+        "type": token_type,
+        "iat": now,
+    }
+    if issuer is not None:
+        claims["iss"] = issuer
+    if audience is not None:
+        claims["aud"] = audience
+    if include_exp:
+        claims["exp"] = now + ttl_seconds
+    if include_app_id:
+        claims["app_id"] = app_id
     return jwt.encode(
-        {
-            "sub": sub,
-            "type": token_type,
-            "app_id": app_id,
-            "iat": now,
-            "exp": now + ttl_seconds,
-        },
+        claims,
         PRIVATE_KEY_PEM,
         algorithm="RS256",
     )

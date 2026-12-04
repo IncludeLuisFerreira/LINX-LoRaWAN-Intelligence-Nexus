@@ -34,6 +34,11 @@ ACCESS_TOKEN_TYPE = "access"
 REFRESH_TOKEN_TYPE = "refresh"
 ACCESS_TOKEN_TTL = timedelta(minutes=15)
 REFRESH_TOKEN_TTL = timedelta(days=7)
+JWT_ISSUER = "linx-identity-api"
+ACCESS_TOKEN_AUDIENCE = "linx-platform"
+REFRESH_TOKEN_AUDIENCE = "linx-identity-api"
+WS_TICKET_AUDIENCE = "linx-telemetry"
+REQUIRED_TOKEN_CLAIMS = ["exp", "sub", "type", "iss", "aud"]
 WS_TICKET_TYPE = "ws"
 WS_TICKET_TTL = timedelta(minutes=1)
 MIN_SERVICE_TOKEN_LENGTH = 32
@@ -78,10 +83,21 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def _encode_token(claims: dict, ttl: timedelta) -> str:
+def password_needs_rehash(password_hash: str) -> bool:
+    """True quando o hash usa parâmetros diferentes do hasher atual."""
+    return password_hasher.check_needs_rehash(password_hash)
+
+
+def _encode_token(claims: dict, ttl: timedelta, audience: str) -> str:
     now = int(datetime.now(timezone.utc).timestamp())
     return jwt.encode(
-        {**claims, "iat": now, "exp": now + int(ttl.total_seconds())},
+        {
+            **claims,
+            "iss": JWT_ISSUER,
+            "aud": audience,
+            "iat": now,
+            "exp": now + int(ttl.total_seconds()),
+        },
         identity_settings.jwt_private_key,
         algorithm=JWT_ALGORITHM,
     )
@@ -96,6 +112,7 @@ def create_access_token(user: User) -> str:
             "type": ACCESS_TOKEN_TYPE,
         },
         ACCESS_TOKEN_TTL,
+        ACCESS_TOKEN_AUDIENCE,
     )
 
 
@@ -107,6 +124,7 @@ def create_refresh_token(user: User) -> str:
             "jti": str(uuid4()),
         },
         REFRESH_TOKEN_TTL,
+        REFRESH_TOKEN_AUDIENCE,
     )
 
 
@@ -120,6 +138,7 @@ def create_ws_ticket(user: User, app_id: str) -> str:
             "jti": str(uuid4()),
         },
         WS_TICKET_TTL,
+        WS_TICKET_AUDIENCE,
     )
 
 
@@ -135,7 +154,9 @@ def decode_refresh_token(token: str) -> UUID:
             token,
             JWT_PUBLIC_KEY,
             algorithms=[JWT_ALGORITHM],
-            options={"require": ["exp", "sub", "type"]},
+            issuer=JWT_ISSUER,
+            audience=REFRESH_TOKEN_AUDIENCE,
+            options={"require": REQUIRED_TOKEN_CLAIMS},
         )
     except jwt.InvalidTokenError as exc:
         raise ValueError("invalid refresh token") from exc
@@ -223,6 +244,9 @@ def decode_access_token(token: str) -> dict[str, Any]:
             token,
             JWT_PUBLIC_KEY,
             algorithms=[JWT_ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=ACCESS_TOKEN_AUDIENCE,
+            options={"require": REQUIRED_TOKEN_CLAIMS},
         )
     except jwt.PyJWTError as exc:
         raise _unauthorized() from exc

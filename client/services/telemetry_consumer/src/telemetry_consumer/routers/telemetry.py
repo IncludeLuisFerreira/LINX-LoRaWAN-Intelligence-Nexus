@@ -29,6 +29,17 @@ MAX_LIMIT = 1000
 DEFAULT_LIMIT = 100
 SERVICE_TOKEN_HEADER = "X-Service-Token"
 WS_TICKET_TYPE = "ws"
+JWT_ALGORITHM = "RS256"
+JWT_ISSUER = "linx-identity-api"
+WS_TICKET_AUDIENCE = "linx-telemetry"
+WS_TICKET_REQUIRED_CLAIMS = [
+    "exp",
+    "sub",
+    "type",
+    "iss",
+    "aud",
+    "app_id",
+]
 WS_UNAUTHORIZED = 4401
 WS_POLICY_VIOLATION = 1008
 
@@ -52,7 +63,10 @@ def _ws_ticket_matches(
         claims = jwt.decode(
             ticket,
             public_key,
-            algorithms=["RS256"],
+            algorithms=[JWT_ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=WS_TICKET_AUDIENCE,
+            options={"require": WS_TICKET_REQUIRED_CLAIMS},
         )
     except jwt.PyJWTError:
         return False

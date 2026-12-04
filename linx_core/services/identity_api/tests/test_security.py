@@ -10,8 +10,13 @@ from linx_shared.models.user import User
 
 from identity_api.config import settings
 from identity_api.security import (
+    ACCESS_TOKEN_AUDIENCE,
+    JWT_ISSUER,
+    REFRESH_TOKEN_AUDIENCE,
+    WS_TICKET_AUDIENCE,
     create_access_token,
     create_refresh_token,
+    create_ws_ticket,
     decode_refresh_token,
     ensure_service_token_configured,
     hash_password,
@@ -30,6 +35,8 @@ def _encode_refresh(
     token_type: str = "refresh",
     expires_in: int = 604800,
     include_exp: bool = True,
+    issuer: str | None = JWT_ISSUER,
+    audience: str | None = REFRESH_TOKEN_AUDIENCE,
 ) -> str:
     now = _now()
     claims: dict = {
@@ -38,6 +45,10 @@ def _encode_refresh(
         "jti": str(uuid4()),
         "iat": now,
     }
+    if issuer is not None:
+        claims["iss"] = issuer
+    if audience is not None:
+        claims["aud"] = audience
     if include_exp:
         claims["exp"] = now + expires_in
     return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
@@ -58,7 +69,15 @@ def _public_key() -> str:
 
 
 def _claims(token: str) -> dict:
-    return jwt.decode(token, _public_key(), algorithms=["RS256"])
+    # PyJWT 2.15 recusa tokens com aud quando o audience não é informado.
+    # Os testes inspecionam claims de tipos diferentes; a audiência é
+    # verificada explicitamente nos testes de validação.
+    return jwt.decode(
+        token,
+        _public_key(),
+        algorithms=["RS256"],
+        options={"verify_aud": False},
+    )
 
 
 def _user(is_admin: bool = False) -> User:
@@ -120,6 +139,42 @@ def test_tokens_use_rs256():
     assert (
         jwt.get_unverified_header(create_refresh_token(user))["alg"] == "RS256"
     )
+
+
+def test_access_token_claims_include_issuer_and_audience():
+    claims = _claims(create_access_token(_user()))
+    assert claims["iss"] == JWT_ISSUER
+    assert claims["aud"] == ACCESS_TOKEN_AUDIENCE
+
+
+def test_refresh_token_claims_include_issuer_and_audience():
+    claims = _claims(create_refresh_token(_user()))
+    assert claims["iss"] == JWT_ISSUER
+    assert claims["aud"] == REFRESH_TOKEN_AUDIENCE
+
+
+def test_ws_ticket_claims_include_issuer_and_audience():
+    claims = _claims(create_ws_ticket(_user(), "app-1"))
+    assert claims["iss"] == JWT_ISSUER
+    assert claims["aud"] == WS_TICKET_AUDIENCE
+
+
+@pytest.mark.parametrize(
+    "issuer,audience",
+    [
+        (None, REFRESH_TOKEN_AUDIENCE),
+        ("other-issuer", REFRESH_TOKEN_AUDIENCE),
+        (JWT_ISSUER, ACCESS_TOKEN_AUDIENCE),
+        (JWT_ISSUER, None),
+    ],
+    ids=["missing-iss", "wrong-iss", "access-audience", "missing-aud"],
+)
+def test_decode_refresh_token_rejects_invalid_issuer_or_audience(
+    issuer, audience
+):
+    token = _encode_refresh(str(uuid4()), issuer=issuer, audience=audience)
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
 
 
 def test_decode_refresh_token_returns_subject_uuid():
