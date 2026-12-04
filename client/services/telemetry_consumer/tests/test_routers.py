@@ -241,6 +241,41 @@ def _ws_url(base_url: str, app_id: str, ticket: str | None = None) -> str:
     return url
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"include_exp": False},
+        {"issuer": None},
+        {"issuer": "other-issuer"},
+        {"audience": None},
+        {"audience": "linx-platform"},
+        {"include_app_id": False},
+    ],
+    ids=[
+        "missing-exp",
+        "missing-iss",
+        "wrong-iss",
+        "missing-aud",
+        "wrong-aud",
+        "missing-app-id",
+    ],
+)
+async def test_ws_live_rejects_invalid_ticket_claims_with_4401(
+    live_server, kwargs
+):
+    app, base_url, register_calls, broadcast_calls = live_server
+    ticket = make_ws_ticket("app-abc123", **kwargs)
+
+    await _expect_close(
+        _ws_url(base_url, "app-abc123", ticket),
+        4401,
+        send="should-not-be-broadcast",
+    )
+    assert register_calls == []
+    assert broadcast_calls == []
+    assert app.state.broadcaster.count == 0
+
+
 async def test_ws_live_rejects_missing_ticket_with_4401(live_server):
     app, base_url, register_calls, broadcast_calls = live_server
     await _expect_close(
