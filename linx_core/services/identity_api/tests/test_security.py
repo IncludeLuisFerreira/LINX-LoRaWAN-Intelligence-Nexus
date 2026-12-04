@@ -172,9 +172,7 @@ def test_ws_ticket_claims_include_issuer_and_audience():
 def test_decode_refresh_token_rejects_invalid_issuer_or_audience(
     issuer, audience
 ):
-    token = _encode_refresh(
-        str(uuid4()), issuer=issuer, audience=audience
-    )
+    token = _encode_refresh(str(uuid4()), issuer=issuer, audience=audience)
     with pytest.raises(ValueError):
         decode_refresh_token(token)
 

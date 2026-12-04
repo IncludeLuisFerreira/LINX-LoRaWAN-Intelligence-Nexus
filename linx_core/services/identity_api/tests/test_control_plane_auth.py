@@ -270,9 +270,7 @@ def test_ws_ticket_rejects_blank_app_id():
         "wrong-aud",
     ],
 )
-def test_access_token_requires_valid_issuer_audience_and_exp(
-    claims, omit
-):
+def test_access_token_requires_valid_issuer_audience_and_exp(claims, omit):
     user = _create_user(email=f"claims-{uuid4()}@example.com")
     token = _access_token({"sub": user["id"], **claims}, omit=omit)
 

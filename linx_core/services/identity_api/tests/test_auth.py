@@ -141,9 +141,7 @@ def _encode_refresh(
 
 def _set_password_hash(connection, user_id, password_hash: str) -> None:
     connection.execute(
-        text(
-            'UPDATE "user" SET password_hash = :hash WHERE id = :id'
-        ),
+        text('UPDATE "user" SET password_hash = :hash WHERE id = :id'),
         {"hash": password_hash, "id": user_id},
     )
 
@@ -542,13 +540,9 @@ def test_refresh_with_expired_token_returns_401():
     ],
     ids=["missing-iss", "wrong-iss", "access-audience", "missing-aud"],
 )
-def test_refresh_with_invalid_issuer_or_audience_returns_401(
-    issuer, audience
-):
+def test_refresh_with_invalid_issuer_or_audience_returns_401(issuer, audience):
     user = _create_user()
-    token = _encode_refresh(
-        user["id"], issuer=issuer, audience=audience
-    )
+    token = _encode_refresh(user["id"], issuer=issuer, audience=audience)
 
     _assert_refresh_unauthorized(_post_refresh(token))
 
