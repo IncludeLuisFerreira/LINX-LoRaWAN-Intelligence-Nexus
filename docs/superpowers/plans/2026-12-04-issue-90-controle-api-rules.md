@@ -2011,7 +2011,7 @@ proxy_set_header X-Forwarded-Proto $scheme;
 resolver 127.0.0.11 valid=10s ipv6=off;
 
 server {
-    listen 80;
+    listen 8000;
     server_name _;
     server_tokens off;
 
@@ -2114,7 +2114,7 @@ Em `linx_core/docker-compose.yml`:
       - default
       - linx-network
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost/healthz"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8000/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

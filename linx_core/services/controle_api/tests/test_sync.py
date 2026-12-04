@@ -20,6 +20,16 @@ class FakeClient:
             raise RuleSyncError(self.errors.pop(0))
 
 
+class RaisingClient:
+    def __init__(self, error):
+        self.error = error
+        self.calls = []
+
+    def sync(self, rule, db):
+        self.calls.append(rule.id)
+        raise self.error
+
+
 def _rule(db_session):
     tenant = Tenant(id=uuid4(), name="ACME")
     application = Application(id=uuid4(), tenant_id=tenant.id, name="Fábrica")
@@ -61,6 +71,30 @@ def test_sync_failure_keeps_rule_pending_for_retry(db_session):
     assert result.sync_attempts == 1
     assert result.last_sync_error == "gRPC indisponível"
     assert result.next_sync_attempt_at is not None
+
+
+def test_sync_unexpected_error_keeps_pending(db_session):
+    rule = _rule(db_session)
+    client = RaisingClient(ValueError("bad target"))
+    service = RuleSyncService(client=client, max_attempts=5)
+    result = service.sync_rule(rule.id, db_session)
+    assert result.sync_status == "pending"
+    assert result.sync_attempts == 1
+    assert result.last_sync_error == "bad target"
+    assert client.calls == [rule.id]
+
+
+def test_sync_rule_skips_already_synced(db_session):
+    rule = _rule(db_session)
+    rule.sync_status = "synced"
+    rule.sync_attempts = 1
+    db_session.commit()
+    client = FakeClient()
+    service = RuleSyncService(client=client, max_attempts=5)
+    result = service.sync_rule(rule.id, db_session)
+    assert result.sync_status == "synced"
+    assert result.sync_attempts == 1
+    assert client.calls == []
 
 
 def test_sync_exhaustion_marks_failed(db_session):

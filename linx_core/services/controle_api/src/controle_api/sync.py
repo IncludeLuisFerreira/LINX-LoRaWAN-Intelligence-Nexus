@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from controle_api.config import settings
-from controle_api.grpc_client import RuleSyncClient, RuleSyncError
+from controle_api.grpc_client import RuleSyncClient
 from controle_api.models import Rule
 
 logger = logging.getLogger(__name__)
@@ -50,10 +50,14 @@ class RuleSyncService:
         rule = session.get(Rule, rule_id)
         if rule is None:
             raise LookupError(f"rule {rule_id} not found")
+        # A tentativa imediata do POST e o loop de retry podem disputar a
+        # mesma regra. Nunca regride um estado terminal para pending/failed.
+        if rule.sync_status != "pending":
+            return rule
         rule.sync_attempts += 1
         try:
             self._client.sync(rule, session)
-        except RuleSyncError as exc:
+        except Exception as exc:
             now = self._now()
             rule.last_sync_error = str(exc)[:2000]
             if rule.sync_attempts >= self._max_attempts:
@@ -100,8 +104,8 @@ class RuleSyncService:
             Rule.next_sync_attempt_at.is_(None),
             Rule.next_sync_attempt_at <= self._now(),
         )
-        rules = session.scalars(
-            select(Rule)
+        due_ids = session.scalars(
+            select(Rule.id)
             .where(
                 Rule.sync_status == "pending",
                 Rule.sync_attempts < self._max_attempts,
@@ -109,15 +113,30 @@ class RuleSyncService:
             )
             .order_by(Rule.created_at)
             .limit(100)
-            .with_for_update(skip_locked=True)
         ).all()
-        for rule in rules:
+        attempted = 0
+        for rule_id in due_ids:
+            # Lock por regra: o commit de uma não libera o lote inteiro e
+            # outro worker não pega a mesma regra.
+            rule = session.scalar(
+                select(Rule)
+                .where(
+                    Rule.id == rule_id,
+                    Rule.sync_status == "pending",
+                    Rule.sync_attempts < self._max_attempts,
+                    due,
+                )
+                .with_for_update(skip_locked=True)
+            )
+            if rule is None:
+                continue
             try:
                 self.sync_rule(rule.id, session)
+                attempted += 1
             except Exception:
                 logger.exception("rule retry crashed rule_id=%s", rule.id)
                 session.rollback()
-        return len(rules)
+        return attempted
 
     def retry_once(self) -> int:
         with self._session_factory() as session:
