@@ -570,6 +570,8 @@ def _ws_ticket(app_id: str, ttl_seconds: int = 60) -> str:
             "sub": "integration-user",
             "type": "ws",
             "app_id": app_id,
+            "iss": "linx-identity-api",
+            "aud": "linx-telemetry",
             "iat": now,
             "exp": now + ttl_seconds,
         },
