@@ -1,0 +1,83 @@
+from typing import Literal
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from linx_shared.core.config import (
+    Settings,
+    require_connection_string,
+    require_secret,
+)
+from pydantic import Field, field_validator
+
+
+class ControleSettings(Settings):
+    environment: Literal["development", "staging", "production"] = (
+        "development"
+    )
+    jwt_public_key: str = Field(default="", repr=False)
+    tenant_agent_grpc_target: str = ""
+    tenant_agent_grpc_port: int = 50053
+    tenant_agent_grpc_timeout_seconds: float = 5.0
+    tenant_agent_grpc_allow_insecure: bool = False
+    tenant_agent_service_token: str = Field(default="", repr=False)
+    rule_sync_worker_enabled: bool = True
+    rule_sync_interval_seconds: float = 30.0
+    rule_sync_max_attempts: int = 5
+    rule_sync_backoff_seconds: float = 10.0
+    rule_sync_backoff_max_seconds: float = 3600.0
+    rule_sync_claim_ttl_seconds: float = 30.0
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _normalize_environment(cls, value: str) -> str:
+        normalized = str(value).strip().lower()
+        if normalized not in {"development", "staging", "production"}:
+            raise ValueError(
+                "ENVIRONMENT must be development, staging or production."
+            )
+        return normalized
+
+    @field_validator("jwt_public_key")
+    @classmethod
+    def _validate_jwt_public_key(cls, value: str) -> str:
+        normalized = value.replace("\\n", "\n").strip()
+        normalized = require_secret("JWT_PUBLIC_KEY", normalized)
+        try:
+            key = serialization.load_pem_public_key(normalized.encode("utf-8"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "JWT_PUBLIC_KEY must be a valid PEM public key."
+            ) from exc
+        if not isinstance(key, rsa.RSAPublicKey):
+            raise ValueError("JWT_PUBLIC_KEY must be an RSA public key.")
+        if key.key_size < 2048:
+            raise ValueError("JWT_PUBLIC_KEY must be at least 2048 bits.")
+        return normalized
+
+    @field_validator("database_url")
+    @classmethod
+    def _validate_database_url(cls, value: str) -> str:
+        return require_connection_string("DATABASE_URL", value, ("linx:linx",))
+
+    @field_validator(
+        "rule_sync_interval_seconds",
+        "tenant_agent_grpc_timeout_seconds",
+        "rule_sync_backoff_seconds",
+        "rule_sync_backoff_max_seconds",
+        "rule_sync_claim_ttl_seconds",
+    )
+    @classmethod
+    def _validate_positive_float(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("value must be greater than zero")
+        return value
+
+    @field_validator("rule_sync_max_attempts", "tenant_agent_grpc_port")
+    @classmethod
+    def _validate_positive_int(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("value must be greater than zero")
+        return value
+
+
+settings = ControleSettings()
