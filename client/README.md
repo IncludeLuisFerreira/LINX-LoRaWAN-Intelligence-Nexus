@@ -201,6 +201,11 @@ nginx interno, que mantém os proxies `/api` para `BACKEND_URL` e `/ws` para
 ticket efêmero `?ticket=` validado pelo `telemetry_consumer` (o nginx não
 injeta token de serviço em nenhum dos dois).
 
+Com o gateway do `linx_core` (issue #90), o `frontend` entra na rede externa
+`linx-network` e `BACKEND_URL` aponta para `http://gateway:8000`; o gateway
+roteia `/api/v1/auth` e `/api/v1/rules` para serviços distintos sem mudar a URL
+que o browser usa.
+
 ```bash
 # a partir de client/
 cp .env.example .env   # preencha as variáveis
@@ -210,8 +215,8 @@ docker compose up --build
 Variáveis usadas no `.env`: `APP_ID`, `RABBIT_URL`, `DB_USER`,
 `DB_PASSWORD`, `DB_NAME`, `TELEMETRY_SERVICE_TOKEN` (REST interno de
 telemetria, distinto do token do plano de controle), `JWT_PUBLIC_KEY` (valida
-tickets do WS), `BACKEND_URL`, `WS_BACKEND_URL` e, para HTTPS,
-`FRONTEND_DOMAIN`, `LE_EMAIL` e `LE_STAGING`.
+tickets do WS), `BACKEND_URL=http://gateway:8000`, `WS_BACKEND_URL` e, para
+HTTPS, `FRONTEND_DOMAIN`, `LE_EMAIL` e `LE_STAGING`.
 
 Para emitir/renovar o certificado Let's Encrypt do dashboard e configurar a
 borda HTTPS, veja a seção "HTTPS no deploy (issue #73)" em

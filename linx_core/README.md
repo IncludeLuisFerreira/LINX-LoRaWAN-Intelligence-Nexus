@@ -17,6 +17,14 @@ linx_core/
 │   │   ├── migrations/        # Alembic (dono: identity_api)
 │   │   ├── src/identity_api/  # main.py + routes/ + templates/ + static/
 │   │   └── tests/
+│   ├── controle_api/          # microserviço REST do plano de controle → :8000 (interno)
+│   │   ├── pyproject.toml
+│   │   ├── Dockerfile
+│   │   ├── docker-entrypoint.sh
+│   │   ├── alembic.ini
+│   │   ├── migrations/        # Alembic (dono: controle_api)
+│   │   ├── src/controle_api/  # main.py + routes/ + sync/ + grpc_client/
+│   │   └── tests/
 │   ├── agent_bridge/          # microserviço gRPC (AgentBridge)  → :50051
 │   │   ├── pyproject.toml
 │   │   ├── Dockerfile
@@ -38,6 +46,10 @@ linx_core/
 │       ├── src/jobs_status_worker/  # main.py + status.py
 │       └── tests/
 │
+├── gateway/                   # nginx da borda (/:8000 no host)
+│   ├── nginx.conf
+│   └── proxy_common.conf
+│
 ├── shared/                    # biblioteca compartilhada (linx_shared)
 │   ├── pyproject.toml
 │   └── src/linx_shared/
@@ -48,7 +60,7 @@ linx_core/
 │       └── grpc/              # stubs dos contratos AgentBridge/DockerProvisioner
 │
 ├── alembic.ini
-├── docker-compose.yml         # db + rabbitmq + identity_api + agent_bridge + docker_provisioner + jobs_worker + jobs_status_worker
+├── docker-compose.yml         # db + gateway + identity_api + controle_api + agent_bridge + docker_provisioner + workers
 ├── scripts/deploy.sh
 └── .env.example
 ```
@@ -143,6 +155,23 @@ done
 `X-Service-Token`. Gera `invite:{token}` no Redis (`REDIS_URL`, DB 1) com
 `{tenant_id, email, role}` e TTL de 48h. A resposta é `{"invite_token": "..."}`;
 o frontend monta o link de convite.
+
+### `controle_api` (REST — porta 8000 interna, atrás do gateway)
+
+Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
+host e roteia `/api/v1/rules` para cá; `/api/v1/auth` continua no
+`identity_api`.
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `POST` | `/api/v1/rules` | Persiste a regra no PostgreSQL global e replica ao tenant via gRPC `SyncRule`. |
+| `GET`  | `/health` | Health check do banco (público, interno). |
+
+- JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).
+- `tenant_id` é derivado da aplicação; se enviado, precisa coincidir.
+- Falha de `SyncRule` mantém a regra `pending`, grava erro/tentativa e o loop
+  de retry reenvia com backoff; após `RULE_SYNC_MAX_ATTEMPTS`, marca `failed`.
+- O receptor `SyncRule` no tenant é a issue #98.
 
 ### `agent_bridge` (gRPC — porta 50051)
 
@@ -346,6 +375,7 @@ caminho (`../../shared`). A raiz do `linx_core/` é um projeto Poetry
 poetry install                       # task runner (taskipy)
 poetry -C shared install
 poetry -C services/identity_api install
+poetry -C services/controle_api install
 poetry -C services/agent_bridge install
 poetry -C services/docker_provisioner install
 poetry -C services/jobs_worker install
@@ -356,8 +386,8 @@ Antes de subir os workers em modo host, inicie um RabbitMQ acessível em
 `RABBITMQ_AMQP_URL` (por exemplo, `docker compose up -d rabbitmq`; a UI de
 gestão fica em `http://localhost:15672`).
 
-Subir os cinco serviços de uma vez (carrega o `.env` da raiz e sobe REST, os
-dois servidores gRPC e os dois workers; `Ctrl+C` encerra todos):
+Subir os serviços de uma vez (carrega o `.env` da raiz e sobe REST, os dois
+servidores gRPC e os dois workers; `Ctrl+C` encerra todos):
 
 ```bash
 poetry run task run
@@ -367,6 +397,7 @@ Ou individualmente:
 
 ```bash
 poetry -C services/identity_api run uvicorn identity_api.main:app --reload
+poetry -C services/controle_api run uvicorn controle_api.main:app --reload
 poetry -C services/agent_bridge run python -m agent_bridge.server
 poetry -C services/docker_provisioner run python -m docker_provisioner.server
 poetry -C services/jobs_worker run python -m jobs_worker.main
@@ -381,7 +412,7 @@ poetry -C services/jobs_status_worker run python -m jobs_status_worker.main
 
 | Task         | Ação                                                          |
 | ------------ | ------------------------------------------------------------- |
-| `run`        | Sobe `identity_api` + `agent_bridge` + `docker_provisioner` + `jobs_worker` + `jobs_status_worker`. |
+| `run`        | Sobe `identity_api` + `agent_bridge` + `docker_provisioner` + `jobs_worker` + `jobs_status_worker`. O `controle_api` sobe pelo Compose. |
 | `run-docker` | `docker compose up --build` (foreground).                     |
 | `up`         | `docker compose up -d --build`.                               |
 | `down`       | `docker compose down`.                                        |
@@ -397,6 +428,7 @@ poetry run task test
 # ou por serviço
 poetry -C shared run pytest
 poetry -C services/identity_api run pytest   # exige Postgres em localhost:5432
+poetry -C services/controle_api run pytest   # exige Postgres com as duas migrations
 poetry -C services/agent_bridge run pytest   # exige Postgres em localhost:5432
 poetry -C services/docker_provisioner run pytest  # não exige Docker real
 poetry -C services/jobs_worker run pytest    # exige Postgres; RabbitMQ é fake nos testes
@@ -405,14 +437,18 @@ poetry -C services/jobs_status_worker run pytest  # exige Postgres; RabbitMQ é 
 
 ## Banco de dados e migrações
 
-O schema é versionado com **Alembic** (em `services/identity_api/migrations/`).
-O dono das tabelas é o `identity_api`, então é ele que roda as migrações no
-startup.
+O schema é versionado com **Alembic** em duas cadeias:
+`services/identity_api/migrations/` (tabelas de identidade e catálogo) e
+`services/controle_api/migrations/` (tabela `rule`, com
+`version_table=alembic_version_controle_api`). Cada serviço roda sua cadeia no
+startup; o `controle_api` tenta novamente até as tabelas de `tenant`/
+`application` existirem.
 
 | Comando                                              | Descrição                                  |
 | ---------------------------------------------------- | ------------------------------------------ |
 | `poetry run task migrate`                            | Aplica todas as migrações pendentes.       |
 | `poetry -C services/identity_api run alembic -c ../../alembic.ini downgrade -1` | Reverte a última migração.    |
+| `poetry -C services/controle_api run alembic -c alembic.ini upgrade head` | Aplica a migration da tabela `rule`. |
 | `poetry run task migration "<msg>"`                  | Gera nova migração a partir dos models.    |
 
 > O `alembic.ini` fica na raiz do `linx_core/`; como

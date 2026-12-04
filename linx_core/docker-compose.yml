@@ -59,10 +59,6 @@ services:
       # Só as redes bridge do Docker (containers nginx). Não confie em 10/8
       # ou 192.168/16 por default: a porta 8000 é publicada no host.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
-    ports:
-      # Loopback por default: clientes da LAN não alcançam a API nem forjam
-      # X-Forwarded-For. Só altere se um proxy fora da rede Docker precisar.
-      - "${IDENTITY_API_BIND_IP:-127.0.0.1}:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -81,6 +77,69 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  controle_api:
+    build:
+      context: .
+      dockerfile: services/controle_api/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+      - controle_api.env
+    environment:
+      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
+      - TENANT_AGENT_GRPC_TARGET=${TENANT_AGENT_GRPC_TARGET:-}
+      - TENANT_AGENT_GRPC_PORT=${TENANT_AGENT_GRPC_PORT:-50053}
+      - TENANT_AGENT_GRPC_TIMEOUT_SECONDS=${TENANT_AGENT_GRPC_TIMEOUT_SECONDS:-5}
+      - TENANT_AGENT_SERVICE_TOKEN=${TENANT_AGENT_SERVICE_TOKEN:-}
+      - RULE_SYNC_WORKER_ENABLED=${RULE_SYNC_WORKER_ENABLED:-true}
+      - RULE_SYNC_INTERVAL_SECONDS=${RULE_SYNC_INTERVAL_SECONDS:-30}
+      - RULE_SYNC_MAX_ATTEMPTS=${RULE_SYNC_MAX_ATTEMPTS:-5}
+      - RULE_SYNC_BACKOFF_SECONDS=${RULE_SYNC_BACKOFF_SECONDS:-10}
+      - RULE_SYNC_BACKOFF_MAX_SECONDS=${RULE_SYNC_BACKOFF_MAX_SECONDS:-3600}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - default
+      - linx-network
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./gateway/proxy_common.conf:/etc/nginx/proxy_common.conf:ro
+    ports:
+      # Loopback por default: clientes da LAN não alcançam a API nem forjam
+      # X-Forwarded-For. Só altere se um proxy fora da rede Docker precisar.
+      - "${GATEWAY_BIND_IP:-127.0.0.1}:8000:8000"
+    depends_on:
+      identity_api:
+        condition: service_healthy
+      controle_api:
+        condition: service_healthy
+    networks:
+      - default
+      - linx-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
   agent_bridge:
     build:

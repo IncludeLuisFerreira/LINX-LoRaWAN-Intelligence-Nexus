@@ -53,6 +53,11 @@ services:
     # Sem publicação direta: o dashboard só é alcançado pela borda TLS.
     expose:
       - "80"
+    # O gateway do linx_core vive na rede compartilhada; o nginx do frontend
+    # resolve `gateway` por DNS do Compose.
+    networks:
+      - default
+      - linx-network
 
   # Borda HTTPS (issue #73): termina o TLS em 443, redireciona 80 -> 443 e
   # encaminha para o nginx interno do serviço `frontend`.
@@ -94,3 +99,8 @@ services:
 
 volumes:
   timescaledb_data:
+
+networks:
+  linx-network:
+    external: true
+    name: ${LINX_NETWORK:-linx-network}
