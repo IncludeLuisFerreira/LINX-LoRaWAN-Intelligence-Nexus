@@ -1,0 +1,87 @@
+import os
+from collections.abc import Generator
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+
+def _generate_jwt_keys() -> tuple[str, str]:
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = private.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode()
+    public_pem = (
+        private.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+    return private_pem, public_pem
+
+
+JWT_PRIVATE_KEY, JWT_PUBLIC_KEY = _generate_jwt_keys()
+os.environ.setdefault(
+    "DATABASE_URL",
+    "postgresql+psycopg://linx:ci-db-pass@localhost:55432/linx",
+)
+os.environ["JWT_PUBLIC_KEY"] = JWT_PUBLIC_KEY
+os.environ["RULE_SYNC_WORKER_ENABLED"] = "false"
+
+
+@pytest.fixture
+def db_session() -> Generator[object, None, None]:
+    from linx_shared.db.base import engine, get_db
+    from sqlalchemy.orm import Session
+
+    from controle_api.main import app
+
+    connection = engine.connect()
+    transaction = connection.begin()
+    session = Session(
+        bind=connection, join_transaction_mode="create_savepoint"
+    )
+
+    def override_get_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+    yield session
+    app.dependency_overrides.pop(get_db, None)
+    session.close()
+    transaction.rollback()
+    connection.close()
+
+
+@pytest.fixture
+def jwt_private_key() -> str:
+    return JWT_PRIVATE_KEY
+
+
+@pytest.fixture
+def access_token(jwt_private_key: str) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": "3f1b6d3a-6c2e-4a1f-9c8b-2f0d5a7e1b44",
+            "email": "operador@example.com",
+            "is_admin": False,
+            "type": "access",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=15)).timestamp()),
+        },
+        jwt_private_key,
+        algorithm="RS256",
+    )
+
+
+@pytest.fixture
+def auth_headers(access_token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {access_token}"}
