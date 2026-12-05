@@ -1,3 +1,4 @@
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import grpc
@@ -43,15 +44,27 @@ def _client_with(stub: MagicMock, **kwargs) -> SaasGrpcClient:
         )
 
 
-def _rpc_error(code: grpc.StatusCode, details: str = "falha"):
-    error = grpc.RpcError()
-    error.code = lambda: code
-    error.details = lambda: details
-    return error
+class FakeRpcError(grpc.RpcError):
+    """RpcError concreto para os testes (mypy não aceita method-assign)."""
+
+    def __init__(self, code: grpc.StatusCode, details: str = "falha") -> None:
+        self._code = code
+        self._details = details
+
+    def code(self) -> grpc.StatusCode:
+        return self._code
+
+    def details(self) -> str:
+        return self._details
 
 
-def _app_config() -> linx_agent_pb2.AppConfig:
-    return linx_agent_pb2.AppConfig(
+def _rpc_error(code: grpc.StatusCode, details: str = "falha") -> FakeRpcError:
+    return FakeRpcError(code, details)
+
+
+def _app_config() -> Any:
+    app_config = getattr(linx_agent_pb2, "AppConfig")
+    return app_config(
         db_host="postgres-tenant", db_port=5432, mqtt_topic="app/tenant/#"
     )
 
