@@ -30,6 +30,13 @@ spec:
                 name: linx-config
             - secretRef:
                 name: linx-secrets
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
         - name: wait-for-redis
           image: includeluisferreira/identity-api:dev
           imagePullPolicy: Always
@@ -59,6 +66,13 @@ spec:
           envFrom:
             - configMapRef:
                 name: linx-config
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
         - name: migrate
           image: includeluisferreira/identity-api:dev
           imagePullPolicy: Always
@@ -78,6 +92,13 @@ spec:
             # O backfill de devices.app_key precisa da chave mestra (#85).
             - secretRef:
                 name: linx-app-key-secret
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
       containers:
         - name: identity-api
           image: includeluisferreira/identity-api:dev
@@ -105,14 +126,24 @@ spec:
                 name: linx-jwt-secret
             - secretRef:
                 name: linx-app-key-secret
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
           readinessProbe:
             httpGet:
               path: /health
               port: http
+            timeoutSeconds: 5
             periodSeconds: 10
+            failureThreshold: 3
           livenessProbe:
             tcpSocket:
               port: http
+            timeoutSeconds: 5
             periodSeconds: 20
             failureThreshold: 3
 ---

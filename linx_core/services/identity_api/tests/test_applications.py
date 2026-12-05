@@ -497,6 +497,7 @@ def test_create_application_persist_failure_compensates_in_chirpstack(
             db=_StubDb(),
             chirpstack=chirpstack,
             rabbitmq=rabbitmq,
+            principal=None,
         )
 
     assert exc_info.value.status_code == 500

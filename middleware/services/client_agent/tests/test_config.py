@@ -25,6 +25,11 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     assert settings.grpc_client_key_path == ""
     assert settings.jwt_public_key == ""
     assert settings.service_token == ""
+    assert settings.grpc_retry_max_attempts == 3
+    assert settings.grpc_retry_base_delay_seconds == 0.5
+    assert settings.grpc_retry_max_delay_seconds == 8.0
+    assert settings.grpc_circuit_breaker_failure_threshold == 5
+    assert settings.grpc_circuit_breaker_recovery_seconds == 30.0
 
 
 def test_settings_read_mtls_paths_from_env(

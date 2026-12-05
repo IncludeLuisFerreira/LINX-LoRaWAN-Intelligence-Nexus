@@ -89,6 +89,13 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 10
             failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 750m
+              memory: 768Mi
           volumeMounts:
             - name: data
               mountPath: /bitnami/postgresql

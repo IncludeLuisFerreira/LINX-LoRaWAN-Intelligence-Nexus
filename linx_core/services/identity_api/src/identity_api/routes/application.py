@@ -18,6 +18,7 @@ from linx_shared.jobs.constants import JobStatus
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.user import User
 from linx_shared.schemas.application import (
     ApplicationCreate,
     ApplicationResponse,
@@ -27,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from identity_api.authorization import ensure_tenant_access
 from identity_api.chirpstack_client import ChirpStackClient
 from identity_api.config import settings
 from identity_api.dependencies import (
@@ -40,6 +42,7 @@ from identity_api.jobs import (
 )
 from identity_api.rabbitmq_client import RabbitMQClient
 from identity_api.schemas import JobAcceptedResponse
+from identity_api.security import get_current_principal
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Application"])
 
@@ -89,6 +92,7 @@ def create_application(
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
     rabbitmq: RabbitMQClient = Depends(get_rabbitmq_client),
+    principal: User | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -96,6 +100,7 @@ def create_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
+    ensure_tenant_access(db, principal, tenant_id, write=True)
 
     try:
         chirpstack_application_id = chirpstack.create_application(
@@ -171,6 +176,7 @@ def list_applications(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -178,6 +184,7 @@ def list_applications(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
+    ensure_tenant_access(db, principal, tenant_id)
 
     applications = db.scalars(
         select(Application)
@@ -195,7 +202,10 @@ def list_applications(
     response_model=ApplicationResponse,
 )
 def get_application(
-    tenant_id: UUID4, application_id: UUID4, db: Session = Depends(get_db)
+    tenant_id: UUID4,
+    application_id: UUID4,
+    db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -203,6 +213,7 @@ def get_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
+    ensure_tenant_access(db, principal, tenant_id)
 
     application = db.get(Application, application_id)
     if not application or application.tenant_id != tenant_id:
@@ -228,6 +239,7 @@ def provision_application(
     application_id: UUID4,
     response: Response,
     db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ):
     """Enfileira o provisionamento assíncrono do container da aplicação.
 
@@ -241,6 +253,7 @@ def provision_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
+    ensure_tenant_access(db, principal, tenant_id, write=True)
 
     application = db.get(Application, application_id)
     if not application or application.tenant_id != tenant_id:
@@ -276,6 +289,7 @@ def update_application(
     payload: ApplicationUpdate,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    principal: User | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -283,6 +297,7 @@ def update_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
+    ensure_tenant_access(db, principal, tenant_id, write=True)
 
     application = db.get(Application, application_id)
     if not application or application.tenant_id != tenant_id:
@@ -324,6 +339,7 @@ def delete_application(
     provisioner: DockerProvisionerClient | None = Depends(
         get_docker_provisioner_client
     ),
+    principal: User | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -331,6 +347,7 @@ def delete_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
+    ensure_tenant_access(db, principal, tenant_id, write=True)
 
     application = db.get(Application, application_id)
     if not application or application.tenant_id != tenant_id:

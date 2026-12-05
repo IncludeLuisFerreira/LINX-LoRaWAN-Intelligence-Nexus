@@ -22,7 +22,8 @@ from identity_api.routes.device_profile import router as device_profile_router
 from identity_api.routes.devices import router as devices_router
 from identity_api.routes.invite import router as invite_router
 from identity_api.routes.jobs import router as jobs_router
-from identity_api.routes.tenant import router
+from identity_api.routes.membership import router as membership_router
+from identity_api.routes.tenant import router as tenant_router
 from identity_api.routes.user import router as user_router
 from identity_api.security import (
     ensure_service_token_configured,
@@ -91,7 +92,8 @@ def create_app() -> FastAPI:
 
     # Login é público: o usuário ainda não possui access JWT.
     application.include_router(auth_router)
-    application.include_router(router, dependencies=auth)
+    application.include_router(tenant_router, dependencies=auth)
+    application.include_router(membership_router, dependencies=admin)
     application.include_router(application_router, dependencies=auth)
     application.include_router(application_status_router, dependencies=auth)
     application.include_router(jobs_router, dependencies=auth)

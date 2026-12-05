@@ -7,6 +7,7 @@ from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
+from linx_shared.models.user import User
 from linx_shared.schemas.device import (
     DeviceCreate,
     DeviceResponse,
@@ -16,10 +17,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from identity_api.authorization import ensure_tenant_access
 from identity_api.chirpstack_client import ChirpStackClient
 from identity_api.config import settings as identity_settings
 from identity_api.crypto import encrypt_app_key
 from identity_api.dependencies import get_chirpstack_client
+from identity_api.security import get_current_principal
 
 router = APIRouter(prefix="/api/v1", tags=["Device"])
 
@@ -47,6 +50,7 @@ def list_devices(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ):
     application = db.get(Application, app_id)
     if not application:
@@ -54,6 +58,7 @@ def list_devices(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
+    ensure_tenant_access(db, principal, application.tenant_id)
 
     devices = db.scalars(
         select(Device)
@@ -74,6 +79,7 @@ def create_device(
     payload: DeviceCreate,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    principal: User | None = Depends(get_current_principal),
 ):
     application = db.get(Application, payload.app_id)
     if not application:
@@ -81,6 +87,7 @@ def create_device(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
+    ensure_tenant_access(db, principal, application.tenant_id, write=True)
 
     try:
         profiles = chirpstack.list_device_profiles(str(application.tenant_id))
@@ -164,6 +171,7 @@ def update_device(
     device_id: UUID4,
     payload: DeviceUpdate,
     db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ):
     device = db.get(Device, device_id)
     if not device:
@@ -171,6 +179,13 @@ def update_device(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Device not found!",
         )
+    application = db.get(Application, device.app_id)
+    if application is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found!",
+        )
+    ensure_tenant_access(db, principal, application.tenant_id, write=True)
     data = payload.model_dump(exclude_unset=True)
     if "nickname" in data:
         device.nickname = data["nickname"]
@@ -184,6 +199,7 @@ def delete_device(
     device_id: UUID4,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    principal: User | None = Depends(get_current_principal),
 ):
     device = db.get(Device, device_id)
     if not device:
@@ -191,6 +207,13 @@ def delete_device(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Device not found!",
         )
+    application = db.get(Application, device.app_id)
+    if application is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found!",
+        )
+    ensure_tenant_access(db, principal, application.tenant_id, write=True)
 
     dev_eui = device.dev_eui
     db.delete(device)

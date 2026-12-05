@@ -61,6 +61,13 @@ spec:
                 name: linx-config
             - secretRef:
                 name: linx-secrets
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
       containers:
         - name: jobs-worker
           image: includeluisferreira/jobs-worker:dev
@@ -70,3 +77,33 @@ spec:
                 name: linx-config
             - secretRef:
                 name: linx-secrets
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "from jobs_worker.health import check; check()"
+            initialDelaySeconds: 10
+            timeoutSeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          # Liveness não depende de Postgres/RabbitMQ: indisponibilidade de
+          # dependência externa deve manter o worker vivo (e o readiness fora
+          # dos endpoints), não provocar restart em cascata.
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os; os.kill(1, 0)"
+            initialDelaySeconds: 20
+            timeoutSeconds: 5
+            periodSeconds: 20
+            failureThreshold: 3

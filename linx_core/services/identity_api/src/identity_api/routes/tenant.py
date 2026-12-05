@@ -12,16 +12,21 @@ from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4, ensure_uuid_v4
 from linx_shared.db.base import get_db
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_user import TenantUser
+from linx_shared.models.user import User
 from linx_shared.schemas.tenant import (
     TenantCreate,
     TenantResponse,
     TenantUpdate,
 )
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from identity_api.authorization import ensure_tenant_access
 from identity_api.chirpstack_client import ChirpStackClient
 from identity_api.dependencies import get_chirpstack_client
+from identity_api.security import get_current_principal
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant"])
 
@@ -41,14 +46,17 @@ def _delete_tenant_best_effort(
 
 # --- Dependência Reutilizável ---
 def get_tenant_or_404(
-    tenant_id: UUID4, db: Session = Depends(get_db)
+    tenant_id: UUID4,
+    db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ) -> Tenant:
-    """Busca um tenant ou retorna 404. Usado por GET, PATCH e DELETE."""
+    """Busca um tenant e valida o acesso de leitura do principal."""
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found!"
         )
+    ensure_tenant_access(db, principal, tenant.id)
     return tenant
 
 
@@ -61,6 +69,7 @@ def create_tenant(
     response: Response,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    principal: User | None = Depends(get_current_principal),
 ):
     try:
         chirpstack_tenant_id = chirpstack.create_tenant(
@@ -89,6 +98,16 @@ def create_tenant(
         description=payload.description,
     )
     db.add(new_tenant)
+    if isinstance(principal, User):
+        # Quem cria o tenant via JWT passa a ser admin dele na mesma
+        # transação; chamadas com token de serviço não têm usuário associado.
+        db.add(
+            TenantUser(
+                tenant_id=new_tenant.id,
+                user_id=principal.id,
+                is_admin=True,
+            )
+        )
     try:
         db.commit()
     except SQLAlchemyError:
@@ -110,9 +129,19 @@ def create_tenant(
     "", status_code=status.HTTP_200_OK, response_model=list[TenantResponse]
 )
 def list_tenants(
-    skip: int = 0, limit: int = 100, db: Session = Depends(get_db)
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ):
-    tenants = db.query(Tenant).offset(skip).limit(limit).all()
+    query = select(Tenant).order_by(Tenant.created_at, Tenant.id)
+    if isinstance(principal, User) and not principal.is_admin:
+        # Não-admin só enxerga tenants em que possui vínculo; admin global e
+        # token de serviço continuam vendo todos.
+        query = query.join(
+            TenantUser, TenantUser.tenant_id == Tenant.id
+        ).where(TenantUser.user_id == principal.id)
+    tenants = db.scalars(query.offset(skip).limit(limit)).all()
     return tenants
 
 
@@ -135,7 +164,9 @@ def update_tenant(
     tenant: Tenant = Depends(get_tenant_or_404),
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    principal: User | None = Depends(get_current_principal),
 ):
+    ensure_tenant_access(db, principal, tenant.id, write=True)
     update_data = payload.model_dump(exclude_unset=True)
     name = update_data.get("name", tenant.name)
     description = update_data.get("description", tenant.description)
@@ -161,7 +192,9 @@ def delete_tenant(
     tenant: Tenant = Depends(get_tenant_or_404),
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    principal: User | None = Depends(get_current_principal),
 ):
+    ensure_tenant_access(db, principal, tenant.id, write=True)
     try:
         chirpstack.delete_tenant(str(tenant.id))
     except ExternalServiceError as exc:

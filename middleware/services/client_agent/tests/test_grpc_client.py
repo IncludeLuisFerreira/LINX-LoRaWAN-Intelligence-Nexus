@@ -6,6 +6,9 @@ from linx_shared.grpc import linx_agent_pb2
 
 from agent.grpc_client import (
     AgentBootstrapError,
+    CircuitBreakerOpenError,
+    CircuitState,
+    RetryPolicy,
     SaasGrpcClient,
     TenantRuntimeConfig,
 )
@@ -22,6 +25,46 @@ def _client(stub: MagicMock) -> SaasGrpcClient:
         return SaasGrpcClient(
             server="localhost:50051", timeout=1.0, cache_ttl_seconds=60.0
         )
+
+
+def _client_with(stub: MagicMock, **kwargs) -> SaasGrpcClient:
+    with (
+        patch("agent.grpc_client.grpc.insecure_channel"),
+        patch(
+            "agent.grpc_client.linx_agent_pb2_grpc.AgentBridgeStub",
+            return_value=stub,
+        ),
+    ):
+        return SaasGrpcClient(
+            server="localhost:50051",
+            timeout=1.0,
+            cache_ttl_seconds=0.0,
+            **kwargs,
+        )
+
+
+def _rpc_error(code: grpc.StatusCode, details: str = "falha"):
+    error = grpc.RpcError()
+    error.code = lambda: code
+    error.details = lambda: details
+    return error
+
+
+def _app_config() -> linx_agent_pb2.AppConfig:
+    return linx_agent_pb2.AppConfig(
+        db_host="postgres-tenant", db_port=5432, mqtt_topic="app/tenant/#"
+    )
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
 
 
 def test_channel_uses_configured_server():
@@ -212,3 +255,174 @@ def test_channel_rejects_unreadable_ca(tmp_path):
             client_cert_path=str(cert),
             client_key_path=str(key),
         )
+
+
+def test_get_app_config_retries_transient_errors_then_succeeds():
+    stub = MagicMock()
+    stub.GetAppConfig.side_effect = [
+        _rpc_error(grpc.StatusCode.UNAVAILABLE),
+        _rpc_error(grpc.StatusCode.DEADLINE_EXCEEDED),
+        _app_config(),
+    ]
+    sleeps: list[float] = []
+    client = _client_with(
+        stub,
+        retry_max_attempts=3,
+        retry_base_delay_seconds=0.5,
+        retry_max_delay_seconds=10.0,
+        sleep=sleeps.append,
+    )
+
+    with patch("agent.grpc_client.random.random", return_value=1.0):
+        config = client.get_app_config("tenant1")
+
+    assert config == TenantRuntimeConfig(
+        "postgres-tenant", 5432, "app/tenant/#"
+    )
+    assert stub.GetAppConfig.call_count == 3
+    assert sleeps == [0.5, 1.0]
+    assert client._circuit_breaker.state is CircuitState.CLOSED
+
+
+def test_get_app_config_does_not_retry_non_transient_error():
+    stub = MagicMock()
+    stub.GetAppConfig.side_effect = _rpc_error(
+        grpc.StatusCode.NOT_FOUND, "aplicação não encontrada"
+    )
+    sleeps: list[float] = []
+    client = _client_with(
+        stub,
+        retry_max_attempts=3,
+        retry_base_delay_seconds=0.1,
+        sleep=sleeps.append,
+    )
+
+    with pytest.raises(AgentBootstrapError):
+        client.get_app_config("missing")
+
+    assert stub.GetAppConfig.call_count == 1
+    assert sleeps == []
+    assert client._circuit_breaker.state is CircuitState.CLOSED
+    assert client._circuit_breaker.failure_count == 0
+
+
+def test_get_app_config_raises_after_exhausting_transient_retries():
+    stub = MagicMock()
+    stub.GetAppConfig.side_effect = _rpc_error(grpc.StatusCode.UNAVAILABLE)
+    client = _client_with(
+        stub,
+        retry_max_attempts=2,
+        retry_base_delay_seconds=0.0,
+        sleep=lambda _delay: None,
+    )
+
+    with pytest.raises(AgentBootstrapError):
+        client.get_app_config("tenant1")
+
+    assert stub.GetAppConfig.call_count == 2
+
+
+def test_circuit_breaker_opens_after_threshold_and_fails_fast():
+    stub = MagicMock()
+    stub.GetAppConfig.side_effect = _rpc_error(grpc.StatusCode.UNAVAILABLE)
+    clock = FakeClock()
+    client = _client_with(
+        stub,
+        retry_max_attempts=1,
+        circuit_breaker_failure_threshold=2,
+        circuit_breaker_recovery_seconds=10.0,
+        clock=clock,
+        sleep=lambda _delay: None,
+    )
+
+    for _ in range(2):
+        with pytest.raises(AgentBootstrapError):
+            client.get_app_config("tenant1")
+
+    assert client._circuit_breaker.state is CircuitState.OPEN
+    calls_before = stub.GetAppConfig.call_count
+
+    with pytest.raises(CircuitBreakerOpenError):
+        client.get_app_config("tenant1")
+
+    assert stub.GetAppConfig.call_count == calls_before
+
+
+def test_half_open_closes_after_successful_trial():
+    stub = MagicMock()
+    stub.GetAppConfig.side_effect = _rpc_error(grpc.StatusCode.UNAVAILABLE)
+    clock = FakeClock()
+    client = _client_with(
+        stub,
+        retry_max_attempts=1,
+        circuit_breaker_failure_threshold=1,
+        circuit_breaker_recovery_seconds=10.0,
+        clock=clock,
+        sleep=lambda _delay: None,
+    )
+
+    with pytest.raises(AgentBootstrapError):
+        client.get_app_config("tenant1")
+    assert client._circuit_breaker.state is CircuitState.OPEN
+
+    clock.advance(10.0)
+    stub.GetAppConfig.side_effect = None
+    stub.GetAppConfig.return_value = _app_config()
+
+    config = client.get_app_config("tenant1")
+
+    assert config.db_host == "postgres-tenant"
+    assert client._circuit_breaker.state is CircuitState.CLOSED
+    assert client._circuit_breaker.failure_count == 0
+
+
+def test_half_open_failure_reopens_circuit():
+    stub = MagicMock()
+    stub.GetAppConfig.side_effect = _rpc_error(grpc.StatusCode.UNAVAILABLE)
+    clock = FakeClock()
+    client = _client_with(
+        stub,
+        retry_max_attempts=1,
+        circuit_breaker_failure_threshold=1,
+        circuit_breaker_recovery_seconds=10.0,
+        clock=clock,
+        sleep=lambda _delay: None,
+    )
+
+    with pytest.raises(AgentBootstrapError):
+        client.get_app_config("tenant1")
+
+    clock.advance(10.0)
+    with pytest.raises(AgentBootstrapError):
+        client.get_app_config("tenant1")
+
+    assert client._circuit_breaker.state is CircuitState.OPEN
+    calls_before = stub.GetAppConfig.call_count
+    with pytest.raises(CircuitBreakerOpenError):
+        client.get_app_config("tenant1")
+    assert stub.GetAppConfig.call_count == calls_before
+
+
+def test_retry_policy_reads_env(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GRPC_RETRY_MAX_ATTEMPTS", "4")
+    monkeypatch.setenv("GRPC_RETRY_BASE_DELAY_SECONDS", "0.25")
+    monkeypatch.setenv("GRPC_RETRY_MAX_DELAY_SECONDS", "2.5")
+
+    policy = RetryPolicy.from_env()
+
+    assert policy.max_attempts == 4
+    assert policy.base_delay_seconds == 0.25
+    assert policy.max_delay_seconds == 2.5
+    assert policy.delay_for_attempt(1, rand=lambda: 1.0) == 0.25
+    assert policy.delay_for_attempt(2, rand=lambda: 1.0) == 0.5
+    assert policy.delay_for_attempt(4, rand=lambda: 1.0) == 2.0
+
+
+def test_retry_policy_clamps_delay_to_max(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GRPC_RETRY_MAX_ATTEMPTS", "10")
+    monkeypatch.setenv("GRPC_RETRY_BASE_DELAY_SECONDS", "1")
+    monkeypatch.setenv("GRPC_RETRY_MAX_DELAY_SECONDS", "3")
+
+    policy = RetryPolicy.from_env()
+
+    assert policy.delay_for_attempt(5, rand=lambda: 1.0) == 3.0

@@ -2,10 +2,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.jobs.constants import JobStatus
+from linx_shared.models.user import User
 from sqlalchemy.orm import Session
 
+from identity_api.authorization import ensure_tenant_access
 from identity_api.jobs import get_tenant_job
 from identity_api.schemas import JobErrorResponse, JobStatusResponse
+from identity_api.security import get_current_principal
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Job"])
 
@@ -20,8 +23,10 @@ def get_job_status(
     tenant_id: UUID4,
     job_id: UUID4,
     db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
 ):
     """Retorna o estado atual de um job do tenant informado."""
+    ensure_tenant_access(db, principal, tenant_id)
     job = get_tenant_job(db, tenant_id, job_id)
     if job is None:
         raise HTTPException(

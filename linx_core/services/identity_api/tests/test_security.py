@@ -6,11 +6,14 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
+from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 
 from identity_api.config import settings
 from identity_api.security import (
     ACCESS_TOKEN_AUDIENCE,
+    ADMIN_PERMISSIONS,
     JWT_ISSUER,
     REFRESH_TOKEN_AUDIENCE,
     WS_TICKET_AUDIENCE,
@@ -112,7 +115,32 @@ def test_access_token_has_expected_claims_and_ttl():
     assert claims["type"] == "access"
     assert claims["exp"] - claims["iat"] == 900
     assert "jti" not in claims
-    assert "permissions" not in claims
+    assert claims["permissions"] == ADMIN_PERMISSIONS
+
+
+def test_access_token_member_permissions_come_from_memberships(db_session):
+    user = _user()
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    tenant = Tenant(id=uuid4(), name="Tenant RBAC", description="")
+    db_session.add(tenant)
+    db_session.add(
+        TenantUser(
+            tenant_id=tenant.id,
+            user_id=user.id,
+            is_device_admin=True,
+        )
+    )
+    db_session.commit()
+
+    permissions = _claims(create_access_token(user, db_session))["permissions"]
+
+    assert f"tenant:{tenant.id}:read" in permissions
+    assert f"tenant:{tenant.id}:admin" not in permissions
+    assert f"device:{tenant.id}:create" in permissions
+    assert "device:read" in permissions
+    assert "user:read" not in permissions
 
 
 def test_refresh_token_has_jti_and_ttl():

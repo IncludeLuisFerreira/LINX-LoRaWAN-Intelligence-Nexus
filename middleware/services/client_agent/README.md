@@ -208,12 +208,32 @@ Configuração por variáveis de ambiente:
 | `SAAS_GRPC_HOST`           | `agent_bridge:50051` | Endereço `host:porta` do gRPC do Linx Core. |
 | `GRPC_TIMEOUT_SECONDS`     | `5`             | Timeout (s) das chamadas/checagem gRPC.        |
 | `CONFIG_CACHE_TTL_SECONDS` | `60`            | TTL (s) do cache de `GetAppConfig` por `app_id`. |
+| `GRPC_RETRY_MAX_ATTEMPTS`  | `3`             | Tentativas totais de `GetAppConfig` para códigos transitórios. |
+| `GRPC_RETRY_BASE_DELAY_SECONDS` | `0.5`      | Delay base (s) do backoff exponencial com jitter. |
+| `GRPC_RETRY_MAX_DELAY_SECONDS`  | `8`        | Teto (s) do delay entre tentativas.            |
+| `GRPC_CIRCUIT_BREAKER_FAILURE_THRESHOLD` | `5` | Falhas transitórias consecutivas para abrir o circuito. |
+| `GRPC_CIRCUIT_BREAKER_RECOVERY_SECONDS`  | `30` | Tempo (s) em OPEN antes de liberar uma tentativa HALF_OPEN. |
 | `JWT_PUBLIC_KEY`           | `""`            | Chave pública RS256 do SaaS usada em `/api/v1/agent/me`. Deve corresponder ao `JWT_PRIVATE_KEY` do `identity_api`. Use `\n` para quebras de linha. |
 | `SERVICE_TOKEN`            | `""`            | Segredo de infraestrutura compartilhado com o SaaS, exigido no header `X-Service-Token` de `/health` (#84). Distinto do JWT de usuário; sem ele o health falha fechado com `503`. |
 
 > `SAAS_GRPC_HOST` precisa apontar para um endereço alcançável de dentro do
 > container do middleware. `localhost:50051` só funciona em dev na mesma máquina;
 > em container use o IP privado/DNS do SaaS ou um alias de rede Docker.
+
+### Retry e circuit breaker (#339)
+
+`GetAppConfig` é retentado com backoff exponencial e jitter apenas nos códigos
+transitórios (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`,
+`ABORTED`). `UNAUTHENTICATED`, `PERMISSION_DENIED`, `INVALID_ARGUMENT` e
+`NOT_FOUND` falham na primeira tentativa, pois retentar não resolve.
+
+Após `GRPC_CIRCUIT_BREAKER_FAILURE_THRESHOLD` falhas transitórias consecutivas,
+o circuito abre e as chamadas falham rápido com `CircuitBreakerOpenError`, sem
+tocar a rede. Depois de `GRPC_CIRCUIT_BREAKER_RECOVERY_SECONDS`, o estado vira
+HALF_OPEN e uma única chamada de teste é permitida: sucesso fecha o circuito;
+falha abre novamente. As transições são logadas com estado anterior/novo.
+`check_connectivity()` continua independente do circuito e nunca derruba o app;
+`/health` segue reportando `degraded` enquanto o Linx Core estiver inacessível.
 
 > O `/health` exige `X-Service-Token` (#84) e revalida a conectividade com um
 > cache curto (5 s), retornando `503`/`degraded` enquanto o SaaS estiver

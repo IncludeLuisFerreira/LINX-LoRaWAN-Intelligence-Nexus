@@ -3,11 +3,14 @@ from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
+from linx_shared.models.user import User
 from linx_shared.schemas.device_profile import DeviceProfileResponse
 from sqlalchemy.orm import Session
 
+from identity_api.authorization import ensure_tenant_access
 from identity_api.chirpstack_client import ChirpStackClient
 from identity_api.dependencies import get_chirpstack_client
+from identity_api.security import get_current_principal
 
 router = APIRouter(prefix="/api/v1/device-profile", tags=["device profile"])
 
@@ -21,6 +24,7 @@ def list_device_profiles(
     app_id: UUID4,
     db: Session = Depends(get_db),
     chirpstack_client: ChirpStackClient = Depends(get_chirpstack_client),
+    principal: User | None = Depends(get_current_principal),
 ):
     application = db.get(Application, app_id)
     if not application:
@@ -28,6 +32,7 @@ def list_device_profiles(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
+    ensure_tenant_access(db, principal, application.tenant_id)
 
     try:
         return [
