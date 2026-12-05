@@ -1,16 +1,59 @@
 # Terraform — Cluster K3s (AWS)
 
+Infraestrutura da sandbox LINX em `us-east-2`: VPC com duas subnets públicas,
+um master K3s e `node_count` workers em EC2, IAM de menor privilégio, token no
+SSM Parameter Store, CloudWatch (log group, métricas, alarmes e SNS) e ALB
+opcional. O estado fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10).
+
+> O antigo workflow `.github/workflows/terraform.yml` foi removido. Não há
+> `apply`/`destroy` automatizado: as operações são locais, com credenciais
+> próprias, e o deploy dos manifests é manual (veja
+> [`docs/devops/k3s-aws-ci-cd.md`](../../docs/devops/k3s-aws-ci-cd.md)).
+
+## O que é provisionado
+
+| Camada | Recursos |
+| --- | --- |
+| Rede | VPC `10.0.0.0/16`, subnets públicas `10.0.1.0/24` (us-east-2a) e `10.0.2.0/24` (us-east-2b), IGW, route table e associações. Sem NAT/private subnets. |
+| Computação | 1 master K3s (`t3.small`) + `node_count` workers (`t3.small`), Ubuntu 22.04, IP público, IMDSv2 obrigatório, root EBS gp3 20 GiB criptografado. |
+| K3s | Server com `--secrets-encryption`; token gerado por `random_password`, salvo em `/linx/k3s/token` (SSM `SecureString`) e buscado no first boot via instance profile. |
+| IAM | Role/instance profile `linx-k3s-node` com CloudWatch Logs/Metrics, leitura dos parâmetros SSM do projeto e `kms:Decrypt` na chave `alias/aws/ssm`. Sem chaves de acesso estáticas. |
+| Observabilidade | Log Group `/linx/k3s/containers`, tópico SNS de alarmes, alarmes de CPU/status check/erros de log e, com ALB, 5XX/unhealthy hosts. Sem dashboard. |
+| ALB | Opt-in (`enable_alb = true`), público, em duas AZs, target group `instance` na porta 30080 com health check `GET /health`. HTTP 80 e HTTPS 443 opcional via certificado ACM. |
+| Segredos da app | Parâmetro SSM opcional `/linx/app-secrets` (`SecureString`, env-file) criado só quando `linx_app_secrets_env` é informado. |
+
 ## Backend S3 — bootstrap (uma única vez)
 
-O estado do Terraform fica em S3 com **lock nativo do próprio bucket**
-(`use_lockfile = true`, Terraform >= 1.10). Antes do primeiro `terraform init`,
-crie o bucket versionado:
+O bucket precisa de **versioning**, **criptografia em repouso** e **Public
+Access Block**. O state contém o token K3s e, se usado, o conteúdo de
+`/linx/app-secrets`: trate-o como material sensível.
 
 ```bash
-aws s3api create-bucket --bucket linx-k3s-tfstate --region us-east-2 \
-  --create-bucket-configuration LocationConstraint=us-east-2
-aws s3api put-bucket-versioning --bucket linx-k3s-tfstate \
+AWS_REGION=us-east-2
+BUCKET=linx-k3s-tfstate
+
+aws s3api create-bucket --bucket "$BUCKET" --region "$AWS_REGION" \
+  --create-bucket-configuration LocationConstraint="$AWS_REGION"
+
+aws s3api put-bucket-versioning --bucket "$BUCKET" \
   --versioning-configuration Status=Enabled
+
+# SSE-S3 (AES256), sem custo adicional de KMS.
+aws s3api put-bucket-encryption --bucket "$BUCKET" \
+  --server-side-encryption-configuration \
+  '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+
+aws s3api put-public-access-block --bucket "$BUCKET" \
+  --public-access-block-configuration \
+  'BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true'
+```
+
+Confira:
+
+```bash
+aws s3api get-bucket-versioning --bucket "$BUCKET" --region "$AWS_REGION"
+aws s3api get-bucket-encryption --bucket "$BUCKET" --region "$AWS_REGION"
+aws s3api get-public-access-block --bucket "$BUCKET" --region "$AWS_REGION"
 ```
 
 > O lock via DynamoDB **não é usado**: o `use_lockfile` grava o lock num objeto
@@ -27,215 +70,524 @@ terraform -chdir=infra/terraform init
 terraform -chdir=infra/terraform plan
 ```
 
-## Conta real — teste rápido com state local
+### Migrar um state local antigo (se aplicável)
 
-Para uma demonstração pontual sem criar o bucket S3, use o backend local
-(`-backend=false`) e restrinja SSH/NodePort ao seu IP:
-
-```bash
-aws login --profile linx-dev
-export AWS_PROFILE=linx-dev
-
-MY_IP=$(curl -s https://checkip.amazonaws.com)
-
-ssh-keygen -t ed25519 -f ~/.ssh/linx-k3s-real.pem -N ""
-aws ec2 import-key-pair --key-name linx-k3s-real \
-  --public-key-material fileb://$HOME/.ssh/linx-k3s-real.pem.pub
-
-terraform -chdir=infra/terraform init -backend=false
-terraform -chdir=infra/terraform apply \
-  -var="key_name=linx-k3s-real" \
-  -var="ssh_cidr=${MY_IP}/32"
-```
-
-O state fica em `infra/terraform/terraform.tfstate` (gitignored). Para destruir:
-
-```bash
-terraform -chdir=infra/terraform destroy \
-  -var="key_name=linx-k3s-real" \
-  -var="ssh_cidr=${MY_IP}/32"
-```
-
-> O `ssh_command` de output aponta para `~/.ssh/<key_name>.pem`.
-> A chave pública é importada; a privada fica só na sua máquina.
-
-## Uso local (opcional)
-
-O `init` local usa o mesmo backend S3 do CI, então exige credenciais AWS
-válidas. A autenticação é feita pelo profile `linx-dev` (declarado no
-`provider "aws"` de `main.tf`), obtido com o login no navegador:
-
-```bash
-aws login --region us-east-2 --profile linx-dev   # credenciais válidas por 12h
-terraform -chdir=infra/terraform init
-terraform -chdir=infra/terraform plan
-terraform -chdir=infra/terraform apply -var="key_name=<key-pair>"
-```
-
-O `plan` é seguro; o `apply` local disputa o lock nativo do S3 com o CI — nunca
-rode os dois ao mesmo tempo.
-
-> **Requisito:** provider `hashicorp/aws` `>= 6.0`. A autenticação via
-> `aws login` grava `login_session` no `~/.aws/config`; o provider v5 não
-> resolve esse tipo de credential e falha com `No valid credential sources
-> found`.
-
-## Migração do state local → S3 (uma única vez)
-
-Se o cluster foi criado **antes** do backend S3, o state está apenas em
-`infra/terraform/terraform.tfstate` (local). Migre-o antes do primeiro `apply`
-no CI — com o S3 vazio, o CI não enxergaria os recursos e tentaria criar um
-segundo cluster:
+Se o cluster foi criado **antes** do backend S3 e o state ainda está em
+`infra/terraform/terraform.tfstate`, migre-o com o bucket vazio para o
+Terraform não tentar criar um segundo cluster:
 
 ```bash
 cd infra/terraform
 cp /caminho/do/state/antigo/terraform.tfstate .
-terraform init -migrate-state   # confirme "yes" para copiar o state ao S3
+terraform init -migrate-state   # confirme "yes" para copiar ao S3
 terraform plan                  # esperado: "No changes"
 ```
 
-Se o `init -migrate-state` não oferecer a cópia (diretório sem backend anterior
-registrado), envie o state manualmente:
+Se o `init -migrate-state` não oferecer a cópia, envie manualmente:
 
 ```bash
-cd infra/terraform
 terraform init
 terraform state push terraform.tfstate
 terraform plan
 ```
 
-Depois da migração, a fonte de verdade é o S3. O arquivo local pode ser
-removido. O `plan` deve sair sem mudanças; uma eventual diferença de IP público
-é normal se as instâncias estiverem paradas.
+Depois da migração, a fonte de verdade é o S3 e o arquivo local pode ser
+removido.
 
-## Apply/destroy via GitHub Actions
+## Variáveis
 
-O workflow `.github/workflows/terraform.yml` tem dois jobs:
-
-- **Terraform Plan** (`terraform-plan`): roda em push/PR para `develop` e
-  `main`; faz `init`, `validate` e `plan`, e comenta o plano no PR. Não aplica.
-- **Terraform Apply/Destroy + Deploy** (`orchestration`): roda **somente** em
-  `workflow_dispatch`.
-
-Para disparar pela interface: **Actions → "Terraform CI/CD" → Run workflow**,
-escolha a branch, a `action` (`apply` ou `destroy`) e o `key_name` (EC2 Key Pair,
-default `vockey`). Pela CLI:
+Copie o exemplo e ajuste os valores locais (o `terraform.tfvars` é ignorado
+pelo git):
 
 ```bash
-# apply: cria/atualiza a infraestrutura e faz o deploy dos manifests
-gh workflow run terraform.yml --ref develop -f action=apply -f key_name=vockey
-
-# destroy: remove a infraestrutura provisionada pelo Terraform
-gh workflow run terraform.yml --ref develop -f action=destroy -f key_name=vockey
+cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars
 ```
 
-O que esperar de cada ação:
+| Variável | Default | Observação |
+| --- | --- | --- |
+| `aws_region` | `us-east-2` | Região dos recursos regionais. |
+| `aws_profile` | `linx-dev` | Profile do AWS CLI. |
+| `environment` | `dev` | Usado em tags e nomes (até 12 caracteres). |
+| `key_name` | — | **Obrigatório**: EC2 Key Pair existente. |
+| `ssh_cidr` | — | **Obrigatório**: CIDR /32 do seu IP. `0.0.0.0/0` e `::/0` são rejeitados pela validação. |
+| `node_count` | `2` | Número de workers. |
+| `master_instance_type` | `t3.small` | Tipo do master. Workers usam `t3.small`. |
+| `nodeport_enabled` | `false` | Se `true`, libera 30000-32767 no SG a partir de `ssh_cidr`. |
+| `log_retention_days` | `7` | Retenção do CloudWatch Log Group. |
+| `alert_email` | `""` | Assinatura e-mail do SNS (exige confirmação). |
+| `cpu_alarm_threshold` | `80` | Limite (%) dos alarmes de CPU. |
+| `enable_alb` | `false` | ALB público opt-in (gera custo). |
+| `alb_certificate_arn` | `""` | Certificado ACM para HTTPS; vazio mantém HTTP forward. |
+| `alb_ingress_cidr` | `""` | CIDR de HTTP/HTTPS no ALB; vazio usa `ssh_cidr`. |
+| `linx_app_secrets_parameter_name` | `/linx/app-secrets` | Nome do parâmetro SSM de segredos da app. |
+| `linx_app_secrets_env` | `""` | Conteúdo env-file do parâmetro; sensível; vazio não cria. |
 
-- **apply**: `terraform init` + `terraform apply -auto-approve`; em seguida, via
-  SSH no master, aguarda o `cloud-init` e os nós ficarem `Ready`, cria o Secret
-  `linx-secrets` e aplica os manifests (veja a seção seguinte). Ao final,
-  imprime `kubectl get all -A`.
-- **destroy**: apenas `terraform init` + `terraform destroy -auto-approve`. Os
-  passos de SSH/deploy são ignorados porque o master deixa de existir. O bucket
-  `linx-k3s-tfstate` e a tabela de lock **não** são gerenciados pelo Terraform e
-  permanecem após o destroy.
+Descubra seu IP público:
 
-O `concurrency: terraform` serializa plan e apply/destroy: uma execução por vez,
-sem cancelar a anterior, para proteger o state remoto.
+```bash
+curl -s https://checkip.amazonaws.com
+```
 
-Configuração em **Settings → Secrets and variables → Actions**:
+## Apply e destroy locais
 
-- **Secrets** (aba *Secrets*): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
-  `AWS_SESSION_TOKEN`, `EC2_SSH_KEY` (conteúdo da chave privada `.pem`) e
-  `LINX_SECRETS_ENV` (conteúdo do `linx-secrets.env` real, nunca versionado).
-- **Variável de repositório** (aba *Variables*, **não** é secret):
-  `TF_VAR_KEY_NAME` com o nome da EC2 Key Pair (ex.: `vockey`). O job
-  `terraform-plan` a injeta como `TF_VAR_key_name`; como `variable "key_name"`
-  não tem `default` no `main.tf`, sem essa variável o plan falha em push/PR com
-  o erro `No value for required variable` (variável `key_name` sem default).
+```bash
+aws login --region us-east-2 --profile linx-dev
+export AWS_PROFILE=linx-dev
 
-## Deploy dos manifests
+cd infra/terraform
+terraform init
+terraform plan -var-file=terraform.tfvars
+terraform apply -var-file=terraform.tfvars
+```
 
-O runner do GitHub Actions **não** alcança a API do K3s: a porta 6443 é restrita
-ao CIDR da VPC no security group. Por isso o `kubectl` roda no próprio master
-via SSH (`ubuntu@<master_public_ip>`), sem baixar kubeconfig e sem alterar
-regras de security group.
+> O provider `hashicorp/aws` `~> 6.0` resolve as credenciais gravadas pelo
+> `aws login` no `~/.aws/config`. O provider v5 falha com
+> `No valid credential sources found` nesse fluxo.
 
-Depois do `terraform apply`, o job `orchestration` executa:
+Para destruir (o bucket do state **não** é gerenciado pelo Terraform e
+permanece):
 
-1. Cria o namespace `linx` de forma idempotente.
-2. Cria/atualiza o Secret `linx-secrets` a partir do secret `LINX_SECRETS_ENV`
-   do GitHub, entregue por pipe (`--from-env-file=/dev/stdin`) numa única sessão
-   SSH. O conteúdo nunca é impresso no log.
-3. Aplica os manifests no master: o runner renderiza com
-   `kubectl kustomize infra/kubernetes` e envia por pipe para
-   `kubectl apply -f -` dentro do master. O efeito é o mesmo de rodar
-   `kubectl apply -k infra/kubernetes` na máquina master (fluxo local
-   documentado em [`infra/kubernetes/README.md`](../kubernetes/README.md)).
+```bash
+terraform destroy -var-file=terraform.tfvars
+```
 
-As imagens referenciadas são as tags `:dev` do Docker Hub (base
-`infra/kubernetes`) — informação útil ao depurar `ImagePullBackOff` (tag
-inexistente ou registry inacessível).
+> O state remoto é compartilhado. Não rode dois `apply` ao mesmo tempo: o lock
+> nativo do S3 serializa as operações, mas o segundo comando falha enquanto o
+> primeiro estiver em execução.
 
-O Secret `linx-secrets` é o mesmo conjunto de chaves de
-`infra/kubernetes/linx-secrets.example.env`. Alterou uma credencial? Atualize o
-secret `LINX_SECRETS_ENV` no GitHub e rode o workflow com `action=apply`
-novamente — o passo do Secret é idempotente.
+### Atualização de um cluster já existente
 
-## Diagnóstico
+Esta versão move o token para o SSM, adiciona instance profile, exige IMDSv2 e
+criptografa o volume root. Em um cluster criado pela versão anterior, o `plan`
+vai mostrar **`must be replaced`** para o master e os workers, porque
+`user_data`, `iam_instance_profile` e `root_block_device` mudaram (e
+`user_data_replace_on_change = true`). Isso recria as instâncias e apaga dados
+locais: PVCs `local-path` (incluindo o Postgres do laboratório) e `emptyDir`.
+Faça backup/export do que importa e planeje uma janela, ou trate como
+recriação de ambiente descartável. O bucket/state não é afetado.
 
-Se `terraform init` (local ou no CI) falhar com `403 Forbidden`/`AccessDenied`
-ou `ExpiredToken`, as credenciais do profile `linx-dev` expiraram (a sessão do
-`aws login` dura 12 horas): rode `aws login --region us-east-2 --profile
-linx-dev` novamente. Se o erro citar `AccessDenied` em operações que antes
-funcionavam, verifique o **spend limit** do projeto em AWS Settings > Billing.
-O passo "Diagnóstico — identidade AWS" do job de plan imprime apenas o número da
-conta, útil para confirmar que o CI está na mesma conta do bucket.
-
-Obtenha o IP público do master (com o state remoto configurado):
+## Acesso e verificação
 
 ```bash
 terraform -chdir=infra/terraform output master_public_ip
-terraform -chdir=infra/terraform output -raw ssh_command   # comando SSH pronto
-```
+terraform -chdir=infra/terraform output -raw ssh_command
+terraform -chdir=infra/terraform output worker_private_ips
 
-Acesse o master e verifique o cluster:
-
-```bash
-ssh ubuntu@<master_public_ip>
-# se a chave não estiver no ssh-agent: ssh -i ~/.ssh/vockey.pem ubuntu@<ip>
-
+ssh -i ~/.ssh/<key_name>.pem ubuntu@<master_public_ip>
 kubectl get nodes
 kubectl -n linx get pods
-kubectl -n linx get all
 ```
 
-Valide o `/health` do `identity-api` com `port-forward` **no master** (a API não
-é exposta externamente):
+O output `k3s_token` é sensível. Evite imprimi-lo em terminal compartilhado;
+prefira ler o valor diretamente do SSM quando necessário (veja abaixo).
+
+## SSM: token do K3s
+
+O token do cluster **não fica mais no `user_data`**. O Terraform gera um
+`random_password`, grava em `/linx/k3s/token` como `SecureString` (chave
+AWS-managed `alias/aws/ssm`) e o `user_data` do master/workers (renderizado por
+`templatefile` a partir de `infra/terraform/templates/*.tftpl`, com o shebang na
+coluna 0):
+
+1. instala o AWS CLI v2;
+2. obtém o token com `aws ssm get-parameter --with-decryption` usando o
+   instance profile `linx-k3s-node`;
+3. exporta `K3S_TOKEN` apenas em memória e instala o K3s.
+
+Verifique o parâmetro sem imprimir o valor:
+
+```bash
+aws ssm describe-parameters \
+  --region us-east-2 \
+  --parameter-filters "Key=Name,Values=/linx/k3s/token" \
+  --query 'Parameters[0].{Name:Name,Type:Type,Tier:Tier}'
+# esperado: Type=SecureString, Tier=Standard
+```
+
+No master, confirme que o instance profile consegue ler o parâmetro:
+
+```bash
+aws ssm get-parameter --name /linx/k3s/token --with-decryption \
+  --region us-east-2 --query 'Parameter.Value' --output text >/dev/null && echo OK
+```
+
+> O `user_data` roda com `set -euo pipefail` e sem `-x`, para não vazar o token
+> nos logs do cloud-init. A role só tem `ssm:GetParameter`/`GetParameters` nos
+> parâmetros do projeto (`/linx/k3s/token` e no nome configurado em
+> `linx_app_secrets_parameter_name`).
+
+## Segredos da aplicação (`/linx/app-secrets`)
+
+O parâmetro é **opcional** e usa o formato env-file aceito por
+`kubectl create secret generic --from-env-file`:
+
+```dotenv
+DATABASE_URL=postgresql+psycopg://user:pass@host:5432/db
+POSTGRES_PASSWORD=...
+SERVICE_TOKEN=...
+```
+
+Há dois caminhos:
+
+**A. Popular manualmente (recomendado para segredos reais).** Deixe
+`linx_app_secrets_env` vazio; o Terraform não cria nem sobrescreve o parâmetro,
+mas a role já tem permissão no nome configurado.
+
+```bash
+cp infra/kubernetes/linx-secrets.example.env /tmp/linx-secrets.env
+# edite /tmp/linx-secrets.env; nunca versione esse arquivo
+
+aws ssm put-parameter \
+  --name /linx/app-secrets \
+  --type SecureString \
+  --value "file:///tmp/linx-secrets.env" \
+  --overwrite \
+  --region us-east-2
+
+rm -f /tmp/linx-secrets.env
+```
+
+**B. Bootstrap via Terraform.** Preencha `linx_app_secrets_env` em um
+`terraform.tfvars` local (ignorado pelo git) ou via
+`TF_VAR_linx_app_secrets_env`. O conteúdo fica no state remoto — o bucket do
+backend precisa estar criptografado e com acesso restrito. O limite do tier
+Standard é 4 KiB.
+
+> ⚠️ Se você criou o parâmetro pela opção B e depois esvaziar
+> `linx_app_secrets_env`, o `apply` **destrói** o parâmetro SSM. Para migrar
+> para o modo manual, remova o recurso do state antes
+> (`terraform state rm 'aws_ssm_parameter.app_secrets[0]'`) ou mantenha a
+> variável preenchida.
+
+### Sincronizar no cluster
+
+No master (o AWS CLI v2 já foi instalado pelo `user_data` e o instance profile
+tem permissão no parâmetro):
+
+```bash
+# com o repositório clonado no master
+bash infra/scripts/sync-linx-secrets-from-ssm.sh
+```
+
+Se o repositório não estiver no master, copie apenas o script:
+
+```bash
+scp -i ~/.ssh/<key_name>.pem \
+  infra/scripts/sync-linx-secrets-from-ssm.sh ubuntu@<master_public_ip>:/tmp/
+ssh -i ~/.ssh/<key_name>.pem ubuntu@<master_public_ip> \
+  'bash /tmp/sync-linx-secrets-from-ssm.sh'
+```
+
+O script:
+
+- lê `LINX_APP_SECRETS_PARAMETER` (default `/linx/app-secrets`) e `AWS_REGION`
+  (default `us-east-2`);
+- valida que o parâmetro existe, não está vazio e contém ao menos uma linha
+  `KEY=value`;
+- aplica o Secret `linx-secrets` no namespace `linx` de forma idempotente
+  (`kubectl create ... --dry-run=client -o yaml | kubectl apply -f -`);
+- **não imprime valores** (só nomes de chaves/erros).
+
+Verifique apenas as chaves do Secret, sem valores:
+
+```bash
+kubectl -n linx get secret linx-secrets \
+  -o go-template='{{range $k,$v := .data}}{{$k}}{{"\n"}}{{end}}'
+```
+
+Depois de atualizar o parâmetro, rode o script e reinicie os consumidores para
+garantir o rollout com os valores novos:
+
+```bash
+kubectl -n linx rollout restart \
+  deployment/identity-api deployment/agent-bridge \
+  deployment/jobs-worker deployment/jobs-status-worker
+kubectl -n linx rollout status deployment/identity-api
+```
+
+## K3s secrets encryption
+
+O server sobe com `--secrets-encryption`, que criptografa os Secrets do
+Kubernetes em repouso no etcd. Em um cluster **já existente**, a flag só
+criptografa segredos gravados depois da habilitação: os Secrets antigos
+continuam em texto claro até serem reescritos.
+
+No master, confirme a flag:
+
+```bash
+systemctl cat k3s | grep -- '--secrets-encryption'
+sudo k3s secrets-encrypt status
+```
+
+Para reescrever os Secrets existentes (cluster de laboratório; faça backup e
+não rode às cegas em produção):
+
+```bash
+for ns in $(kubectl get ns -o jsonpath='{.items[*].metadata.name}'); do
+  for s in $(kubectl -n "$ns" get secrets -o jsonpath='{.items[*].metadata.name}'); do
+    kubectl -n "$ns" get secret "$s" -o json |
+      kubectl -n "$ns" replace -f - >/dev/null 2>&1 || true
+  done
+done
+```
+
+Alguns Secrets gerenciados pelo sistema podem ser imutáveis; o `|| true` evita
+abortar o loop. Confirme novamente com `sudo k3s secrets-encrypt status` e
+verifique os pods depois da reescrita.
+
+## IAM, IMDSv2 e EBS
+
+A role `linx-k3s-node` (inline policy de mesmo nome) permite apenas:
+
+- `logs:CreateLogStream`, `logs:PutLogEvents` e `logs:DescribeLogStreams` no
+  Log Group `/linx/k3s/containers` e seus streams;
+- `logs:DescribeLogGroups` em `*` (a API não tem recurso por grupo);
+- `cloudwatch:PutMetricData` em `*` (idem);
+- `ssm:GetParameter`/`ssm:GetParameters` em `/linx/k3s/token` e no parâmetro de
+  segredos configurado;
+- `kms:Decrypt` na chave AWS-managed `alias/aws/ssm`.
+
+Não há access keys: os nós usam o instance profile `linx-k3s-node`. O IMDSv2 é
+obrigatório (`http_tokens = "required"`, hop limit 2) e o volume root é gp3 de
+20 GiB criptografado com a chave AWS-managed `alias/aws/ebs`.
+
+Verificação local:
+
+```bash
+aws iam list-role-policies --role-name linx-k3s-node
+aws iam get-instance-profile --instance-profile-name linx-k3s-node \
+  --query 'InstanceProfile.Roles[0].RoleName'
+
+aws ec2 describe-instances --region us-east-2 \
+  --filters "Name=tag:Project,Values=linx" \
+  --query 'Reservations[].Instances[].{Id:InstanceId,HttpTokens:MetadataOptions.HttpTokens,HttpEndpoint:MetadataOptions.HttpEndpoint}'
+```
+
+No master, prove que o IMDSv2 está ativo e que a role está anexada:
+
+```bash
+TOKEN=$(curl -sX PUT http://169.254.169.254/latest/api/token \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 60')
+curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
+  http://169.254.169.254/latest/meta-data/iam/security-credentials/
+# esperado: linx-k3s-node
+```
+
+> Uma chamada ao IMDS sem o token retorna `401` — é o comportamento esperado
+> com `http_tokens = "required"`.
+
+## CloudWatch e SNS
+
+O Terraform cria:
+
+- Log Group `/linx/k3s/containers` com a retenção de `log_retention_days`;
+- tópico SNS `linx-<environment>-alerts` e subscription de e-mail opcional;
+- filtro de métrica `{ $.level = "ERROR" || $.level = "CRITICAL" }`
+  (namespace `LINX/Logs`, métrica `ErrorCount`) e alarme `>= 5` em 5 minutos
+  com `treat_missing_data = "notBreaching"`;
+- alarmes de CPU `> cpu_alarm_threshold` (período 300s, 2 avaliações) no master
+  e em cada worker;
+- `StatusCheckFailed >= 1` (período 60s, 2 avaliações) no master e em cada
+  worker;
+- com `enable_alb = true`: `HTTPCode_Target_5XX_Count >= 5` em 5 minutos e
+  `UnHealthyHostCount >= 1`.
+
+Todos os alarmes publicam no SNS. A subscription por e-mail só passa a
+entregar depois da confirmação no e-mail enviado pela AWS.
+
+> **Limitação importante:** o Terraform cria o Log Group, o filtro e as
+> permissões de log, mas **não instala um agente de log** (Fluent Bit/CloudWatch
+> agent) nos nós. Sem esse agente, nenhum log chega ao grupo e o alarme de
+> `ErrorCount` permanece em `notBreaching` (sem dados). O grupo e a role já
+> estão prontos para receber esse agente em uma próxima issue. O filtro também
+> assume logs em JSON com o campo `level`; se o agente enviar texto puro,
+> ajuste o padrão do filtro.
+
+Verificação:
+
+```bash
+aws logs describe-log-groups --region us-east-2 \
+  --log-group-name-prefix /linx/k3s/containers
+
+aws logs describe-metric-filters --region us-east-2 \
+  --log-group-name /linx/k3s/containers
+
+aws cloudwatch describe-alarms --region us-east-2 \
+  --alarm-name-prefix "linx-dev-" \
+  --query 'MetricAlarms[].{Name:AlarmName,State:StateValue,Metric:MetricName,Threshold:Threshold}'
+
+aws sns list-subscriptions-by-topic \
+  --topic-arn "$(terraform -chdir=infra/terraform output -raw sns_alerts_topic_arn)" \
+  --region us-east-2
+```
+
+## ALB opt-in (custo)
+
+O ALB é opcional e **não** é criado com os defaults. Para habilitar:
+
+```hcl
+enable_alb          = true
+alb_certificate_arn = "arn:aws:acm:us-east-2:<account>:certificate/<id>" # opcional
+alb_ingress_cidr    = "" # vazio usa ssh_cidr
+```
+
+Pré-requisitos:
+
+1. aplicar o overlay NodePort que expõe o `identity-api` na porta 30080:
+
+   ```bash
+   kubectl apply -k infra/kubernetes/overlays/nodeport
+   ```
+
+2. para HTTPS, ter um certificado ACM **na mesma região** (`us-east-2`),
+   validado por DNS ou e-mail. Sem certificado, o listener HTTP 80 faz
+   `forward` direto para o target group;
+3. liberar o CIDR de origem em `alb_ingress_cidr` ou aceitar o fallback
+   `ssh_cidr`.
+
+Comportamento:
+
+- target group `instance` na porta 30080, health check `GET /health`,
+  matcher `200`, intervalo 30s, timeout 5s;
+- attachments no master **e** em todos os workers (o K3s server é
+  schedulable por padrão, então o `identity-api` pode ser agendado no master);
+- HTTP 80 → forward (sem certificado) ou redirect 301 para HTTPS 443 (com
+  certificado);
+- HTTPS 443 com `ELBSecurityPolicy-TLS13-1-2-2021-06`;
+- SG próprio do ALB e regra ALB → nós na 30080 (independente de
+  `nodeport_enabled`; o ALB não usa a faixa pública de NodePort);
+- alarmes de 5XX e unhealthy hosts.
+
+Verificação:
+
+```bash
+terraform -chdir=infra/terraform output -raw alb_dns_name
+terraform -chdir=infra/terraform output alb_https_enabled
+
+curl -i "http://$(terraform -chdir=infra/terraform output -raw alb_dns_name)/health"
+# com certificado: use https:// e espere o redirect 301 no HTTP
+```
+
+> **Custo:** o ALB cobra por hora (~US$ 0,0225/h em us-east-2, ~US$ 16/mês) e
+> por LCU. Para um orçamento de estudante, mantenha `enable_alb = false` e use
+> `kubectl port-forward`/SSH no master. O certificado público no ACM é gratuito.
+>
+> O ALB cobre apenas o `identity-api` via NodePort 30080. Ele **não** expõe o
+> frontend, o `agent-bridge` gRPC nem um ingress controller.
+
+## Deploy dos manifests (manual)
+
+A API do K3s (6443) é restrita à VPC, então não dá para rodar `kubectl` direto
+da sua máquina. Rode no master via SSH ou renderize localmente e envie por
+pipe:
+
+```bash
+# opção 1: repositório clonado no master
+ssh -i ~/.ssh/<key_name>.pem ubuntu@<master_public_ip>
+kubectl apply -f infra/kubernetes/base/namespace.yaml
+bash infra/scripts/sync-linx-secrets-from-ssm.sh
+kubectl apply -k infra/kubernetes
+
+# opção 2: renderizar localmente e aplicar via SSH
+kubectl kustomize infra/kubernetes |
+  ssh -i ~/.ssh/<key_name>.pem ubuntu@<master_public_ip> 'kubectl apply -f -'
+```
+
+As imagens padrão são as tags `:dev` do Docker Hub. Detalhes de Namespace,
+Secrets, mTLS e overlays estão em
+[`infra/kubernetes/README.md`](../kubernetes/README.md).
+
+## Limitações e trade-offs
+
+- **Workloads em uma única AZ:** master e workers ficam na subnet de
+  `us-east-2a`. A subnet de `us-east-2b` existe só para o ALB (que exige duas
+  AZs). Não há spread multi-AZ dos pods.
+- **Sem NAT/private subnets:** os nós ficam em subnet pública e usam o IGW para
+  egress. Economiza ~US$ 32/mês de NAT, mas expõe os nós à internet (o SG
+  restringe as portas de entrada). Produção pediria subnets privadas + NAT ou
+  VPC endpoints.
+- **Sem ASG:** as instâncias são `aws_instance` fixas. Se um nó morrer, ele não
+  é recriado automaticamente; o master é ponto único de falha do control plane.
+- **Sem RDS Multi-AZ:** o Postgres do laboratório é um PVC no k3s, não um banco
+  gerenciado. Backup/HA de banco não fazem parte deste Terraform.
+- **Sem agente de log:** o Log Group e as permissões existem, mas os logs de
+  containers não são enviados até instalar Fluent Bit/CloudWatch agent. O
+  alarme de erros fica sem dados (`notBreaching`).
+- **ALB opt-in e limitado:** cobre somente `identity-api`/`/health` na 30080;
+  não cobre frontend, gRPC (`agent-bridge`) nem WAF/Shield. Gera custo fixo.
+- **NodePort desligado por padrão:** com `nodeport_enabled = false`, a faixa
+  30000-32767 não é acessível pela internet; use SSH/port-forward ou o ALB.
+- **Estado contém segredos:** token K3s e, se usado, o env-file de segredos
+  ficam no state. Versioning + SSE + Public Access Block no bucket são
+  obrigatórios; restrinja quem lê o bucket e o state.
+- **SSM tier Standard:** limite de 4 KiB para o parâmetro de segredos. Acima
+  disso seria necessário usar Secrets Manager ou dividir o env-file.
+- **Sem SSM Session Manager:** o acesso é por SSH com key pair; a role não tem
+  `ssm:StartSession`. Mantenha `ssh_cidr` restrito ao seu IP.
+- **KMS AWS-managed:** usa `alias/aws/ssm` e `alias/aws/ebs`; não há CMK com
+  rotação/grants customizados. KMS customer-managed é opcional e fora do
+  default por custo.
+
+## Diagnóstico
+
+Se `terraform init` falhar com `403 Forbidden`/`AccessDenied` ou `ExpiredToken`,
+as credenciais do profile `linx-dev` expiraram (a sessão do `aws login` dura 12
+horas):
+
+```bash
+aws login --region us-east-2 --profile linx-dev
+```
+
+Se o erro citar `AccessDenied` em operações que antes funcionavam, verifique o
+**spend limit** do projeto em AWS Settings > Billing.
+
+IP público e SSH do master:
+
+```bash
+terraform -chdir=infra/terraform output master_public_ip
+terraform -chdir=infra/terraform output -raw ssh_command
+```
+
+No master:
+
+```bash
+kubectl get nodes
+kubectl -n linx get pods -o wide
+kubectl -n linx get events --sort-by=.lastTimestamp | tail -20
+
+# se o K3s não subiu no first boot (token SSM/IAM/cloud-init)
+sudo cloud-init status --long
+sudo tail -100 /var/log/cloud-init-output.log
+```
+
+Health do `identity-api` sem exposição externa:
 
 ```bash
 kubectl -n linx port-forward svc/identity-api 8000:8000 &
 curl -s http://localhost:8000/health   # {"status":"ok","db":true}
 ```
 
-Saudável: `{"status":"ok","db":true}`. Degradada —
-`{"status":"degraded","db":false}` — indica problema no Secret `linx-secrets`
-ou no acesso ao banco.
+Sintomas comuns:
 
-`kubectl port-forward` também pode ser aberto a partir da sua máquina com um
-túnel SSH, útil quando você não quer manter sessão interativa no master:
+| Sintoma | Causa provável |
+| --- | --- |
+| `ImagePullBackOff` | Docker Hub inacessível ou tag `:dev` inexistente. |
+| `CrashLoopBackOff` com variável obrigatória | Secret `linx-secrets` ausente/desatualizado; rode o sync do SSM. |
+| `Pending` | Recursos insuficientes nos nós (`t3.small`). |
+| Nó não registra no cluster | Token SSM inacessível (IAM/KMS), master ainda subindo ou SG 6443. |
+| ALB 503 | Overlay `nodeport` não aplicado, health check `/health` falhando ou SG ALB → 30080. |
+| `aws ssm get-parameter` falha no nó | Instance profile ausente, parâmetro em outro nome ou propagação de IAM (aguarde e tente de novo). |
 
-```bash
-# 1. na sua máquina: abre o túnel e mantém a sessão SSH
-ssh -L 8000:localhost:8000 ubuntu@<master_public_ip>
+## Outputs
 
-# 2. nessa sessão (no master): sobe o port-forward em background
-kubectl -n linx port-forward svc/identity-api 8000:8000 &
-
-# 3. em outro terminal local:
-curl -s http://localhost:8000/health
-```
-
-Sintomas comuns: pods em `ImagePullBackOff` (registry/Docker Hub inacessível ou
-tag inexistente), `CrashLoopBackOff` com erro de variável obrigatória (Secret
-`linx-secrets` ausente/desatualizado) e `Pending` por falta de recursos nos nós.
+| Output | Conteúdo |
+| --- | --- |
+| `master_public_ip` | IP público do master. |
+| `ssh_command` | Comando SSH pronto (usa `~/.ssh/<key_name>.pem`). |
+| `worker_private_ips` | IPs privados dos workers. |
+| `k3s_token` | Token do cluster (sensível). |
+| `ssm_k3s_token_name` | Nome do parâmetro SSM do token. |
+| `cloudwatch_log_group_name` | Nome do Log Group. |
+| `sns_alerts_topic_arn` | ARN do tópico SNS de alarmes. |
+| `alb_dns_name` | DNS do ALB (null com `enable_alb = false`). |
+| `alb_https_enabled` | `true` se ALB + certificado ACM estão configurados. |

@@ -1,0 +1,55 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+# AWS CLI v2 para buscar o token no SSM via instance profile.
+# O token nunca fica embutido no user_data.
+if [ ! -x /usr/local/bin/aws ]; then
+  apt-get update -y
+  apt-get install -y curl unzip ca-certificates
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+  unzip -q /tmp/awscliv2.zip -d /tmp
+  /tmp/aws/install
+  rm -rf /tmp/aws /tmp/awscliv2.zip
+fi
+
+K3S_TOKEN=""
+for i in $(seq 1 30); do
+  K3S_TOKEN="$(/usr/local/bin/aws ssm get-parameter \
+    --name "${k3s_token_parameter}" \
+    --with-decryption \
+    --region "${aws_region}" \
+    --query 'Parameter.Value' \
+    --output text 2>/dev/null || true)"
+  if [ -n "$K3S_TOKEN" ] && [ "$K3S_TOKEN" != "None" ]; then
+    break
+  fi
+  sleep 5
+done
+
+if [ -z "$K3S_TOKEN" ] || [ "$K3S_TOKEN" = "None" ]; then
+  echo "Falha ao obter o token K3s em ${k3s_token_parameter}" >&2
+  exit 1
+fi
+
+export K3S_TOKEN
+
+# --secrets-encryption criptografa Secrets do Kubernetes em repouso.
+curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --secrets-encryption" sh -s -
+
+# Expõe o kubeconfig para uso local.
+mkdir -p /home/ubuntu/.kube
+for i in $(seq 1 60); do
+  if [ -f /etc/rancher/k3s/k3s.yaml ] && systemctl is-active --quiet k3s; then
+    break
+  fi
+  sleep 2
+done
+
+if [ ! -f /etc/rancher/k3s/k3s.yaml ]; then
+  echo "K3s kubeconfig não encontrado após 120s" >&2
+  exit 1
+fi
+
+cp /etc/rancher/k3s/k3s.yaml /home/ubuntu/.kube/config
+chown ubuntu:ubuntu /home/ubuntu/.kube/config

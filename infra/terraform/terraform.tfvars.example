@@ -1,0 +1,40 @@
+# Exemplo de valores NÃO sensíveis para o Terraform (issue #339).
+#
+# Copie para terraform.tfvars (ignorado pelo git) e ajuste:
+#   cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars
+#
+# NUNCA coloque segredos aqui. O token K3s é gerado pelo Terraform e o
+# parâmetro /linx/app-secrets deve ser populado via SSM (ver README).
+
+aws_region  = "us-east-2"
+aws_profile = "linx-dev"
+environment = "dev"
+
+# Nome do EC2 Key Pair já importado na conta (ex.: vockey no AWS Academy).
+key_name = "vockey"
+
+# OBRIGATÓRIO: restrinja ao seu IP público /32. O value abaixo é apenas um
+# exemplo (faixa de documentação); 0.0.0.0/0 e ::/0 são rejeitados.
+#   curl -s https://checkip.amazonaws.com
+ssh_cidr = "203.0.113.10/32"
+
+node_count           = 2
+master_instance_type = "t3.small"
+
+# NodePort público desligado por padrão. Ligue apenas para testes locais.
+nodeport_enabled = false
+
+# ALB opt-in (gera custo). Requer o overlay nodeport aplicado no cluster.
+enable_alb          = false
+alb_certificate_arn = "" # ARN de certificado ACM para habilitar HTTPS 443
+alb_ingress_cidr    = "" # vazio usa ssh_cidr como fallback
+
+# Observabilidade.
+log_retention_days  = 7
+alert_email         = "" # preencha para assinar o SNS (confirme o e-mail)
+cpu_alarm_threshold = 80
+
+# Nome do parâmetro SSM opcional com os segredos da aplicação (env-file).
+# Deixe linx_app_secrets_env vazio e popule o parâmetro manualmente via AWS CLI
+# para não manter segredos no tfvars/state.
+linx_app_secrets_parameter_name = "/linx/app-secrets"
