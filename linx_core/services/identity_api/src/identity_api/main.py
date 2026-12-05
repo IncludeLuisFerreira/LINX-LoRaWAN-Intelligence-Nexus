@@ -3,6 +3,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
 from linx_shared.db.base import get_db
+from linx_shared.logging import (
+    configure_logging,
+    install_request_id_middleware,
+)
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
@@ -53,6 +57,7 @@ def create_app() -> FastAPI:
     `/api/v1/user` exige admin. `/health` permanece público para os
     healthchecks internos.
     """
+    configure_logging("identity-api", fallback_to_text=True)
     expose_docs = identity_settings.environment != "production"
 
     application = FastAPI(
@@ -62,6 +67,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if expose_docs else None,
         openapi_url="/openapi.json" if expose_docs else None,
     )
+    install_request_id_middleware(application)
     application.state.limiter = limiter
     application.add_exception_handler(
         RateLimitExceeded,

@@ -667,7 +667,7 @@ resource "aws_cloudwatch_metric_alarm" "worker_status_check" {
 
 resource "aws_cloudwatch_metric_alarm" "log_errors" {
   alarm_name          = "${local.name_prefix}-log-errors"
-  alarm_description   = "5 ou mais logs ERROR/CRITICAL em 5 minutos (requer agente de log enviando ao CloudWatch)."
+  alarm_description   = "5 ou mais logs ERROR/CRITICAL em 5 minutos (Fluent Bit envia ao CloudWatch)."
   namespace           = "LINX/Logs"
   metric_name         = "ErrorCount"
   statistic           = "Sum"

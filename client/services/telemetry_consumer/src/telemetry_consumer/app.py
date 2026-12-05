@@ -4,6 +4,10 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response, status
+from linx_shared.logging import (
+    configure_logging,
+    install_request_id_middleware,
+)
 
 from telemetry_consumer.broadcaster import Broadcaster
 from telemetry_consumer.config import ConsumerSettings
@@ -31,6 +35,7 @@ def create_app(
     consumer_factory: Callable[..., Any] = RabbitConsumer,
     db_probe: Callable[..., Awaitable[bool]] = probe_db,
 ) -> FastAPI:
+    configure_logging("telemetry-consumer", fallback_to_text=True)
     app_settings = settings or ConsumerSettings()
 
     @asynccontextmanager
@@ -126,6 +131,7 @@ def create_app(
                 logger.info("Pool TimescaleDB encerrado.")
 
     app = FastAPI(lifespan=lifespan)
+    install_request_id_middleware(app)
     app.state.settings = app_settings
 
     @app.get("/health")

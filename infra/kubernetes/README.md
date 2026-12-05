@@ -375,6 +375,73 @@ kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern '*identity_api*'
 # as chaves reais começam com LIMITS:LIMITER/identity_api/...
 ```
 
+## Logs no CloudWatch
+
+O DaemonSet `fluent-bit` (`base/fluent-bit.yaml`) envia os logs de todos os
+containers para o Log Group `/linx/k3s/containers` no CloudWatch. Ele entra no
+`kubectl apply -k infra/kubernetes` junto com os demais workloads.
+
+- **Input:** tail de `/var/log/containers/*.log` (hostPath `/var/log` somente
+  leitura), parser CRI e tag `kube.*`.
+- **Parser JSON:** o filtro `parser` lê o campo `log` com o parser `json`, então
+  o `level` dos logs estruturados fica no topo do evento. Os serviços usam
+  `LOG_FORMAT=json`/`LOG_LEVEL=INFO` do ConfigMap `linx-config`.
+- **Output:** plugin `cloudwatch_logs`, região `us-east-2`, stream
+  `<nome-do-nó>-...`, `auto_create_group false` (o Log Group é criado pelo
+  Terraform).
+- **Credenciais:** instance profile `linx-k3s-node` via IMDSv2. O pod não monta
+  token de ServiceAccount (`automountServiceAccountToken: false`) e não acessa
+  a API do Kubernetes.
+- **Agendamento:** toleration `operator: Exists` faz o agente rodar também no
+  master. O DB local fica em `/var/lib/fluent-bit` (hostPath
+  `DirectoryOrCreate`).
+
+O Terraform (Fase 2) cria o Log Group com retenção de 7 dias, o filtro de
+métrica `{ $.level = "ERROR" || $.level = "CRITICAL" }`, a métrica
+`LINX/Logs/ErrorCount`, o SNS e os alarmes. O manifesto do Fluent Bit não cria
+nenhum desses recursos.
+
+Verificação:
+
+```bash
+kubectl -n linx get ds fluent-bit
+kubectl -n linx get pods -l app.kubernetes.io/name=fluent-bit -o wide
+kubectl -n linx logs ds/fluent-bit --tail=50
+
+aws logs describe-log-streams --region us-east-2 \
+  --log-group-name /linx/k3s/containers \
+  --order-by LastEventTime --descending --max-items 5
+
+aws logs tail /linx/k3s/containers --follow --region us-east-2
+```
+
+Teste rápido: rode um pod que emite um JSON `ERROR` e procure o `service` no
+Log Group (o alarme só dispara com 5 erros em 5 minutos):
+
+```bash
+kubectl -n linx run cloudwatch-log-test --rm -it --restart=Never \
+  --image=busybox:1.36 -- \
+  sh -c 'echo "{\"level\":\"ERROR\",\"service\":\"log-test\",\"message\":\"teste\"}"'
+
+aws logs filter-log-events --region us-east-2 \
+  --log-group-name /linx/k3s/containers \
+  --filter-pattern '{ $.service = "log-test" }' \
+  --query 'events[].message' --output text
+```
+
+Troubleshooting:
+
+| Sintoma | Causa provável |
+| --- | --- |
+| Log Group inexistente | `terraform apply` não rodou ou o nome não é `/linx/k3s/containers`. |
+| Sem streams | DaemonSet sem pods prontos, imagem não puxou ou ConfigMap não montou. |
+| `AccessDenied` no log do Fluent Bit | Instance profile/IMDSv2 ausente no nó; valide a role `linx-k3s-node`. |
+| `level` não aparece | App sem `LOG_FORMAT=json` ou parser `json` com problema; veja `parsers.conf`. |
+| `CrashLoopBackOff` | Erro de sintaxe no `fluent-bit.conf`/`parsers.conf` ou hostPath inacessível. |
+
+Detalhes de comandos, filtros, alarmes e SNS em
+[`docs/devops/cloudwatch.md`](../../docs/devops/cloudwatch.md).
+
 ## Apply e overlays
 
 Caminho padrão (Docker Hub):

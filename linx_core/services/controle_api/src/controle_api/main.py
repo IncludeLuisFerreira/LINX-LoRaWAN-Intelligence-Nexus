@@ -3,6 +3,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
 from linx_shared.db.base import get_db
+from linx_shared.logging import (
+    configure_logging,
+    install_request_id_middleware,
+)
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -29,6 +33,7 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
+    configure_logging("controle-api", fallback_to_text=True)
     expose_docs = settings.environment != "production"
     application = FastAPI(
         title="LINX Control Plane API",
@@ -37,6 +42,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if expose_docs else None,
         openapi_url="/openapi.json" if expose_docs else None,
     )
+    install_request_id_middleware(application)
 
     @application.get("/health")
     def health(response: Response, db: Session = Depends(get_db)) -> dict:

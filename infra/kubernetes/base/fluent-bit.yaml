@@ -1,0 +1,134 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fluent-bit-config
+  namespace: linx
+  labels:
+    app.kubernetes.io/name: fluent-bit
+data:
+  fluent-bit.conf: |
+    [SERVICE]
+        Flush                     5
+        Grace                     5
+        Daemon                    Off
+        Log_Level                 info
+        Parsers_File              parsers.conf
+        storage.path              /var/lib/fluent-bit
+        storage.sync              normal
+        storage.checksum          off
+        storage.backlog.mem_limit 5M
+
+    [INPUT]
+        Name              tail
+        Path              /var/log/containers/*.log
+        Parser            cri
+        Tag               kube.*
+        DB                /var/lib/fluent-bit/tail.db
+        DB.locking        true
+        Mem_Buf_Limit     50MB
+        Skip_Long_Lines   On
+        Refresh_Interval  10
+        Rotate_Wait       30
+
+    # Extrai o JSON emitido pelos serviços (LOG_FORMAT=json) para que o campo
+    # `level` fique no topo do evento — é o que o filtro de métrica do
+    # CloudWatch ({ $.level = "ERROR" || $.level = "CRITICAL" }) avalia.
+    # Linhas que não forem JSON são mantidas como vieram.
+    [FILTER]
+        Name          parser
+        Match         kube.*
+        Key_Name      log
+        Parser        json
+        Reserve_Data  On
+
+    [OUTPUT]
+        Name               cloudwatch_logs
+        Match              kube.*
+        region             ${AWS_REGION}
+        log_group_name     ${LOG_GROUP_NAME}
+        log_stream_prefix  ${NODE_NAME}-
+        auto_create_group  false
+
+  parsers.conf: |
+    [PARSER]
+        Name        cri
+        Format      regex
+        Regex       ^(?<time>[^ ]+) (?<stream>stdout|stderr) (?<logtag>[^ ]*) (?<log>.*)$
+        Time_Key    time
+        Time_Format %Y-%m-%dT%H:%M:%S.%L%z
+
+    [PARSER]
+        Name        json
+        Format      json
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fluent-bit
+  namespace: linx
+  labels:
+    app.kubernetes.io/name: fluent-bit
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: fluent-bit
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: fluent-bit
+    spec:
+      # O agente lê arquivos do host e envia via API do CloudWatch; não
+      # precisa falar com a API do Kubernetes.
+      automountServiceAccountToken: false
+      tolerations:
+        # Roda também no master (taint do control plane do k3s).
+        - operator: Exists
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: fluent-bit
+          image: amazon/aws-for-fluent-bit:stable
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AWS_REGION
+              value: us-east-2
+            - name: LOG_GROUP_NAME
+              value: /linx/k3s/containers
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: varlog
+              mountPath: /var/log
+              readOnly: true
+            - name: config
+              mountPath: /fluent-bit/etc
+              readOnly: true
+            - name: db
+              mountPath: /var/lib/fluent-bit
+      volumes:
+        - name: varlog
+          hostPath:
+            path: /var/log
+            type: Directory
+        - name: config
+          configMap:
+            name: fluent-bit-config
+            items:
+              - key: fluent-bit.conf
+                path: fluent-bit.conf
+              - key: parsers.conf
+                path: parsers.conf
+        - name: db
+          hostPath:
+            path: /var/lib/fluent-bit
+            type: DirectoryOrCreate

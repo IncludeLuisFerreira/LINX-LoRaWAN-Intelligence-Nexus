@@ -6,6 +6,8 @@ import signal
 import sys
 import threading
 
+from linx_shared.logging import configure_logging
+
 from routing.backoff import total_backoff_seconds
 from routing.config import settings
 from routing.consumer import MqttConsumer
@@ -137,10 +139,7 @@ class IngestService:
 
 
 def main() -> None:  # pragma: no cover
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging("routing", fallback_to_text=True)
     service = IngestService()
 
     def _shutdown(signum, frame):

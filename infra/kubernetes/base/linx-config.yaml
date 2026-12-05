@@ -7,6 +7,10 @@ data:
   GRPC_HOST: "0.0.0.0"
   GRPC_PORT: "50051"
   ENVIRONMENT: "production"
+  # Logs estruturados em JSON (linx_shared.logging) para o filtro de métrica
+  # do CloudWatch ({ $.level = "ERROR" ... }) e para o Fluent Bit.
+  LOG_FORMAT: "json"
+  LOG_LEVEL: "INFO"
   RABBITMQ_VHOST: "/"
   # RabbitMQ no cluster é pendência futura; valor informativo, não bloqueia os
   # pods desta issue (identity_api só usa o management client em operações de

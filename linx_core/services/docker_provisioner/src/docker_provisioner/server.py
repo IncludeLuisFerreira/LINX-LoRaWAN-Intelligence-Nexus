@@ -11,6 +11,7 @@ from linx_shared.grpc import (
     linx_docker_provisioner_pb2,
     linx_docker_provisioner_pb2_grpc,
 )
+from linx_shared.logging import configure_logging
 
 from docker_provisioner.config import settings
 from docker_provisioner.docker_service import (
@@ -258,6 +259,7 @@ def create_server(
 
 def serve() -> None:
     """Valida o token, inicia o servidor e aguarda terminação."""
+    configure_logging("docker-provisioner", fallback_to_text=True)
     ensure_service_token()
     server = create_server()
     server.start()

@@ -31,8 +31,8 @@ services:
 
   telemetry_consumer:
     build:
-      context: ../../../client/services/telemetry_consumer
-      dockerfile: Dockerfile
+      context: ../../..
+      dockerfile: client/services/telemetry_consumer/Dockerfile
     restart: unless-stopped
     environment:
       - APP_ID=${APP_ID}

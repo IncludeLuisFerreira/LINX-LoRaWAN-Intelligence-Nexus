@@ -5,11 +5,11 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir poetry==2.4.1
 
-COPY pyproject.toml poetry.lock ./
-COPY src ./src
+COPY client/services/telemetry_consumer ./client/services/telemetry_consumer
+COPY linx_core/shared ./linx_core/shared
 
-RUN poetry config virtualenvs.in-project true \
-    && poetry install --without dev --no-interaction --no-ansi
+RUN poetry -C client/services/telemetry_consumer config virtualenvs.in-project true \
+    && poetry -C client/services/telemetry_consumer install --without dev --no-interaction --no-ansi
 
 # --- STAGE 2: Runtime ---
 FROM python:3.12-slim AS runtime
@@ -18,11 +18,11 @@ WORKDIR /app
 
 RUN adduser --disabled-password --gecos "" appuser
 
-COPY --from=builder /app/.venv ./.venv
-COPY --from=builder /app/src ./src
+COPY --from=builder /app/client/services/telemetry_consumer ./client/services/telemetry_consumer
+COPY --from=builder /app/linx_core/shared ./linx_core/shared
 
-ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH=/app/src
+ENV PATH="/app/client/services/telemetry_consumer/.venv/bin:$PATH" \
+    PYTHONPATH=/app/client/services/telemetry_consumer/src:/app/linx_core/shared/src
 
 RUN chown -R appuser:appuser /app
 

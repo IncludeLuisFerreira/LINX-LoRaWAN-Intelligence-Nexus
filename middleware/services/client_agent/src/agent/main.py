@@ -4,6 +4,10 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Request, Response, status
+from linx_shared.logging import (
+    configure_logging,
+    install_request_id_middleware,
+)
 
 from agent.auth import get_current_user
 from agent.config import AgentSettings
@@ -52,6 +56,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="LINX Client Agent API", lifespan=lifespan)
+configure_logging("client-agent", fallback_to_text=True)
+install_request_id_middleware(app)
 
 
 async def _is_saas_connected(fastapi_app: FastAPI) -> bool:

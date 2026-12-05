@@ -18,7 +18,7 @@ opcional. O estado fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10
 | Computação | 1 master K3s (`t3.small`) + `node_count` workers (`t3.small`), Ubuntu 22.04, IP público, IMDSv2 obrigatório, root EBS gp3 20 GiB criptografado. |
 | K3s | Server com `--secrets-encryption`; token gerado por `random_password`, salvo em `/linx/k3s/token` (SSM `SecureString`) e buscado no first boot via instance profile. |
 | IAM | Role/instance profile `linx-k3s-node` com CloudWatch Logs/Metrics, leitura dos parâmetros SSM do projeto e `kms:Decrypt` na chave `alias/aws/ssm`. Sem chaves de acesso estáticas. |
-| Observabilidade | Log Group `/linx/k3s/containers`, tópico SNS de alarmes, alarmes de CPU/status check/erros de log e, com ALB, 5XX/unhealthy hosts. Sem dashboard. |
+| Observabilidade | Log Group `/linx/k3s/containers`, tópico SNS de alarmes, alarmes de CPU/status check/erros de log e, com ALB, 5XX/unhealthy hosts. O Fluent Bit que envia os logs é um DaemonSet em `infra/kubernetes/base/fluent-bit.yaml`, aplicado junto com os manifests. Sem dashboard. |
 | ALB | Opt-in (`enable_alb = true`), público, em duas AZs, target group `instance` na porta 30080 com health check `GET /health`. HTTP 80 e HTTPS 443 opcional via certificado ACM. |
 | Segredos da app | Parâmetro SSM opcional `/linx/app-secrets` (`SecureString`, env-file) criado só quando `linx_app_secrets_env` é informado. |
 
@@ -395,19 +395,26 @@ O Terraform cria:
 Todos os alarmes publicam no SNS. A subscription por e-mail só passa a
 entregar depois da confirmação no e-mail enviado pela AWS.
 
-> **Limitação importante:** o Terraform cria o Log Group, o filtro e as
-> permissões de log, mas **não instala um agente de log** (Fluent Bit/CloudWatch
-> agent) nos nós. Sem esse agente, nenhum log chega ao grupo e o alarme de
-> `ErrorCount` permanece em `notBreaching` (sem dados). O grupo e a role já
-> estão prontos para receber esse agente em uma próxima issue. O filtro também
-> assume logs em JSON com o campo `level`; se o agente enviar texto puro,
-> ajuste o padrão do filtro.
+> **Ordem de instalação:** o Terraform cria o Log Group, o filtro, a role e os
+> alarmes, mas **não instala o agente de log**. O Fluent Bit é um DaemonSet
+> (`infra/kubernetes/base/fluent-bit.yaml`) incluído no kustomize base: rode
+> `kubectl apply -k infra/kubernetes` depois do `terraform apply`. O pod usa o
+> instance profile `linx-k3s-node` via IMDSv2 e envia os logs para
+> `/linx/k3s/containers`; o filtro espera JSON com `level` no topo, formato
+> ativado por `LOG_FORMAT=json` no ConfigMap `linx-config`. Detalhes e
+> troubleshooting em [`docs/devops/cloudwatch.md`](../../docs/devops/cloudwatch.md).
 
-Verificação:
+Verificação do agente e do envio:
 
 ```bash
+# DaemonSet do agente (aplicado com os manifestos, não pelo Terraform)
+kubectl -n linx get ds fluent-bit
+kubectl -n linx get pods -l app.kubernetes.io/name=fluent-bit -o wide
+
 aws logs describe-log-groups --region us-east-2 \
   --log-group-name-prefix /linx/k3s/containers
+
+aws logs tail /linx/k3s/containers --follow --region us-east-2
 
 aws logs describe-metric-filters --region us-east-2 \
   --log-group-name /linx/k3s/containers
@@ -510,9 +517,10 @@ Secrets, mTLS e overlays estão em
   é recriado automaticamente; o master é ponto único de falha do control plane.
 - **Sem RDS Multi-AZ:** o Postgres do laboratório é um PVC no k3s, não um banco
   gerenciado. Backup/HA de banco não fazem parte deste Terraform.
-- **Sem agente de log:** o Log Group e as permissões existem, mas os logs de
-  containers não são enviados até instalar Fluent Bit/CloudWatch agent. O
-  alarme de erros fica sem dados (`notBreaching`).
+- **Agente de log no manifesto:** o Log Group e as permissões são criados pelo
+  Terraform, mas o envio depende do DaemonSet Fluent Bit aplicado com
+  `kubectl apply -k infra/kubernetes`. Sem o manifesto, o alarme de erros fica
+  sem dados (`notBreaching`).
 - **ALB opt-in e limitado:** cobre somente `identity-api`/`/health` na 30080;
   não cobre frontend, gRPC (`agent-bridge`) nem WAF/Shield. Gera custo fixo.
 - **NodePort desligado por padrão:** com `nodeport_enabled = false`, a faixa
