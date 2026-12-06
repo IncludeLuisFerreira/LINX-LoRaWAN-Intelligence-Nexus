@@ -28,6 +28,7 @@ def ensure_tenant_access(
     tenant_id,
     *,
     write: bool = False,
+    device_write: bool = False,
 ) -> TenantUser | None:
     """Garante que o principal pode acessar o tenant.
 
@@ -36,6 +37,9 @@ def ensure_tenant_access(
     - sem vínculo: 403 ``Tenant access denied``.
     - ``write=True`` exige vínculo com ``is_admin=True``; leitura basta ser
       membro. A distinção evita que um membro comum altere/apague o tenant.
+    - ``device_write=True`` também aceita ``is_device_admin=True`` para
+      operações de device (create/update/delete), alinhando a autorização ao
+      claim ``device:<tenant_id>:create``.
     """
     if principal is None:
         return None
@@ -49,6 +53,8 @@ def ensure_tenant_access(
             detail=TENANT_ACCESS_DENIED,
         )
     if write and not membership.is_admin:
+        if device_write and membership.is_device_admin:
+            return membership
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=TENANT_ADMIN_REQUIRED,

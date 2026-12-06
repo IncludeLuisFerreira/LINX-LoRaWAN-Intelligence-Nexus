@@ -49,8 +49,8 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         r"\1=***",
     ),
     (
-        re.compile(r"(?i)([?&]?ticket\s*=\s*)(?!%)([^\s&,;]+)"),
-        r"\1***",
+        re.compile(r"(?i)(?<![\w])([?&]?)(ticket\s*=\s*)(?!%)([^\s&,;]+)"),
+        r"\1\2***",
     ),
 )
 
@@ -260,6 +260,9 @@ def configure_logging(service: str, *, fallback_to_text: bool = False) -> None:
         handler.setFormatter(JsonFormatter(service=service))
         handler.addFilter(RedactionFilter())
         root.addHandler(handler)
+    elif isinstance(handler.formatter, JsonFormatter):
+        # Mantém a idempotência sem congelar o service da primeira chamada.
+        handler.formatter.service = service
 
     root.setLevel(_resolve_log_level())
 

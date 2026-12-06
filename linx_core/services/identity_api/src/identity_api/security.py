@@ -138,6 +138,10 @@ def _permissions_for_user(user: User, db: Session | None) -> list[str]:
             permissions.add(f"tenant:{tenant_id}:admin")
         if membership.is_device_admin:
             permissions.add(f"device:{tenant_id}:create")
+    if memberships:
+        # Claim global usada pela UI para liberar a tela de devices. A
+        # autorização real continua sendo por tenant em ensure_tenant_access;
+        # não há vínculo implícito com devices de tenants sem membership.
         permissions.add("device:read")
     return sorted(permissions)
 

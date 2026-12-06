@@ -190,6 +190,22 @@ describe('useTelemetrySocket status', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('offline');
   });
 
+  it('falls back to offline when the ticket fetch never resolves', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchWsTicket).mockReturnValue(new Promise(() => {}));
+    const { unmount } = render(<Probe appId="app-1" onMessage={vi.fn()} />);
+
+    expect(screen.getByTestId('status')).toHaveTextContent('connecting');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    expect(screen.getByTestId('status')).toHaveTextContent('offline');
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    unmount();
+  });
+
   it('stays online when it opens before the timeout', async () => {
     vi.useFakeTimers();
     render(<Probe appId="app-1" onMessage={vi.fn()} />);

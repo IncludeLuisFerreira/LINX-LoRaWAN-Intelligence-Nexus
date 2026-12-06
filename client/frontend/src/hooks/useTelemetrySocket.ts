@@ -56,6 +56,7 @@ export function useTelemetrySocket(
     let connectTimeout: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
     let connecting = false;
+    let attemptCounter = 0;
 
     const update = (status: TelemetrySocketStatus) => {
       if (active) setState({ appId, status });
@@ -88,18 +89,35 @@ export function useTelemetrySocket(
 
     const connect = async () => {
       if (!active || connecting) return;
+      const attemptId = ++attemptCounter;
       connecting = true;
       clearConnectTimeout();
+
+      // O timeout cobre tanto o fetch do ticket quanto o handshake WebSocket.
+      // Sem ele, um fetchWsTicket que nunca resolve deixaria o status preso em
+      // `connecting` e nenhuma reconexão seria agendada.
+      let timedOut = false;
+      connectTimeout = setTimeout(() => {
+        connectTimeout = null;
+        if (!active || attemptId !== attemptCounter) return;
+        timedOut = true;
+        connecting = false;
+        update('offline');
+        ws?.close();
+        scheduleReconnect();
+      }, SOCKET_CONNECT_TIMEOUT_MS);
 
       let ticket: string;
       try {
         ticket = await fetchWsTicket(appId);
       } catch {
+        if (!active || timedOut || attemptId !== attemptCounter) return;
         connecting = false;
+        clearConnectTimeout();
         scheduleReconnect();
         return;
       }
-      if (!active) {
+      if (!active || timedOut || attemptId !== attemptCounter) {
         connecting = false;
         return;
       }
@@ -110,27 +128,23 @@ export function useTelemetrySocket(
       ws = socket;
 
       // `onerror` e `onclose` podem disparar para a mesma falha; o guard evita
-      // agendar duas reconexões. Um socket que chegou a abrir e depois fecha
-      // ainda precisa reconectar.
+      // agendar duas reconexões. Eventos de uma tentativa antiga são ignorados.
       let opened = false;
       let disconnectHandled = false;
       const handleDisconnect = () => {
-        if (disconnectHandled) return;
+        if (disconnectHandled || attemptId !== attemptCounter) return;
         disconnectHandled = true;
         connecting = false;
         clearConnectTimeout();
         scheduleReconnect();
       };
 
-      connectTimeout = setTimeout(() => {
-        connectTimeout = null;
-        if (disconnectHandled) return;
-        handleDisconnect();
-        socket.close();
-      }, SOCKET_CONNECT_TIMEOUT_MS);
-
       socket.onopen = () => {
-        if (opened || disconnectHandled) return;
+        if (attemptId !== attemptCounter || opened || disconnectHandled) return;
+        if (timedOut) {
+          socket.close();
+          return;
+        }
         opened = true;
         connecting = false;
         clearConnectTimeout();
@@ -138,6 +152,7 @@ export function useTelemetrySocket(
         update('online');
       };
       socket.onmessage = (event) => {
+        if (attemptId !== attemptCounter) return;
         const item = parseTelemetryMessage(event.data);
         if (item) onMessageRef.current(item);
       };

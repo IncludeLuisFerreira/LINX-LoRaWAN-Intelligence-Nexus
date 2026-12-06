@@ -124,7 +124,7 @@ function requestError(
 
 describe('api retry interceptor', () => {
   beforeEach(() => {
-    configureApiRetry({ maxRetries: 3, baseDelayMs: 1000 });
+    configureApiRetry({ maxRetries: 2, baseDelayMs: 1000 });
     vi.useFakeTimers();
   });
 
@@ -169,7 +169,7 @@ describe('api retry interceptor', () => {
     expect(adapter).toHaveBeenCalledTimes(2);
   });
 
-  it('gives up after three retries (four attempts total)', async () => {
+  it('gives up after two retries (three attempts total)', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
       throw requestError(config, 502);
     });
@@ -182,10 +182,9 @@ describe('api retry interceptor', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(4000);
     await assertion;
 
-    expect(adapter).toHaveBeenCalledTimes(4);
+    expect(adapter).toHaveBeenCalledTimes(3);
   });
 
   it('does not retry non-idempotent POST on 5xx', async () => {

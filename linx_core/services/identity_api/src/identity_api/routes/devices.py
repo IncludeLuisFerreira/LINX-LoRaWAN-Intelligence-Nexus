@@ -87,7 +87,13 @@ def create_device(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
-    ensure_tenant_access(db, principal, application.tenant_id, write=True)
+    ensure_tenant_access(
+        db,
+        principal,
+        application.tenant_id,
+        write=True,
+        device_write=True,
+    )
 
     try:
         profiles = chirpstack.list_device_profiles(str(application.tenant_id))
@@ -185,7 +191,13 @@ def update_device(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
-    ensure_tenant_access(db, principal, application.tenant_id, write=True)
+    ensure_tenant_access(
+        db,
+        principal,
+        application.tenant_id,
+        write=True,
+        device_write=True,
+    )
     data = payload.model_dump(exclude_unset=True)
     if "nickname" in data:
         device.nickname = data["nickname"]
@@ -213,7 +225,13 @@ def delete_device(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
-    ensure_tenant_access(db, principal, application.tenant_id, write=True)
+    ensure_tenant_access(
+        db,
+        principal,
+        application.tenant_id,
+        write=True,
+        device_write=True,
+    )
 
     dev_eui = device.dev_eui
     db.delete(device)

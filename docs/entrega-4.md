@@ -46,8 +46,10 @@ A Entrega 4 cobre duas frentes:
 ### 2.1 Topologia
 
 - **VPC** `10.0.0.0/16` com **duas subnets públicas**: `10.0.1.0/24`
-  (`us-east-2a`) e `10.0.2.0/24` (`us-east-2b`). A subnet B existe para o ALB,
-  que exige duas AZs; **os workloads rodam apenas na `us-east-2a`**.
+  (primeira AZ disponível; ex. `us-east-2a`) e `10.0.2.0/24` (segunda AZ; ex.
+  `us-east-2b`). As AZs são derivadas de `data.aws_availability_zones` conforme
+  `aws_region`. A subnet B existe para o ALB, que exige duas AZs; **os workloads
+  rodam apenas na primeira AZ**.
 - **1 master K3s** (`t3.small`) e **N workers** (`node_count`, default 2,
   `t3.small`), Ubuntu 22.04, IP público, sem ASG.
 - **IAM instance profile** `linx-k3s-node` compartilhado por master e workers.
@@ -125,7 +127,7 @@ A Entrega 4 cobre duas frentes:
 | Leader election | `jobs_worker` disputa o `Lease` `jobs-worker` (`coordination.k8s.io/v1`); só a líder executa `outbox-relay` e `job-reaper`. Lease de 15s, retry a cada 2s, RBAC mínimo `get/create/update`. | `linx_core/shared/tests/test_leader_election.py`; `kubectl -n linx get lease jobs-worker -w` e demo 5.4. |
 | Retry/backoff gRPC | `SaasGrpcClient` retenta apenas códigos transitórios (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED`) com backoff exponencial e *full jitter* (default 3 tentativas, base 0,5s, teto 8s). Erros definitivos (`UNAUTHENTICATED`, `PERMISSION_DENIED`, `INVALID_ARGUMENT`, `NOT_FOUND`) falham na primeira tentativa. | `middleware/services/client_agent/tests/test_grpc_client.py`; logs `gRPC GetAppConfig transitório...` na demo. |
 | Circuit breaker | Implementação própria thread-safe `CLOSED/OPEN/HALF_OPEN` (default: 5 falhas consecutivas, recuperação 30s). Erros definitivos não contam para o threshold. | `test_circuit_breaker_opens_after_threshold_and_fails_fast`, `test_half_open_closes_after_successful_trial`; demo 5.4. |
-| Retry frontend | Axios retenta somente métodos idempotentes (`GET`, `HEAD`, `OPTIONS`) em erro de rede/5xx, 3 retries com 1s/2s/4s. `POST/PUT/PATCH/DELETE` **não** são retentados. | `client/frontend/src/services/api.test.ts`; simule indisponibilidade/5xx do `identity-api` e observe as retentativas no console. |
+| Retry frontend | Axios retenta somente métodos idempotentes (`GET`, `HEAD`, `OPTIONS`) em erro de rede/5xx, 2 retries com 1s/2s. `POST/PUT/PATCH/DELETE` **não** são retentados. | `client/frontend/src/services/api.test.ts`; simule indisponibilidade/5xx do `identity-api` e observe as retentativas no console. |
 | Reconnect WebSocket | Backoff exponencial 1s→30s, timeout de conexão de 5s, fallback REST enquanto `offline`. | `client/frontend/src/hooks/useTelemetrySocket.test.tsx`. |
 | DLQ | `telemetry_consumer` publica payload inválido/falha definitiva na DLQ por tenant e só dá `ack` após confirmação. `jobs_worker`/`jobs_status_worker` usam DLX/DLQ e `job-reaper` recupera jobs com lease expirado. | Testes de mensageria existentes; logs `dead-lettering message after ...`; demo pode inspecionar filas no RabbitMQ. |
 | Limites/recursos | Todos os containers têm `requests`/`limits` de CPU e memória. | `kubectl -n linx describe pod <pod>` (seção Resources); `kubectl top` não é evidência obrigatória (sem metrics-server). |
@@ -136,8 +138,8 @@ A Entrega 4 cobre duas frentes:
 | Requisito | Implementação | Como testar/evidência |
 | --- | --- | --- |
 | JWT/OAuth2/Argon2id | JWT RS256 com `iss`/`aud`; access token em memória, refresh em cookie `httpOnly`; login JSON (`POST /api/v1/auth/login`) e OAuth2 password form (`POST /api/v1/auth/token`); senhas com Argon2id e rehash no login; rate limit de login. | Testes `linx_core/services/identity_api/tests/test_auth.py` e `test_security.py`; demo 5.5. |
-| RBAC/membership cross-tenant | `ensure_tenant_access`: admin global acessa tudo; membro só acessa tenant com vínculo; escrita exige `is_admin` do vínculo; sem vínculo → **403** `Tenant access denied`. Token de serviço interno (`principal is None`) mantém bypass. | `linx_core/services/identity_api/tests/test_tenant_rbac.py`; demo 5.5. |
-| Claim `permissions` | Access token carrega `permissions`: admin global recebe o conjunto administrativo; membro recebe `tenant:<id>:read`, `tenant:<id>:admin` (se admin do tenant), `device:<id>:create` (se device admin) e `device:read`. | `test_security.py::test_access_token_member_permissions_come_from_memberships`; demo 5.5. |
+| RBAC/membership cross-tenant | `ensure_tenant_access`: admin global acessa tudo; membro só acessa tenant com vínculo; escrita de tenant exige `is_admin` do vínculo, e devices também aceitam `is_device_admin` (`device_write=True`); sem vínculo → **403** `Tenant access denied`. Token de serviço interno (`principal is None`) mantém bypass. | `linx_core/services/identity_api/tests/test_tenant_rbac.py`; demo 5.5. |
+| Claim `permissions` | Access token carrega `permissions`: admin global recebe o conjunto administrativo; membro recebe `tenant:<id>:read`, `tenant:<id>:admin` (se admin do tenant), `device:<id>:create` (se device admin). `device:read` é claim de UI para membros; a autorização real de devices continua por tenant no backend. | `test_security.py::test_access_token_member_permissions_come_from_memberships`; demo 5.5. |
 | `X-Service-Token` | `identity_api` aceita `X-Service-Token` em chamadas internas; `agent-bridge` exige `AGENT_SERVICE_TOKEN` no metadata gRPC; `/health` do `client_agent` exige o token. Falha fechada quando o token não está configurado (503). | `linx_core/services/agent_bridge/tests/test_auth.py`, `middleware/services/client_agent/tests/test_auth.py`; demo 5.5. |
 | IAM least privilege | Role `linx-k3s-node` só com Logs/Metrics (`logs:DescribeLogGroups` e `cloudwatch:PutMetricData` ficam em `*` porque a API não tem recurso por grupo), leitura dos parâmetros SSM do projeto e `kms:Decrypt` na `alias/aws/ssm`. Sem chaves estáticas. | `aws iam list-role-policies --role-name linx-k3s-node`; `aws iam get-instance-profile`; demo 5.5. |
 | SSM | Token do K3s e segredos da app em `SecureString`; sync para K8s sem imprimir valores. | `aws ssm describe-parameters`; `infra/scripts/sync-linx-secrets-from-ssm.sh`; demo 5.2/5.5. |
@@ -704,8 +706,9 @@ terraform -chdir=infra/terraform destroy -var-file=terraform.tfvars
 
 ## 6. Limitações e trade-offs conscientes
 
-- **Single-AZ de workloads:** master e workers ficam em `us-east-2a`; a subnet
-  B existe só para o ALB. Não há spread multi-AZ nem tolerância a queda de AZ.
+- **Single-AZ de workloads:** master e workers ficam na primeira AZ disponível
+  (ex. `us-east-2a`); a subnet B existe só para o ALB. Não há spread multi-AZ
+  nem tolerância a queda de AZ.
 - **Master único (SPOF):** se o master cair, o control plane para. Workers
   continuam rodando pods, mas não há HA de API server/etcd.
 - **Postgres primary fixo:** `postgres-0` é primary e `postgres-1` replica; não
@@ -799,11 +802,11 @@ alterar código de aplicação:
 
 | Comando | Resultado |
 | --- | --- |
-| `cd linx_core/shared && .venv/bin/python -m pytest tests/test_logging.py -q` | **23 passed** |
-| `cd linx_core/services/identity_api && .venv/bin/python -m pytest tests/test_tenant_rbac.py -q` | **7 passed** |
+| `cd linx_core/shared && .venv/bin/python -m pytest tests/test_logging.py -q` | **25 passed** |
+| `cd linx_core/services/identity_api && .venv/bin/python -m pytest tests/test_tenant_rbac.py -q` | **8 passed** |
 | `cd linx_core/services/identity_api && .venv/bin/python -m pytest tests/test_security.py -q` | **26 passed** |
 | `cd middleware/services/client_agent && .venv/bin/python -m pytest tests/test_grpc_client.py -q` | **20 passed** |
-| `cd client/frontend && npm test -- --run src/services/api.test.ts src/hooks/useTelemetrySocket.test.tsx` | **37 passed** |
+| `cd client/frontend && npm test -- --run src/services/api.test.ts src/hooks/useTelemetrySocket.test.tsx` | **38 passed** |
 | `cd client/frontend && npx tsc --noEmit` | **exit 0** |
 | `cd infra/terraform && terraform init -backend=false && terraform validate` | **Success! The configuration is valid.** |
 | `kubectl kustomize infra/kubernetes` | render OK (838 linhas) |

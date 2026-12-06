@@ -167,7 +167,7 @@
 
 | Item | O que foi entregue | Status | Issue(s) |
 | --- | --- | --- | --- |
-| RBAC cross-tenant | `ensure_tenant_access` com 403 para tenant sem vínculo; admin global e token de serviço com bypass; escrita exige admin do tenant. | ✅ Implementado/validado localmente | #339 (relacionado: #77) |
+| RBAC cross-tenant | `ensure_tenant_access` com 403 para tenant sem vínculo; admin global e token de serviço com bypass; escrita de tenant exige admin, devices aceitam `is_device_admin`. | ✅ Implementado/validado localmente | #339 (relacionado: #77) |
 | Claim `permissions` | Access token RS256 carrega permissões derivadas de `tenant_user` (admin global x member). | ✅ Implementado/validado localmente | #339 (relacionado: #77) |
 | Membership API | CRUD administrativo de vínculos em `/api/v1/tenant/{tenant_id}/members`. | ✅ Implementado/validado localmente | #339 |
 | gRPC retry/backoff | Retry próprio no `client_agent` para códigos transitórios, com full jitter. | 🟠 Parcial (implementação própria, sem `tenacity`) | #103 |

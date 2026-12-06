@@ -131,7 +131,7 @@ def test_json_formatter_records_exception_traceback():
         (
             "https://host/path?ticket=ticket-abc&x=1",
             "ticket-abc",
-            "x=1",
+            "?ticket=***&x=1",
         ),
         ("ticket=ticket-abc", "ticket-abc", "ticket=***"),
     ],
@@ -157,6 +157,22 @@ def test_redaction_filter_masks_secrets(
     assert secret not in rendered
     assert "***" in rendered
     assert expected_fragment in rendered
+
+
+def test_redaction_filter_does_not_match_ticket_substring():
+    record = logging.LogRecord(
+        "tests.logging",
+        logging.INFO,
+        __file__,
+        1,
+        "myticket=not-a-credential",
+        None,
+        None,
+    )
+
+    RedactionFilter().filter(record)
+
+    assert record.getMessage() == "myticket=not-a-credential"
 
 
 def test_redaction_filter_preserves_placeholders_without_secrets():
@@ -365,6 +381,28 @@ def test_configure_logging_fallback_to_text_calls_basic_config(monkeypatch):
     assert calls[0]["format"] == (
         "%(asctime)s %(levelname)s %(name)s %(message)s"
     )
+
+
+def test_configure_logging_updates_service_on_second_call(monkeypatch):
+    monkeypatch.setenv("LOG_FORMAT", "json")
+    root = logging.getLogger()
+    original_handlers = list(root.handlers)
+    original_level = root.level
+
+    try:
+        configure_logging("first-service")
+        configure_logging("second-service")
+        installed = [
+            handler
+            for handler in root.handlers
+            if getattr(handler, "_linx_json_handler", False)
+        ]
+        assert len(installed) == 1
+        assert isinstance(installed[0].formatter, JsonFormatter)
+        assert installed[0].formatter.service == "second-service"
+    finally:
+        root.handlers[:] = original_handlers
+        root.setLevel(original_level)
 
 
 def test_configure_logging_json_is_idempotent_and_configures_uvicorn(

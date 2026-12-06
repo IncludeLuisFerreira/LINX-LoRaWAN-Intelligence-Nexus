@@ -18,8 +18,12 @@ WORKDIR /app
 
 RUN adduser --disabled-password --gecos "" appuser
 
-COPY --from=builder /app/client/services/telemetry_consumer ./client/services/telemetry_consumer
-COPY --from=builder /app/linx_core/shared ./linx_core/shared
+COPY --from=builder /app/client/services/telemetry_consumer/.venv ./client/services/telemetry_consumer/.venv
+COPY --from=builder /app/client/services/telemetry_consumer/src ./client/services/telemetry_consumer/src
+COPY --from=builder /app/client/services/telemetry_consumer/pyproject.toml ./client/services/telemetry_consumer/pyproject.toml
+COPY --from=builder /app/client/services/telemetry_consumer/poetry.lock ./client/services/telemetry_consumer/poetry.lock
+COPY --from=builder /app/linx_core/shared/src ./linx_core/shared/src
+COPY --from=builder /app/linx_core/shared/pyproject.toml ./linx_core/shared/pyproject.toml
 
 ENV PATH="/app/client/services/telemetry_consumer/.venv/bin:$PATH" \
     PYTHONPATH=/app/client/services/telemetry_consumer/src:/app/linx_core/shared/src

@@ -25,7 +25,9 @@ data:
         Tag               kube.*
         DB                /var/lib/fluent-bit/tail.db
         DB.locking        true
-        Mem_Buf_Limit     50MB
+        # Mantém folga sobre o limit de 128Mi do container; 50MB + backlog
+        # poderia levar o DaemonSet a OOMKill sob backpressure.
+        Mem_Buf_Limit     10MB
         Skip_Long_Lines   On
         Refresh_Interval  10
         Rotate_Wait       30

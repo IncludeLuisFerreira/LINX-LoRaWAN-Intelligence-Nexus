@@ -8,8 +8,8 @@ let accessToken: string | null = null;
 /** Métodos idempotentes que podem ser retentados sem risco de duplicar efeito. */
 const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options']);
 
-/** Quantidade de retries após a tentativa inicial (delays 1s, 2s e 4s). */
-export const API_RETRY_MAX_RETRIES = 3;
+/** Quantidade de retries após a tentativa inicial (delays 1s e 2s). */
+export const API_RETRY_MAX_RETRIES = 2;
 export const API_RETRY_BASE_DELAY_MS = 1000;
 
 /**
@@ -99,7 +99,7 @@ api.interceptors.request.use((config) => {
 });
 
 // Interceptor de Resposta: trata 401 e retenta falhas transitórias de métodos
-// idempotentes com backoff exponencial (1s/2s/4s).
+// idempotentes com backoff exponencial (1s/2s).
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {

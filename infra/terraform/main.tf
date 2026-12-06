@@ -219,6 +219,10 @@ locals {
 
 data "aws_caller_identity" "current" {}
 
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
 data "aws_kms_alias" "ssm" {
   name = "alias/aws/ssm"
 }
@@ -287,8 +291,9 @@ resource "aws_ssm_parameter" "app_secrets" {
 # Network — VPC com duas subnets públicas (ALB exige 2 AZs)
 #
 # Sem NAT/private subnets por custo: os nós ficam em subnet pública e o egress
-# usa o IGW. Workloads continuam em uma única AZ (us-east-2a); a subnet de
-# us-east-2b existe para o ALB. Ver trade-offs no README.
+# usa o IGW. Workloads continuam na primeira AZ disponível da região; a segunda
+# AZ existe para o ALB (que exige duas). As AZs são derivadas da região para
+# não quebrar o apply ao trocar aws_region. Ver trade-offs no README.
 ###############################################################################
 
 resource "aws_vpc" "k3s" {
@@ -304,7 +309,7 @@ resource "aws_vpc" "k3s" {
 resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.k3s.id
   cidr_block              = "10.0.1.0/24"
-  availability_zone       = "us-east-2a"
+  availability_zone       = data.aws_availability_zones.available.names[0]
   map_public_ip_on_launch = true
 
   tags = {
@@ -315,7 +320,7 @@ resource "aws_subnet" "public" {
 resource "aws_subnet" "public_b" {
   vpc_id                  = aws_vpc.k3s.id
   cidr_block              = "10.0.2.0/24"
-  availability_zone       = "us-east-2b"
+  availability_zone       = data.aws_availability_zones.available.names[1]
   map_public_ip_on_launch = true
 
   tags = {
@@ -647,6 +652,7 @@ resource "aws_cloudwatch_metric_alarm" "master_status_check" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "worker_status_check" {
@@ -663,6 +669,7 @@ resource "aws_cloudwatch_metric_alarm" "worker_status_check" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "log_errors" {

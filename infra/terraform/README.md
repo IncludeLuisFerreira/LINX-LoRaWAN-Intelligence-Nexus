@@ -14,7 +14,7 @@ opcional. O estado fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10
 
 | Camada | Recursos |
 | --- | --- |
-| Rede | VPC `10.0.0.0/16`, subnets públicas `10.0.1.0/24` (us-east-2a) e `10.0.2.0/24` (us-east-2b), IGW, route table e associações. Sem NAT/private subnets. |
+| Rede | VPC `10.0.0.0/16`, subnets públicas `10.0.1.0/24` (primeira AZ disponível; ex. `us-east-2a`) e `10.0.2.0/24` (segunda AZ; ex. `us-east-2b`), IGW, route table e associações. As AZs são derivadas de `data.aws_availability_zones` conforme `aws_region`. Sem NAT/private subnets. |
 | Computação | 1 master K3s (`t3.small`) + `node_count` workers (`t3.small`), Ubuntu 22.04, IP público, IMDSv2 obrigatório, root EBS gp3 20 GiB criptografado. |
 | K3s | Server com `--secrets-encryption`; token gerado por `random_password`, salvo em `/linx/k3s/token` (SSM `SecureString`) e buscado no first boot via instance profile. |
 | IAM | Role/instance profile `linx-k3s-node` com CloudWatch Logs/Metrics, leitura dos parâmetros SSM do projeto e `kms:Decrypt` na chave `alias/aws/ssm`. Sem chaves de acesso estáticas. |
@@ -278,6 +278,11 @@ ssh -i ~/.ssh/<key_name>.pem ubuntu@<master_public_ip> \
   'bash /tmp/sync-linx-secrets-from-ssm.sh'
 ```
 
+> O `--from-env-file=/dev/stdin` foi validado com kubectl v1.31 (dry-run local).
+> Se o master usar uma versão antiga que não aceite stdin não-seekable, copie
+> o valor para um arquivo temporário `0600` (com `trap` para removê-lo) antes
+> de rodar o `kubectl create secret`.
+
 O script:
 
 - lê `LINX_APP_SECRETS_PARAMETER` (default `/linx/app-secrets`) e `AWS_REGION`
@@ -506,9 +511,9 @@ Secrets, mTLS e overlays estão em
 
 ## Limitações e trade-offs
 
-- **Workloads em uma única AZ:** master e workers ficam na subnet de
-  `us-east-2a`. A subnet de `us-east-2b` existe só para o ALB (que exige duas
-  AZs). Não há spread multi-AZ dos pods.
+- **Workloads em uma única AZ:** master e workers ficam na subnet da primeira
+  AZ disponível (ex. `us-east-2a`). A subnet da segunda AZ (ex. `us-east-2b`)
+  existe só para o ALB (que exige duas AZs). Não há spread multi-AZ dos pods.
 - **Sem NAT/private subnets:** os nós ficam em subnet pública e usam o IGW para
   egress. Economiza ~US$ 32/mês de NAT, mas expõe os nós à internet (o SG
   restringe as portas de entrada). Produção pediria subnets privadas + NAT ou

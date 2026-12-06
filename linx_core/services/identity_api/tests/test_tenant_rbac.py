@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from linx_shared.models.application import Application
+from linx_shared.models.device import Device
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
@@ -60,11 +61,13 @@ def _add_membership(
     user: User,
     *,
     is_admin: bool = False,
+    is_device_admin: bool = False,
 ) -> TenantUser:
     membership = TenantUser(
         tenant_id=tenant.id,
         user_id=user.id,
         is_admin=is_admin,
+        is_device_admin=is_device_admin,
     )
     db.add(membership)
     db.commit()
@@ -120,6 +123,42 @@ def test_member_cannot_write_own_tenant_without_tenant_admin(
     assert patch.status_code == 403
     assert patch.json() == {"detail": "Tenant admin privileges required"}
     assert delete.status_code == 403
+
+
+def test_device_admin_can_update_device_but_not_tenant(db_session: Session):
+    member = _create_user(db_session)
+    tenant = _create_tenant(db_session)
+    _add_membership(db_session, tenant, member, is_device_admin=True)
+    application = Application(tenant_id=tenant.id, name="App Device Admin")
+    db_session.add(application)
+    db_session.commit()
+    db_session.refresh(application)
+    device = Device(
+        dev_eui="0011223344556677",
+        app_id=application.id,
+        device_profile_id=uuid4(),
+        join_eui="8899aabbccddeeff",
+        app_key=b"encrypted-blob",
+    )
+    db_session.add(device)
+    db_session.commit()
+    db_session.refresh(device)
+    headers = _auth(member, db_session)
+
+    update = client.patch(
+        f"/api/v1/devices/{device.id}",
+        headers=headers,
+        json={"nickname": "Sensor do device admin"},
+    )
+    tenant_update = client.patch(
+        f"/api/v1/tenant/{tenant.id}",
+        headers=headers,
+        json={"name": "Não pode"},
+    )
+
+    assert update.status_code == 200
+    assert update.json()["nickname"] == "Sensor do device admin"
+    assert tenant_update.status_code == 403
 
 
 def test_global_admin_accesses_any_tenant(db_session: Session):
