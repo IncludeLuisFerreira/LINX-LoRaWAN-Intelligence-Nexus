@@ -16,14 +16,14 @@ def _openapi() -> dict:
     return response.json()
 
 
-def test_openapi_exposes_tenant_crud():
+def test_openapi_does_not_expose_migrated_tenant_routes():
     paths = _openapi()["paths"]
 
-    assert "get" in paths["/api/v1/tenant"]
-    assert "post" in paths["/api/v1/tenant/"]
-    assert {"get", "patch", "delete"} <= set(
-        paths["/api/v1/tenant/{tenant_id}"]
-    )
+    assert "/api/v1/tenant" not in paths
+    assert "/api/v1/tenant/" not in paths
+    assert "/api/v1/tenant/{tenant_id}" not in paths
+    assert "/api/v1/tenant/{tenant_id}/members" not in paths
+    assert "/api/v1/tenant/{tenant_id}/members/{user_id}" not in paths
 
 
 def test_openapi_does_not_expose_migrated_application_routes():
@@ -39,16 +39,6 @@ def test_openapi_does_not_expose_migrated_job_status_route():
     paths = _openapi()["paths"]
 
     assert "/api/v1/tenant/{tenant_id}/jobs/{job_id}" not in paths
-
-
-def test_openapi_schemas_have_id_uuid_and_name():
-    schemas = _openapi()["components"]["schemas"]
-
-    for schema_name in ("TenantResponse",):
-        properties = schemas[schema_name]["properties"]
-        assert properties["id"]["type"] == "string"
-        assert properties["id"]["format"] == "uuid"
-        assert "name" in properties
 
 
 def test_openapi_does_not_expose_migrated_device_routes():

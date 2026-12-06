@@ -7,10 +7,8 @@ from linx_shared.core.config import settings as shared_settings
 from linx_shared.db.base import engine, get_db
 from sqlalchemy.orm import Session
 
-from identity_api.dependencies import get_chirpstack_client
 from identity_api.main import app
 from tests.auth import AUTH
-from tests.fakes import FakeChirpStackClient
 
 client = TestClient(app)
 auth_client = TestClient(app, headers=AUTH)
@@ -18,7 +16,7 @@ auth_client = TestClient(app, headers=AUTH)
 
 @pytest.fixture(autouse=True)
 def db_session() -> Generator[None, None, None]:
-    """Isola cada teste em uma transação revertida e mocka o ChirpStack."""
+    """Isola cada teste em uma transação revertida."""
     connection = engine.connect()
     transaction = connection.begin()
 
@@ -32,14 +30,9 @@ def db_session() -> Generator[None, None, None]:
         finally:
             session.close()
 
-    def override_chirpstack() -> FakeChirpStackClient:
-        return FakeChirpStackClient()
-
     app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[get_chirpstack_client] = override_chirpstack
     yield
     app.dependency_overrides.pop(get_db, None)
-    app.dependency_overrides.pop(get_chirpstack_client, None)
     transaction.rollback()
     connection.close()
 
@@ -47,11 +40,6 @@ def db_session() -> Generator[None, None, None]:
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("post", "/api/v1/tenant/"),
-        ("get", "/api/v1/tenant"),
-        ("get", "/api/v1/tenant/{tenant_id}"),
-        ("patch", "/api/v1/tenant/{tenant_id}"),
-        ("delete", "/api/v1/tenant/{tenant_id}"),
         ("post", "/api/v1/user"),
         ("get", "/api/v1/user"),
         ("get", "/api/v1/user/{user_id}"),
@@ -60,12 +48,7 @@ def db_session() -> Generator[None, None, None]:
     ],
 )
 def test_protected_route_without_token_returns_401(method, path):
-    url = path.format(
-        tenant_id=uuid4(),
-        app_id=uuid4(),
-        user_id=uuid4(),
-        job_id=uuid4(),
-    )
+    url = path.format(user_id=uuid4())
     kwargs: dict = {}
     if method in {"post", "patch"}:
         kwargs["json"] = {}
@@ -79,16 +62,9 @@ def test_protected_route_without_token_returns_401(method, path):
 def test_protected_route_with_unconfigured_token_returns_503(monkeypatch):
     monkeypatch.setattr(shared_settings, "service_token", "")
 
-    response = auth_client.get("/api/v1/tenant")
+    response = auth_client.get("/api/v1/user")
 
     assert response.status_code == 503
-
-
-def test_tenant_list_with_service_token_returns_200():
-    response = auth_client.get("/api/v1/tenant")
-
-    assert response.status_code == 200
-    assert isinstance(response.json(), list)
 
 
 def test_user_list_with_service_token_returns_200():

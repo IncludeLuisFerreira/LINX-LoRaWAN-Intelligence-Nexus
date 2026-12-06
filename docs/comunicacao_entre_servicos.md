@@ -29,9 +29,9 @@ Quatro protocolos sustentam a comunicação:
 
 | Serviço (Compose) | Tecnologia            | Porta           | Papel                                                                              |
 | :---------------- | :-------------------- | :-------------- | :--------------------------------------------------------------------------------- |
-| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` → `identity_api`; `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`, `/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` → `control_api`; resto → `identity_api`. |
-| `identity_api`    | FastAPI (REST)        | `8000` (interna) | API do plano de controle: auth/JWT e CRUD de tenants. Acessível pelo gateway. |
-| `control_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle novo: rules, device profiles, devices, applications/status, jobs e replicação gRPC `SyncRule`. |
+| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` e `/api/v1/tenant/{id}/invite` → `identity_api`; `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`, `/api/v1/tenant` (CRUD/members), `/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` → `control_api`; resto → `identity_api`. |
+| `identity_api`    | FastAPI (REST)        | `8000` (interna) | Identidade: auth/JWT, users e convite. Acessível pelo gateway. |
+| `control_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle: rules, tenants/members, device profiles, devices, applications/status, jobs e replicação gRPC `SyncRule`. |
 | `control_api` (gRPC) | gRPC (`grpcio`)     | `50051` (interna) | **Servidor** do contrato `AgentBridge` — responde `ReportViolation` (#336). `GetAppConfig` deprecado em 2026-12-04. |
 | `docker_provisioner` | gRPC (`grpcio`)    | `50052` (interna) | **Servidor** do contrato `DockerProvisioner` — cria/reaproveita containers por aplicação. Único com acesso ao socket Docker. |
 | `client_agent`    | FastAPI               | `8001`          | Agente por tenant: `GET /health` local (#336). Sem cliente gRPC.                   |
@@ -95,7 +95,7 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 | `telemetry_consumer`            | `timescaledb`                    | PostgreSQL (`asyncpg`)| `5432`  | `INSERT` idempotente e `SELECT` na hypertable `telemetry` | por evento / leitura |
 | `control_api` / `identity_api` | `db`                             | PostgreSQL            | `5432`  | Ler/escrever o plano de controle                       | contínuo      |
 | Clientes na rede do Compose     | `telemetry_consumer`             | HTTP/REST + WebSocket | `8000` (interna) | Histórico (`GET /telemetry`) e stream (`WS /ws/telemetry/{app_id}`) | sob demanda / contínuo |
-| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` → `identity_api`; `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`, `/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` → `control_api`; resto → `identity_api` | sob demanda   |
+| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` e `/api/v1/tenant/{id}/invite` → `identity_api`; `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`, `/api/v1/tenant` (CRUD/members), `/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` → `control_api`; resto → `identity_api` | sob demanda   |
 | `control_api`                  | tenant (agent gRPC)              | gRPC                  | configurável | `SyncRule` (emissor; receptor é a issue #98)            | ao criar regra / retry |
 
 > **Direção do gRPC:** o contrato é único (`AgentBridge`), mas cada lado hospeda o RPC
@@ -377,16 +377,12 @@ primeiro ponto de comunicação de um cliente com a plataforma.
 | Método   | Rota                                                  | Descrição                            |
 | :------- | :---------------------------------------------------- | :----------------------------------- |
 | `GET`    | `/health`                                             | Health check (`200`).                |
-| `POST`   | `/api/v1/tenant/`                                     | Cria um tenant (`201` + `id` UUID).  |
-| `GET`    | `/api/v1/tenant/`                                     | Lista tenants.                       |
-| `GET`    | `/api/v1/tenant/{id}`                                 | Busca tenant por `id`.               |
-| `PATCH`  | `/api/v1/tenant/{id}`                                 | Atualiza tenant.                     |
-| `DELETE` | `/api/v1/tenant/{id}`                                 | Remove tenant (`204`).               |
-| `POST`   | `/api/v1/tenant/{id}/applications`                    | Cria application no tenant.          |
-| `GET`    | `/api/v1/tenant/{id}/applications`                    | Lista applications do tenant.        |
-| `GET`    | `/api/v1/tenant/{id}/applications/{app_id}`           | Busca application.                   |
-| `PATCH`  | `/api/v1/tenant/{id}/applications/{app_id}`           | Atualiza application.                |
-| `DELETE` | `/api/v1/tenant/{id}/applications/{app_id}`           | Remove application (`204`).          |
+| `POST`   | `/api/v1/auth/login`                                  | Login e emissão do access/refresh JWT. |
+| `POST`   | `/api/v1/auth/refresh`                                | Renova o access JWT.                 |
+| `POST`   | `/api/v1/tenant/{id}/invite`                          | Gera convite admin-only (TTL 48h).   |
+
+> Tenant/members, applications/status e jobs vivem no `control_api` desde as
+> fases C, D e E do #334; o gateway mantém as URLs externas inalteradas.
 
 A autenticação é dupla: o browser envia `Authorization: Bearer <access JWT>`
 (emitido por `/api/v1/auth/login` ou `/api/v1/auth/token`); chamadas
