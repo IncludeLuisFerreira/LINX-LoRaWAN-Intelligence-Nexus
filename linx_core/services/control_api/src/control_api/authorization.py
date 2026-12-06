@@ -1,0 +1,64 @@
+"""Autorização por tenant baseada nas claims do access JWT.
+
+O control_api não consulta as tabelas de identidade. O `identity_api` já
+emitiu o token com `is_admin` e `permissions`; aqui só validamos o escopo do
+tenant. Token de serviço interno (``principal is None``) tem bypass, pois o
+chamador já validou o recurso.
+"""
+
+from typing import Any
+
+from fastapi import HTTPException, status
+
+TENANT_ACCESS_DENIED = "Tenant access denied"
+TENANT_ADMIN_REQUIRED = "Tenant admin privileges required"
+
+
+def _permissions(principal: dict[str, Any]) -> set[str]:
+    raw = principal.get("permissions")
+    if not isinstance(raw, list):
+        return set()
+    return {item for item in raw if isinstance(item, str)}
+
+
+def ensure_tenant_access(
+    principal: dict[str, Any] | None,
+    tenant_id,
+    *,
+    write: bool = False,
+    device_write: bool = False,
+) -> None:
+    """Garante que o principal pode acessar o tenant.
+
+    - ``principal is None``: token de serviço interno, permitido.
+    - ``is_admin`` no JWT: admin global, permitido.
+    - leitura: exige ``tenant:<id>:read`` ou ``tenant:<id>:admin``.
+    - escrita: exige ``tenant:<id>:admin``; ``device_write`` também aceita
+      ``device:<id>:create``.
+    """
+    if principal is None:
+        return
+    if principal.get("is_admin") is True:
+        return
+
+    permissions = _permissions(principal)
+    tenant_key = str(tenant_id)
+    tenant_admin = f"tenant:{tenant_key}:admin"
+    tenant_read = f"tenant:{tenant_key}:read"
+
+    if write:
+        if tenant_admin in permissions:
+            return
+        if device_write and f"device:{tenant_key}:create" in permissions:
+            return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=TENANT_ADMIN_REQUIRED,
+        )
+
+    if tenant_read in permissions or tenant_admin in permissions:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=TENANT_ACCESS_DENIED,
+    )

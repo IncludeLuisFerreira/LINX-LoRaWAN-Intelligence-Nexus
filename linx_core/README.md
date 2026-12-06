@@ -114,6 +114,10 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 |  `GET`  | `/api/v1/devices?app_id={id}`              | Lista os devices de uma application.               |
 | `DELETE`| `/api/v1/devices/{id}`                     | Remove um device (`204`) e deleta no ChirpStack.   |
 
+> **Migração #334:** `GET /api/v1/device-profile/` já foi movido para o
+> `control_api` (Fase A). As demais rotas de domínio seguem no `identity_api`
+> até as próximas fases.
+
 ### Rate limiting (#79)
 
 O `identity_api` aplica `100/minute` por IP em todas as rotas HTTP e
@@ -154,15 +158,18 @@ o frontend monta o link de convite.
 ### `control_api` (REST — porta 8000 interna, atrás do gateway)
 
 Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
-host e roteia `/api/v1/rules` para cá; `/api/v1/auth` continua no
-`identity_api`.
+host e roteia `/api/v1/rules` e `/api/v1/device-profile` para cá; `/api/v1/auth`
+continua no `identity_api`.
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
 | `POST` | `/api/v1/rules` | Persiste a regra no PostgreSQL global e replica ao tenant via gRPC `SyncRule`. |
+| `GET`  | `/api/v1/device-profile/` | Lista os device profiles do tenant no ChirpStack (#334 Fase A). |
 | `GET`  | `/health` | Health check do banco (público, interno). |
 
 - JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).
+- Autorização por tenant via claims `tenant:<id>:read`/`tenant:<id>:admin`;
+  `X-Service-Token` continua aceito para chamadas internas.
 - `tenant_id` é derivado da aplicação; se enviado, precisa coincidir.
 - Falha de `SyncRule` mantém a regra `pending`, grava erro/tentativa e o loop
   de retry reenvia com backoff; após `RULE_SYNC_MAX_ATTEMPTS`, marca `failed`.

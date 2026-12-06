@@ -180,7 +180,7 @@ Organizações B2B que demandam monitoramento IoT em diferentes projetos/aplica�
 
 A arquitetura move toda a inteligência para a AWS (Cloud), reduzindo o hardware nas instalações do cliente a componentes passivos de rede de sensores.
 
-O plano de controle é composto pelo `identity_api` (autenticação JWT e RBAC) e pelo `control_api` (regras, alertas e o RPC gRPC `ReportViolation`; `GetAppConfig`/`agent_bridge` deprecados na #336). A ingestão MQTT → RabbitMQ é responsabilidade do `routing`, no `middleware`. O `client_agent` é o agente por tenant responsável pelo `/health` local; ele não valida JWT nem roteia requisições de usuários. A persistência e a leitura de telemetria ficam com o `telemetry_consumer` de cada aplicação.
+O plano de controle é composto pelo `identity_api` (autenticação JWT e RBAC) e pelo `control_api` (regras, alertas, device profiles e o RPC gRPC `ReportViolation`; `GetAppConfig`/`agent_bridge` deprecados na #336). A ingestão MQTT → RabbitMQ é responsabilidade do `routing`, no `middleware`. O `client_agent` é o agente por tenant responsável pelo `/health` local; ele não valida JWT nem roteia requisições de usuários. A persistência e a leitura de telemetria ficam com o `telemetry_consumer` de cada aplicação.
 
 !Arquitetura LINX - LoRaWAN Intelligence Nexus.jpg
 
