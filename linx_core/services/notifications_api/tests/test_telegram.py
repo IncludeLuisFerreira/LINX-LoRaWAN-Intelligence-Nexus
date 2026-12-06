@@ -1,3 +1,5 @@
+import logging
+
 import httpx2
 import pytest
 
@@ -64,3 +66,15 @@ def test_send_telegram_requires_token_and_chat():
         )
     with pytest.raises(NotificationConfigurationError):
         send_telegram("", "alerta", settings=_settings())
+
+
+def test_send_telegram_does_not_log_bot_token(caplog):
+    caplog.set_level(logging.INFO)
+
+    def handler(request):
+        return httpx2.Response(200, json={"ok": True})
+
+    client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    send_telegram("42", "alerta", settings=_settings(), client=client)
+
+    assert "bot-secret" not in caplog.text

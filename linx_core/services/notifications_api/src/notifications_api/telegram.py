@@ -15,6 +15,11 @@ from notifications_api.exceptions import (
 
 logger = logging.getLogger(__name__)
 
+# O httpx2 loga a URL completa em INFO e o token do bot faz parte do path.
+# Silenciar INFO desse logger impede o vazamento mesmo com o root em INFO.
+logging.getLogger("httpx2").setLevel(logging.WARNING)
+logging.getLogger("httpcore2").setLevel(logging.WARNING)
+
 
 def _sanitize(text: str, token: str) -> str:
     if token:

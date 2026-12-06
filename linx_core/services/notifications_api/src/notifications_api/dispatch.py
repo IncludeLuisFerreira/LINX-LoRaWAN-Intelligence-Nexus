@@ -64,7 +64,15 @@ def resolve_notification_target(
                 f"channel {action_type} is disabled for application {app_key}"
             )
     else:
-        channels = tuple(settings.notification_default_channels)
+        defaults = tuple(settings.notification_default_channels)
+        if app_config is not None and app_config.channels:
+            channels = tuple(
+                channel
+                for channel in defaults
+                if channel in app_config.channels
+            )
+        else:
+            channels = defaults
 
     telegram_chat_id = (
         app_config.telegram_chat_id

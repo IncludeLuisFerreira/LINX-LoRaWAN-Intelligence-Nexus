@@ -288,3 +288,9 @@ sanitizados antes de log/raise.
   garantia de entrega. O reenvio por `ReportViolation` é apenas oportunista.
 - Duplicidade em timeout é possível porque o caller pode desistir antes do
   envio terminar; não há idempotência distribuída nesta issue.
+- A chamada do `control_api` é síncrona (timeout 10 s). Com o pool gRPC de 4
+  workers, um `notifications_api` lento pode enfileirar `ReportViolation`;
+  retry assíncrono/durable fica para issue futura.
+- `SMTP_TIMEOUT_SECONDS` é por operação de socket; um envio completo pode
+  ultrapassar o budget de 8 s. O `control_api` pode retornar `delivered=false`
+  enquanto o e-mail ainda está em trânsito.

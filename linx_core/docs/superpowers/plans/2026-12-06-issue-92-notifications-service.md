@@ -20,7 +20,7 @@
 - Telegram e e-mail rodam em paralelo; timeout por canal `8s`, client `control_api` `10s`.
 - `NOTIFICATIONS_SERVICE_TOKEN` é obrigatório no serviço; credenciais de canal ausentes não derrubam o startup.
 - Nunca logar token do Telegram, senha SMTP ou URL completa do Telegram.
-- `.env` real nunca é commitado; apenas `.env.example` e `notifications_api.env.example`.
+- `.env` real nunca é commitado; apenas `.env.example`.
 - `git add` explícito, arquivo por arquivo; sem `git add .`, `git add -A` ou `git commit -a`.
 - Commits Conventional Commits em português com `(#92)`.
 - Lint obrigatório por pacote: `black --check src tests`, `isort --check-only src tests`, `flake8 src tests`, `mypy src tests`.
@@ -641,7 +641,6 @@ git commit -m "feat(notifications): expõe endpoint interno autenticado (#92)"
 
 **Files:**
 - Create: `linx_core/services/notifications_api/Dockerfile`
-- Create: `linx_core/notifications_api.env.example`
 - Modify: `linx_core/docker-compose.yml`
 - Modify: `linx_core/.env.example`
 - Modify: `linx_core/pyproject.toml`
@@ -664,10 +663,7 @@ Seguir `control_api/Dockerfile`: builder com Python 3.12, Poetry 2.4.1, copiar `
       context: .
       dockerfile: services/notifications_api/Dockerfile
     restart: unless-stopped
-    env_file:
-      - .env
-      - path: notifications_api.env
-        required: false
+    env_file: .env
     expose:
       - "8000"
     networks:
@@ -695,7 +691,6 @@ Adicionar `notifications_api` em `control_api.depends_on` com `condition: servic
 
 Em `linx_core/.env.example`, adicionar bloco comentado com:
 `NOTIFICATIONS_SERVICE_TOKEN=change-me-in-production`, `TELEGRAM_BOT_TOKEN=`, `TELEGRAM_DEFAULT_CHAT_ID=`, `TELEGRAM_API_BASE_URL=https://api.telegram.org`, `TELEGRAM_TIMEOUT_SECONDS=8`, `SMTP_HOST=`, `SMTP_PORT=587`, `SMTP_USER=`, `SMTP_PASSWORD=`, `SMTP_FROM=`, `SMTP_USE_TLS=true`, `SMTP_USE_SSL=false`, `SMTP_TIMEOUT_SECONDS=8`, `NOTIFICATION_DEFAULT_CHANNELS=[]`, `NOTIFICATION_DEFAULT_EMAIL_TO=[]`, `NOTIFICATION_APPS={}`.
-Em `linx_core/notifications_api.env.example`, repetir apenas o bloco de segredos/canais com comentários.
 
 - [ ] **Step 4: Atualizar task runner, CI e README**
 
@@ -712,7 +707,6 @@ Expected: sem erro (variáveis obrigatórias podem ser supridas por `.env` local
 
 ```bash
 git add linx_core/services/notifications_api/Dockerfile \
-  linx_core/notifications_api.env.example \
   linx_core/docker-compose.yml \
   linx_core/.env.example \
   linx_core/pyproject.toml \

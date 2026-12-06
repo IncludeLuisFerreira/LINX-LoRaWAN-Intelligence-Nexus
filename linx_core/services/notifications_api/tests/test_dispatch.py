@@ -41,6 +41,17 @@ def test_missing_app_falls_back_to_global_destinations():
     assert target.email_to == ("ops@test",)
 
 
+def test_default_channels_respect_app_allow_list():
+    settings = _settings(
+        notification_default_channels=["telegram", "email"],
+        notification_apps={
+            "app-1": {"channels": ["telegram"], "telegram_chat_id": "42"}
+        },
+    )
+    target = resolve_notification_target("app-1", None, settings)
+    assert target.channels == ("telegram",)
+
+
 def test_app_allow_list_blocks_channel():
     settings = _settings(
         notification_apps={

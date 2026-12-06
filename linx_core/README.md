@@ -214,6 +214,12 @@ aplicação e dispara Telegram e/ou e-mail.
   Falha de um canal não impede o outro e retorna `ok=false` no resultado.
 - Entrega é best-effort: o `Alert` persistido não é perdido se o serviço estiver
   indisponível; `Alert.notified` só vira `true` quando há entrega.
+- A chamada do `control_api` é síncrona, com timeout de 10 s. Com o pool gRPC
+  de 4 workers, um `notifications_api` lento pode enfileirar `ReportViolation`;
+  retry durável/assíncrono fica para issue futura.
+- No SMTP, `SMTP_TIMEOUT_SECONDS` vale por operação de socket (DNS, connect,
+  STARTTLS, login, envio). Um envio completo pode ultrapassar 8 s; o
+  `control_api` pode desistir em 10 s e o e-mail ainda ser entregue.
 
 Teste manual do serviço (com o `.env` preenchido e o serviço rodando em
 `:8001`):
@@ -568,6 +574,7 @@ cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERV
 cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY e APP_KEY_ENCRYPTION_KEY só no identity_api
 cp control_api.env.example control_api.env     # JWT_PUBLIC_KEY e AGENT_REPORT_TOKEN do gRPC (openssl rand -hex 32)
 # preencha também NOTIFICATIONS_SERVICE_TOKEN, TELEGRAM_* e SMTP_* no .env
+# o Compose falha sem NOTIFICATIONS_SERVICE_TOKEN (interpolação obrigatória)
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
