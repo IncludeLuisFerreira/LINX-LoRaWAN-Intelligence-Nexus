@@ -145,6 +145,34 @@ def test_login_rejects_open_redirect(monkeypatch):
     assert allowed.status_code == 302
 
 
+def test_login_platform_defaults_to_platform_app_callback(monkeypatch):
+    _configure(monkeypatch)
+
+    response = client.get(
+        "/api/auth/login",
+        params={"mode": "platform"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    redirect_cookie = response.cookies.get("linx_oauth_redirect_to")
+    assert redirect_cookie is not None
+    assert redirect_cookie.strip('"') == "http://localhost:5173/auth/callback"
+
+
+def test_login_platform_requires_platform_app_url(monkeypatch):
+    _configure(monkeypatch)
+    monkeypatch.setattr(settings, "platform_app_url", "")
+
+    response = client.get(
+        "/api/auth/login",
+        params={"mode": "platform"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 503
+
+
 def test_callback_rejects_state_mismatch(monkeypatch):
     _configure(monkeypatch)
     login = client.get("/api/auth/login", follow_redirects=False)

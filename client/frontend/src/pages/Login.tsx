@@ -70,6 +70,19 @@ export default function Login() {
           Entrar com Cognito
         </a>
 
+        <p className="text-center text-sm text-slate-400">
+          Não tem conta?{' '}
+          <a
+            href={buildCognitoLoginUrl(
+              `${window.location.origin}/auth/callback`,
+              true,
+            )}
+            className="font-semibold text-blue-400 transition hover:text-blue-300"
+          >
+            Criar conta
+          </a>
+        </p>
+
         <div className="flex items-center gap-3 text-xs uppercase tracking-wide text-slate-500">
           <span className="h-px flex-1 bg-slate-800" />
           ou

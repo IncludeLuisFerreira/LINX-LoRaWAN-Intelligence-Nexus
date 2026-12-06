@@ -42,6 +42,17 @@ describe('login', () => {
     expect(url.searchParams.get('redirect_to')).toBe(
       'http://localhost:5173/auth/callback',
     );
+    expect(url.searchParams.get('signup')).toBeNull();
+    vi.unstubAllEnvs();
+  });
+
+  it('adds signup=1 when building the Cognito signup URL', () => {
+    vi.stubEnv('VITE_AUTH_URL', '/api/auth');
+    const url = new URL(
+      buildCognitoLoginUrl('http://localhost:5173/auth/callback', true),
+    );
+
+    expect(url.searchParams.get('signup')).toBe('1');
     vi.unstubAllEnvs();
   });
 

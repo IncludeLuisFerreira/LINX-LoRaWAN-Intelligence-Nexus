@@ -278,6 +278,13 @@ def login(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="redirect_to inválido para a plataforma.",
                 )
+    elif mode == "platform":
+        if not settings.platform_app_url:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="PLATFORM_APP_URL não configurado.",
+            )
+        validated_redirect = f"{settings.platform_app_url}/auth/callback"
 
     response = RedirectResponse(
         cognito.authorize_url(

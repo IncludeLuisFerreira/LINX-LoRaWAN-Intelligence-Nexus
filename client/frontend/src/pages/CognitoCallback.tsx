@@ -3,6 +3,20 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { getErrorMessage } from '../services/api';
 import { exchangeCognitoCode } from '../services/auth';
+import { tenantService } from '../services/tenant';
+
+async function resolvePostLoginDestination(): Promise<string> {
+  try {
+    const tenants = await tenantService.list();
+    if (tenants.length === 0) {
+      return '/onboarding';
+    }
+  } catch (err) {
+    // Falha ao listar tenants não pode prender o usuário na tela de callback.
+    console.error('Falha ao resolver tenant pós-login:', err);
+  }
+  return '/tenants';
+}
 
 export default function CognitoCallback() {
   const [params] = useSearchParams();
@@ -27,9 +41,9 @@ export default function CognitoCallback() {
     window.history.replaceState({}, '', window.location.pathname);
 
     exchangeCognitoCode(code)
-      .then((session) => {
+      .then(async (session) => {
         loginWithToken(session.access_token);
-        navigate('/tenants', { replace: true });
+        navigate(await resolvePostLoginDestination(), { replace: true });
       })
       .catch((err) => {
         setError(

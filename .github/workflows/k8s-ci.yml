@@ -54,3 +54,10 @@ jobs:
         run: |
           out="$(kubectl kustomize infra/kubernetes/overlays/ecr)"
           test -n "$out"
+
+      - name: Render platform overlay
+        run: |
+          out="$(kubectl kustomize infra/kubernetes/overlays/platform)"
+          test -n "$out"
+          echo "$out" | grep -q "image: includeluisferreira/linx-frontend:sha-<SHORT_SHA>"
+          echo "$out" | grep -q "imagePullPolicy: IfNotPresent"
