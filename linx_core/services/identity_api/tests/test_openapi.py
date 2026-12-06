@@ -26,20 +26,13 @@ def test_openapi_exposes_tenant_crud():
     )
 
 
-def test_openapi_exposes_applications_crud():
+def test_openapi_does_not_expose_migrated_application_routes():
     paths = _openapi()["paths"]
 
-    assert {"get", "post"} <= set(
-        paths["/api/v1/tenant/{tenant_id}/applications"]
+    assert "/api/v1/tenant/{tenant_id}/applications" not in paths
+    assert (
+        "/api/v1/tenant/{tenant_id}/applications/{application_id}" not in paths
     )
-    assert {"get", "patch", "delete"} <= set(
-        paths["/api/v1/tenant/{tenant_id}/applications/{application_id}"]
-    )
-    provision = paths[
-        "/api/v1/tenant/{tenant_id}/applications/{application_id}" "/provision"
-    ]
-    assert "post" in provision
-    assert "404" in provision["post"]["responses"]
 
 
 def test_openapi_exposes_job_status_endpoint():
@@ -51,7 +44,7 @@ def test_openapi_exposes_job_status_endpoint():
 def test_openapi_schemas_have_id_uuid_and_name():
     schemas = _openapi()["components"]["schemas"]
 
-    for schema_name in ("TenantResponse", "ApplicationResponse"):
+    for schema_name in ("TenantResponse",):
         properties = schemas[schema_name]["properties"]
         assert properties["id"]["type"] == "string"
         assert properties["id"]["format"] == "uuid"
@@ -63,17 +56,6 @@ def test_openapi_does_not_expose_migrated_device_routes():
 
     assert "/api/v1/devices" not in paths
     assert "/api/v1/devices/{device_id}" not in paths
-
-
-def test_openapi_list_endpoints_expose_pagination():
-    paths = _openapi()["paths"]
-
-    for path in ("/api/v1/tenant/{tenant_id}/applications",):
-        parameters = {
-            parameter["name"]
-            for parameter in paths[path]["get"].get("parameters", [])
-        }
-        assert {"skip", "limit"} <= parameters
 
 
 def test_openapi_exposes_auth_routes():

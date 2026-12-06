@@ -38,6 +38,12 @@ os.environ.setdefault(
     "CHIRPSTACK_API_TOKEN", "test-chirpstack-token-0123456789abcdef"
 )
 os.environ.setdefault("APP_KEY_ENCRYPTION_KEY", "11" * 32)
+os.environ.setdefault("RABBITMQ_ADMIN_PASSWORD", "ci-rabbit-admin-pass")
+os.environ.setdefault("RABBITMQ_TENANT_SECRET", "ci-rabbit-tenant-secret")
+os.environ.setdefault(
+    "PROVISIONER_SERVICE_TOKEN", "test-provisioner-token-0123456789abcdef"
+)
+os.environ.setdefault("RABBITMQ_AMQP_URL", "amqp://linx:ci@localhost:5672/")
 # O servidor gRPC do processo é coberto pelos testes de integração que
 # sobem um servidor real em 127.0.0.1:0; o lifespan do app não sobe gRPC.
 os.environ.setdefault("GRPC_ENABLED", "false")
@@ -82,6 +88,38 @@ def db_session() -> Generator[object, None, None]:
     session.close()
     transaction.rollback()
     connection.close()
+
+
+@pytest.fixture(autouse=True)
+def rabbitmq():
+    from control_api.dependencies import get_rabbitmq_client
+    from control_api.main import app
+    from tests.fakes import FakeRabbitMQClient
+
+    fake = FakeRabbitMQClient()
+
+    def override() -> FakeRabbitMQClient:
+        return fake
+
+    app.dependency_overrides[get_rabbitmq_client] = override
+    yield fake
+    app.dependency_overrides.pop(get_rabbitmq_client, None)
+
+
+@pytest.fixture(autouse=True)
+def docker_provisioner():
+    from control_api.dependencies import get_docker_provisioner_client
+    from control_api.main import app
+    from tests.fakes import FakeProvisionerClient
+
+    fake = FakeProvisionerClient()
+
+    def override() -> FakeProvisionerClient:
+        return fake
+
+    app.dependency_overrides[get_docker_provisioner_client] = override
+    yield fake
+    app.dependency_overrides.pop(get_docker_provisioner_client, None)
 
 
 @pytest.fixture

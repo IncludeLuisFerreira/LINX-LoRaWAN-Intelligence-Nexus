@@ -6,12 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 from linx_shared.models.application_instance import ApplicationInstance
 
-from identity_api.dependencies import get_chirpstack_client
-from identity_api.main import app
-from tests.auth import AUTH
+from control_api.dependencies import get_chirpstack_client
+from control_api.main import app
 from tests.fakes import FakeChirpStackClient
 
-client = TestClient(app, headers=AUTH)
+SERVICE_TOKEN = "test-service-token-0123456789abcdef"
+client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
 
 
 @pytest.fixture(autouse=True)
@@ -31,13 +31,26 @@ def chirpstack() -> Generator[FakeChirpStackClient, None, None]:
     app.dependency_overrides.pop(get_chirpstack_client, None)
 
 
+_test_db = None
+
+
+@pytest.fixture(autouse=True)
+def _db_context(db_session):
+    global _test_db
+    _test_db = db_session
+    yield
+    _test_db = None
+
+
 def _create_tenant(name: str = "Tenant Status") -> str:
-    response = client.post(
-        "/api/v1/tenant/",
-        json={"name": name, "description": "Descrição do teste"},
-    )
-    assert response.status_code == 201
-    return response.json()["id"]
+    from linx_shared.models.tenant import Tenant
+
+    assert _test_db is not None
+    tenant = Tenant(name=name, description="")
+    _test_db.add(tenant)
+    _test_db.commit()
+    _test_db.refresh(tenant)
+    return str(tenant.id)
 
 
 def _create_application(tenant_id: str, name: str = "App Status") -> str:

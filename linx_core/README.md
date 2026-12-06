@@ -103,17 +103,12 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 | `PATCH` | `/api/v1/tenant/{id}`      | Atualiza parcialmente um tenant.                   |
 | `DELETE`| `/api/v1/tenant/{id}`      | Remove um tenant (`204`).                          |
 | `POST`  | `/api/v1/tenant/{tenant_id}/invite`         | Gera convite admin-only (TTL 48h).    |
-| `POST`  | `/api/v1/tenant/{id}/applications`          | Cria uma application no tenant.       |
-|  `GET`  | `/api/v1/tenant/{id}/applications`          | Lista as applications do tenant.      |
-|  `GET`  | `/api/v1/tenant/{id}/applications/{app_id}` | Busca uma application.                |
-| `PATCH` | `/api/v1/tenant/{id}/applications/{app_id}` | Atualiza parcialmente uma application.|
-| `DELETE`| `/api/v1/tenant/{id}/applications/{app_id}` | Remove a application, o container e a rede dedicada (`204`). |
-| `POST`  | `/api/v1/tenant/{id}/applications/{app_id}/provision` | Enfileira o provisionamento assíncrono do container (`202 Accepted`). |
 |  `GET`  | `/api/v1/tenant/{id}/jobs/{job_id}`        | Consulta o status do job de provisionamento.      |
 
-> **Migração #334:** `GET /api/v1/device-profile/` (Fase A) e `/api/v1/devices`
-> (Fase B) já foram movidos para o `control_api`. As demais rotas de domínio
-> seguem no `identity_api` até as próximas fases.
+> **Migração #334:** `device-profile` (Fase A), `/api/v1/devices` (Fase B) e
+> `/api/v1/tenant/{id}/applications` + status (Fase C) já foram movidos para o
+> `control_api`. Tenant, invite e jobs seguem no `identity_api` até as próximas
+> fases.
 
 ### Rate limiting (#79)
 
@@ -155,8 +150,9 @@ o frontend monta o link de convite.
 ### `control_api` (REST — porta 8000 interna, atrás do gateway)
 
 Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
-host e roteia `/api/v1/rules`, `/api/v1/device-profile` e `/api/v1/devices`
-para cá; `/api/v1/auth` continua no `identity_api`.
+host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices` e
+`/api/v1/tenant/{id}/applications` para cá; `/api/v1/auth` continua no
+`identity_api`.
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
@@ -166,6 +162,13 @@ para cá; `/api/v1/auth` continua no `identity_api`.
 | `POST` | `/api/v1/devices` | Cria um device, criptografa o `app_key` e provisiona no ChirpStack (#334 Fase B). |
 | `PATCH` | `/api/v1/devices/{device_id}` | Atualiza o nickname do device. |
 | `DELETE` | `/api/v1/devices/{device_id}` | Remove o device e o deleta no ChirpStack. |
+| `POST` | `/api/v1/tenant/{tenant_id}/applications` | Cria a application, provisiona RabbitMQ e enfileira o job (#334 Fase C). |
+| `GET` | `/api/v1/tenant/{tenant_id}/applications` | Lista as applications do tenant. |
+| `GET` | `/api/v1/tenant/{tenant_id}/applications/{application_id}` | Busca uma application. |
+| `PATCH` | `/api/v1/tenant/{tenant_id}/applications/{application_id}` | Atualiza a application e replica no ChirpStack. |
+| `DELETE` | `/api/v1/tenant/{tenant_id}/applications/{application_id}` | Remove a application, container/rede e credencial RabbitMQ. |
+| `POST` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/provision` | Enfileira/reaproveita o job de provisionamento. |
+| `GET` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/status` | Consulta o status da instância. |
 | `GET`  | `/health` | Health check do banco (público, interno). |
 
 - JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).

@@ -1,13 +1,15 @@
 from collections.abc import Generator
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from time import sleep
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import grpc
+import jwt
 import pytest
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
+from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.clients.docker_provisioner import ProvisionerClientError
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.rabbitmq import (
@@ -15,53 +17,34 @@ from linx_shared.core.rabbitmq import (
     tenant_namespace_regex,
     tenant_user,
 )
-from linx_shared.db.base import engine, get_db
 from linx_shared.models.job import Job
 from linx_shared.schemas.application import ApplicationCreate
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from identity_api.config import settings
-from identity_api.dependencies import (
+from control_api.config import settings
+from control_api.dependencies import (
     get_chirpstack_client,
     get_docker_provisioner_client,
 )
-from identity_api.main import app
-from identity_api.routes.application import create_application
-from tests.auth import AUTH
+from control_api.main import app
+from control_api.routes.application import create_application
 from tests.fakes import FakeChirpStackClient, FakeProvisionerClient
 
-client = TestClient(app, headers=AUTH)
+SERVICE_TOKEN = "test-service-token-0123456789abcdef"
+client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
 
 
 @pytest.fixture(autouse=True)
 def chirpstack() -> Generator[FakeChirpStackClient, None, None]:
-    """Isola cada teste em uma transação revertida e mocka o ChirpStack."""
-    connection = engine.connect()
-    transaction = connection.begin()
-
-    def override_get_db() -> Generator[Session, None, None]:
-        session = Session(
-            bind=connection,
-            join_transaction_mode="create_savepoint",
-        )
-        try:
-            yield session
-        finally:
-            session.close()
-
+    """Mocka o ChirpStack; o banco vem do db_session do conftest."""
     fake = FakeChirpStackClient()
 
     def override_chirpstack() -> FakeChirpStackClient:
         return fake
 
-    app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_chirpstack_client] = override_chirpstack
     yield fake
-    app.dependency_overrides.pop(get_db, None)
     app.dependency_overrides.pop(get_chirpstack_client, None)
-    transaction.rollback()
-    connection.close()
 
 
 @pytest.fixture(autouse=True)
@@ -76,13 +59,52 @@ def provisioner() -> Generator[FakeProvisionerClient, None, None]:
     app.dependency_overrides.pop(get_docker_provisioner_client, None)
 
 
+_test_db = None
+
+
+@pytest.fixture(autouse=True)
+def _db_context(db_session):
+    global _test_db
+    _test_db = db_session
+    yield
+    _test_db = None
+
+
 def _create_tenant(name: str = "Tenant Teste") -> str:
-    response = client.post(
-        "/api/v1/tenant/",
-        json={"name": name, "description": "Descrição do teste"},
-    )
-    assert response.status_code == 201
-    return response.json()["id"]
+    from linx_shared.models.tenant import Tenant
+
+    assert _test_db is not None
+    tenant = Tenant(name=name, description="")
+    _test_db.add(tenant)
+    _test_db.commit()
+    _test_db.refresh(tenant)
+    return str(tenant.id)
+
+
+def _jwt_headers(
+    jwt_private_key: str,
+    tenant_id: str,
+    *,
+    is_admin: bool = False,
+    permissions: list[str] | None = None,
+) -> dict[str, str]:
+    now = datetime.now(timezone.utc)
+    claims = {
+        "sub": str(uuid4()),
+        "type": "access",
+        "is_admin": is_admin,
+        "permissions": (
+            [f"tenant:{tenant_id}:read"]
+            if permissions is None
+            else permissions
+        ),
+        "iss": JWT_ISSUER,
+        "aud": ACCESS_TOKEN_AUDIENCE,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=5)).timestamp()),
+    }
+    token = jwt.encode(claims, jwt_private_key, algorithm="RS256")
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _applications_url(tenant_id: str) -> str:
@@ -683,3 +705,33 @@ def test_delete_application_without_provisioner_skips_docker_cleanup(
     response = _delete_application(db_session, tenant_id, created["id"])
 
     assert response.status_code == 204
+
+
+def test_member_cannot_access_application_of_other_tenant(
+    db_session, jwt_private_key
+):
+    tenant_a = _create_tenant("Tenant A")
+    tenant_b = _create_tenant("Tenant B")
+    application_b = client.post(
+        _applications_url(tenant_b), json={"name": "App B"}
+    ).json()
+    headers = _jwt_headers(jwt_private_key, tenant_a)
+
+    listing = client.get(_applications_url(tenant_b), headers=headers)
+    detail = client.get(
+        f"{_applications_url(tenant_b)}/{application_b['id']}",
+        headers=headers,
+    )
+    create = client.post(
+        _applications_url(tenant_b),
+        headers=headers,
+        json={"name": "Nova"},
+    )
+    status = client.get(
+        f"{_applications_url(tenant_b)}/{application_b['id']}/status",
+        headers=headers,
+    )
+
+    for response in (listing, detail, create, status):
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Tenant access denied"}

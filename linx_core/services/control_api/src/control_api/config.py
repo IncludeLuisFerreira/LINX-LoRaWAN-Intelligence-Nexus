@@ -12,7 +12,7 @@ from linx_shared.crypto import (
     AppKeyCryptoError,
     load_app_key_encryption_key,
 )
-from pydantic import Field, ValidationInfo, field_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 
 class ControleSettings(Settings):
@@ -31,6 +31,15 @@ class ControleSettings(Settings):
     chirpstack_use_tls: bool = True
     chirpstack_ca_cert: str | None = None
     app_key_encryption_key: str = Field(default="", repr=False)
+    rabbitmq_management_url: str = "http://rabbitmq:15672"
+    rabbitmq_admin_user: str = "linx"
+    rabbitmq_admin_password: str = Field(default="", repr=False)
+    rabbitmq_vhost: str = "/"
+    rabbitmq_tenant_secret: str = Field(default="", repr=False)
+    rabbitmq_amqp_host: str = "rabbitmq:5672"
+    job_max_attempts: int = 3
+    provisioner_grpc_host: str = ""
+    provisioner_grpc_timeout_seconds: float = 10.0
     rule_sync_worker_enabled: bool = True
     rule_sync_interval_seconds: float = 30.0
     rule_sync_max_attempts: int = 5
@@ -98,6 +107,42 @@ class ControleSettings(Settings):
     @property
     def app_key_encryption_key_bytes(self) -> bytes:
         return load_app_key_encryption_key(self.app_key_encryption_key)
+
+    @field_validator("rabbitmq_admin_password")
+    @classmethod
+    def _validate_rabbitmq_admin_password(cls, value: str) -> str:
+        return require_secret("RABBITMQ_ADMIN_PASSWORD", value)
+
+    @field_validator("rabbitmq_tenant_secret")
+    @classmethod
+    def _validate_rabbitmq_tenant_secret(cls, value: str) -> str:
+        return require_secret("RABBITMQ_TENANT_SECRET", value)
+
+    @field_validator("job_max_attempts")
+    @classmethod
+    def _validate_job_max_attempts(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("JOB_MAX_ATTEMPTS deve ser maior que zero")
+        return value
+
+    @field_validator("provisioner_grpc_timeout_seconds")
+    @classmethod
+    def _validate_provisioner_timeout(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError(
+                "PROVISIONER_GRPC_TIMEOUT_SECONDS deve ser maior que zero"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _validate_provisioner_service_token(self) -> "ControleSettings":
+        if self.provisioner_grpc_host:
+            self.provisioner_service_token = require_secret(
+                "PROVISIONER_SERVICE_TOKEN",
+                self.provisioner_service_token,
+                min_length=32,
+            )
+        return self
 
     @field_validator("chirpstack_use_tls")
     @classmethod

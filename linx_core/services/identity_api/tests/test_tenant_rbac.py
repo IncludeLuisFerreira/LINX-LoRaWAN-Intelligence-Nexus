@@ -5,7 +5,6 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
@@ -176,59 +175,6 @@ def test_service_token_still_sees_all_tenants_and_creates(
     )
     assert created.status_code == 201
     assert db_session.get(Tenant, UUID(created.json()["id"])) is not None
-
-
-def test_member_cannot_reach_application_or_devices_of_other_tenant(
-    db_session: Session,
-):
-    member = _create_user(db_session)
-    tenant_a = _create_tenant(db_session, "Tenant A")
-    tenant_b = _create_tenant(db_session, "Tenant B")
-    _add_membership(db_session, tenant_a, member)
-    application_b = Application(tenant_id=tenant_b.id, name="App B")
-    db_session.add(application_b)
-    db_session.commit()
-    db_session.refresh(application_b)
-    headers = _auth(member, db_session)
-
-    own = client.get(
-        f"/api/v1/tenant/{tenant_a.id}/applications", headers=headers
-    )
-    other = client.get(
-        f"/api/v1/tenant/{tenant_b.id}/applications", headers=headers
-    )
-    other_get = client.get(
-        f"/api/v1/tenant/{tenant_b.id}/applications/{application_b.id}",
-        headers=headers,
-    )
-    other_create = client.post(
-        f"/api/v1/tenant/{tenant_b.id}/applications",
-        headers=headers,
-        json={"name": "Nova", "description": ""},
-    )
-    other_status = client.get(
-        f"/api/v1/tenant/{tenant_b.id}/applications/{application_b.id}/status",
-        headers=headers,
-    )
-
-    assert own.status_code == 200
-    assert own.json() == []
-    for response in (
-        other,
-        other_get,
-        other_create,
-        other_status,
-    ):
-        assert response.status_code == 403
-        assert response.json() == {"detail": "Tenant access denied"}
-
-    service_view = client.get(
-        f"/api/v1/tenant/{tenant_b.id}/applications", headers=AUTH
-    )
-    assert service_view.status_code == 200
-    assert [item["id"] for item in service_view.json()] == [
-        str(application_b.id)
-    ]
 
 
 def test_user_creating_tenant_becomes_tenant_admin(db_session: Session):
