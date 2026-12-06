@@ -542,6 +542,13 @@ Resposta esperada (`200`):
 | `RATE_LIMIT_DEFAULT` | Limite global por IP (formato do `limits`).                      | `100/minute`                    |
 | `RATE_LIMIT_LOGIN`   | Limite compartilhado de login/token por IP.                      | `10/minute`                     |
 | `REDIS_URL`          | Redis de convites no DB 1 (TTL 48h). O Compose aponta para `redis://redis:6379/1`; o default `localhost` exige um Redis acessível pelo host (o do Compose é `expose`-only). | `redis://localhost:6379/1` |
+| `COGNITO_DOMAIN`     | Domínio da Hosted UI (output `cognito_domain`). Vazio desabilita `/api/auth/*`. | *(vazio)* |
+| `COGNITO_CLIENT_ID`  | Client ID público do app Cognito (output `cognito_client_id`).  | *(vazio)* |
+| `COGNITO_USER_POOL_ID` | ID do user pool (output `cognito_user_pool_id`).               | *(vazio)* |
+| `COGNITO_REGION`     | Região do user pool.                                             | `us-east-2`                     |
+| `SITE_URL`           | URL pública do site (callback/logout e cookie Secure).           | `http://localhost:4321`         |
+| `ALLOWED_ORIGINS`    | Origens extras da SPA, separadas por vírgula.                    | `http://localhost:4321,http://localhost:5173` |
+| `PLATFORM_APP_URL`   | Origem da SPA para o redirect de login Cognito.                  | `http://localhost:5173`         |
 | `FORWARDED_ALLOW_IPS` | Redes de proxies confiáveis para `X-Forwarded-For`.             | `172.16.0.0/12`                 |
 | `AGENT_REPORT_TOKEN` | Token Bearer do `ReportViolation` (mín. 32 chars, distinto dos demais). Fica em `control_api.env`, não no `.env` compartilhado. | *(obrigatório com GRPC_ENABLED=true)* |
 | `GRPC_HOST`          | Endereço de bind do `control_api` (gRPC).                        | `0.0.0.0`                       |

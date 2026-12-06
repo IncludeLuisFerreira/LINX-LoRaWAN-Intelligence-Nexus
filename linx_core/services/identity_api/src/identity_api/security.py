@@ -53,6 +53,12 @@ ADMIN_PERMISSIONS = [
 ]
 WS_TICKET_TYPE = "ws"
 WS_TICKET_TTL = timedelta(minutes=1)
+WEBSITE_SESSION_TYPE = "website"
+WEBSITE_SESSION_AUDIENCE = "linx-website"
+WEBSITE_SESSION_TTL = timedelta(days=7)
+COGNITO_EXCHANGE_TYPE = "cognito_exchange"
+COGNITO_EXCHANGE_AUDIENCE = "linx-cognito-exchange"
+COGNITO_EXCHANGE_TTL = timedelta(minutes=2)
 MIN_SERVICE_TOKEN_LENGTH = 32
 PLACEHOLDER_SERVICE_TOKENS = frozenset(
     {"changeme", "change-me", "change-me-in-production"}
@@ -184,6 +190,87 @@ def create_ws_ticket(user: User, app_id: str) -> str:
         WS_TICKET_TTL,
         WS_TICKET_AUDIENCE,
     )
+
+
+def create_website_session(
+    user: User,
+    tenant_id: UUID | None = None,
+    name: str | None = None,
+) -> str:
+    """Sessão do site institucional (cookie httpOnly linx_session)."""
+    return _encode_token(
+        {
+            "sub": str(user.id),
+            "email": user.email,
+            "name": name,
+            "type": WEBSITE_SESSION_TYPE,
+            "tenant_id": str(tenant_id) if tenant_id else None,
+        },
+        WEBSITE_SESSION_TTL,
+        WEBSITE_SESSION_AUDIENCE,
+    )
+
+
+def decode_website_session(token: str) -> dict[str, Any]:
+    """Valida o JWT da sessão do site e devolve as claims."""
+    try:
+        claims = jwt.decode(
+            token,
+            JWT_PUBLIC_KEY,
+            algorithms=[JWT_ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=WEBSITE_SESSION_AUDIENCE,
+            options={"require": REQUIRED_TOKEN_CLAIMS},
+        )
+    except jwt.PyJWTError as exc:
+        raise ValueError("invalid website session") from exc
+
+    if claims.get("type") != WEBSITE_SESSION_TYPE:
+        raise ValueError("invalid website session")
+    return claims
+
+
+def create_cognito_exchange_token(
+    user: User,
+    tenant_id: UUID | None = None,
+) -> str:
+    """Código de curta duração para a SPA trocar por um JWT próprio."""
+    return _encode_token(
+        {
+            "sub": str(user.id),
+            "type": COGNITO_EXCHANGE_TYPE,
+            "tenant_id": str(tenant_id) if tenant_id else None,
+            "jti": str(uuid4()),
+        },
+        COGNITO_EXCHANGE_TTL,
+        COGNITO_EXCHANGE_AUDIENCE,
+    )
+
+
+def decode_cognito_exchange_token(token: str) -> UUID:
+    """Valida o código de troca e devolve o UUID do usuário."""
+    try:
+        claims = jwt.decode(
+            token,
+            JWT_PUBLIC_KEY,
+            algorithms=[JWT_ALGORITHM],
+            issuer=JWT_ISSUER,
+            audience=COGNITO_EXCHANGE_AUDIENCE,
+            options={"require": REQUIRED_TOKEN_CLAIMS},
+        )
+    except jwt.PyJWTError as exc:
+        raise ValueError("invalid cognito exchange token") from exc
+
+    if claims.get("type") != COGNITO_EXCHANGE_TYPE:
+        raise ValueError("invalid cognito exchange token")
+
+    subject = claims.get("sub")
+    if not isinstance(subject, str):
+        raise ValueError("invalid cognito exchange token")
+    try:
+        return UUID(subject)
+    except ValueError as exc:
+        raise ValueError("invalid cognito exchange token") from exc
 
 
 def _configured_service_token() -> str:

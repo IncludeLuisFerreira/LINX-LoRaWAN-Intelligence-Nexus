@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
+from fastapi.middleware.cors import CORSMiddleware
 from linx_shared.db.base import get_db
 from linx_shared.logging import (
     configure_logging,
@@ -22,6 +23,10 @@ from identity_api.routes.application_status import (
     router as application_status_router,
 )
 from identity_api.routes.auth import router as auth_router
+from identity_api.routes.cognito_auth import (
+    exchange_router as cognito_exchange_router,
+)
+from identity_api.routes.cognito_auth import router as cognito_auth_router
 from identity_api.routes.device_profile import router as device_profile_router
 from identity_api.routes.devices import router as devices_router
 from identity_api.routes.invite import router as invite_router
@@ -75,6 +80,15 @@ def create_app() -> FastAPI:
     )
     application.add_middleware(IdentityRateLimitMiddleware)
 
+    if identity_settings.allowed_origins_list:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=identity_settings.allowed_origins_list,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
     auth = [Depends(get_current_principal)]
     admin = [Depends(require_admin)]
 
@@ -98,6 +112,10 @@ def create_app() -> FastAPI:
 
     # Login é público: o usuário ainda não possui access JWT.
     application.include_router(auth_router)
+    # Cognito do site/plataforma: rotas públicas, protegidas por state/PKCE e
+    # pelo cookie de sessão próprio.
+    application.include_router(cognito_auth_router)
+    application.include_router(cognito_exchange_router)
     application.include_router(tenant_router, dependencies=auth)
     application.include_router(membership_router, dependencies=admin)
     application.include_router(application_router, dependencies=auth)

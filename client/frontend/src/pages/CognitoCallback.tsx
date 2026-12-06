@@ -1,0 +1,59 @@
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
+import { getErrorMessage } from '../services/api';
+import { exchangeCognitoCode } from '../services/auth';
+
+export default function CognitoCallback() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { loginWithToken } = useAuth();
+  const code = params.get('code');
+  const [error, setError] = useState<string | null>(
+    code ? null : 'Código de login ausente.',
+  );
+  const started = useRef(false);
+
+  useEffect(() => {
+    if (started.current || !code) return;
+    started.current = true;
+
+    exchangeCognitoCode(code)
+      .then((session) => {
+        loginWithToken(session.access_token);
+        navigate('/tenants', { replace: true });
+      })
+      .catch((err) => {
+        setError(
+          getErrorMessage(err, 'Não foi possível concluir o login Cognito.'),
+        );
+      });
+  }, [code, loginWithToken, navigate]);
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-slate-100">
+      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center shadow-xl">
+        {error ? (
+          <>
+            <h1 className="text-xl font-bold text-white">Falha no login</h1>
+            <p className="mt-2 text-sm text-red-400">{error}</p>
+            <button
+              type="button"
+              onClick={() => navigate('/login', { replace: true })}
+              className="mt-5 w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500"
+            >
+              Voltar para o login
+            </button>
+          </>
+        ) : (
+          <>
+            <h1 className="text-xl font-bold text-white">Concluindo login…</h1>
+            <p className="mt-2 text-sm text-slate-400">
+              Validando a sessão com o Cognito.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

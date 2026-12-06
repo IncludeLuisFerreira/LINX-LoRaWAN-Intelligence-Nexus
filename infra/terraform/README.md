@@ -487,6 +487,42 @@ curl -i "http://$(terraform -chdir=infra/terraform output -raw alb_dns_name)/hea
 > O ALB cobre apenas o `identity-api` via NodePort 30080. Ele **não** expõe o
 > frontend nem um ingress controller (o host gRPC do `agent_bridge` foi removido na #336; o `control_api` ainda não tem manifest).
 
+## Site estático + Cognito (issue #347)
+
+O `web_site.tf` cria o bucket S3 privado, o OAC e a distribuição CloudFront com
+duas origens:
+
+- `s3-frontend` (default e `/_astro/*`) — site estático com CloudFront Function
+  que resolve `/about/` e `/about` para `/about/index.html`;
+- `alb-identity` (`/api/*`) — apenas quando `enable_alb = true`; encaminha
+  cookies/query/headers sem cache para o `identity_api`.
+
+O Cognito (`cognito.tf`) cria o user pool, o domínio da Hosted UI e o app client
+com callbacks em `http://localhost:4321/api/auth/callback` e
+`https://<cloudfront>/api/auth/callback`.
+
+Pré-requisitos:
+
+1. `enable_alb = true` (o login do site usa `/api/*`; sem ALB o CloudFront não
+   tem origem para a API);
+2. aplicar o overlay NodePort do `identity-api`;
+3. configurar o `identity_api` com os outputs:
+   `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_USER_POOL_ID`,
+   `COGNITO_REGION`, `SITE_URL=https://<cloudfront>` e
+   `ALLOWED_ORIGINS=<origem da SPA>`;
+4. publicar o build estático e invalidar o cache:
+
+   ```bash
+   (cd website && npm run build)
+   aws s3 sync website/dist/ "s3://$(terraform output -raw frontend_bucket_name)" --delete
+   aws cloudfront create-invalidation \
+     --distribution-id "$(terraform output -raw frontend_cloudfront_distribution_id)" \
+     --paths "/*"
+   ```
+
+O CloudFront usa certificado default `*.cloudfront.net`; domínio próprio/ACM
+continua fora desta entrega.
+
 ## Deploy dos manifests (manual)
 
 A API do K3s (6443) é restrita à VPC, então não dá para rodar `kubectl` direto
@@ -604,3 +640,13 @@ Sintomas comuns:
 | `sns_alerts_topic_arn` | ARN do tópico SNS de alarmes. |
 | `alb_dns_name` | DNS do ALB (null com `enable_alb = false`). |
 | `alb_https_enabled` | `true` se ALB + certificado ACM estão configurados. |
+| `frontend_bucket_name` | Bucket S3 privado do site. |
+| `frontend_cloudfront_url` | URL pública do site no CloudFront. |
+| `frontend_cloudfront_distribution_id` | ID da distribuição (invalidação de cache). |
+| `cognito_user_pool_id` | ID do User Pool. |
+| `cognito_client_id` | Client ID público da Hosted UI. |
+| `cognito_domain` | Domínio Cognito (`<prefix>.auth.<region>.amazoncognito.com`). |
+| `cognito_hosted_ui_url` | Base HTTPS da Hosted UI. |
+| `cognito_issuer` | Issuer OIDC para validar o `id_token`. |
+| `cognito_callback_urls` | Callbacks registrados (`localhost:4321` e CloudFront). |
+| `cognito_logout_urls` | Logout URLs registradas. |

@@ -5,6 +5,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useAuth } from '../contexts/AuthContext';
 import { getErrorMessage } from '../services/api';
+import { buildCognitoLoginUrl } from '../services/auth';
 
 const loginSchema = z.object({
   email: z
@@ -59,6 +60,21 @@ export default function Login() {
             {authError}
           </div>
         )}
+
+        <a
+          href={buildCognitoLoginUrl(
+            `${window.location.origin}/auth/callback`,
+          )}
+          className="block w-full rounded-lg border border-slate-700 bg-slate-950 py-2.5 text-center text-sm font-semibold text-slate-100 transition hover:border-blue-500 hover:text-white"
+        >
+          Entrar com Cognito
+        </a>
+
+        <div className="flex items-center gap-3 text-xs uppercase tracking-wide text-slate-500">
+          <span className="h-px flex-1 bg-slate-800" />
+          ou
+          <span className="h-px flex-1 bg-slate-800" />
+        </div>
 
         <form
           noValidate

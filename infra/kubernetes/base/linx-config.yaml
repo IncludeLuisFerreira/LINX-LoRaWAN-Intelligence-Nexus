@@ -24,6 +24,19 @@ data:
   # PROVISIONER_GRPC_HOST é informativo (docker_provisioner não está no cluster);
   # o worker só o usa ao processar jobs de provisionamento.
   PROVISIONER_GRPC_HOST: "docker-provisioner.linx.svc.cluster.local:50052"
+  # Cognito do site (issue #347). Preencha após o apply do Terraform:
+  #   terraform -chdir=infra/terraform output -raw cognito_domain
+  #   terraform -chdir=infra/terraform output -raw cognito_client_id
+  #   terraform -chdir=infra/terraform output -raw cognito_user_pool_id
+  #   terraform -chdir=infra/terraform output -raw frontend_cloudfront_url
+  COGNITO_DOMAIN: ""
+  COGNITO_CLIENT_ID: ""
+  COGNITO_REGION: "us-east-2"
+  COGNITO_USER_POOL_ID: ""
+  SITE_URL: "http://localhost:4321"
+  ALLOWED_ORIGINS: "http://localhost:4321,http://localhost:5173"
+  POST_LOGIN_REDIRECT: "/"
+  PLATFORM_APP_URL: ""
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"
   LEADER_ELECTION_NAMESPACE: "linx"

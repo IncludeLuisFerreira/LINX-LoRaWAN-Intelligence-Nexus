@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -71,6 +72,124 @@ class IdentitySettings(Settings):
     # convites ficam no DB 1. A URI pode conter credenciais, então fica fora
     # do `repr`.
     redis_url: str = Field(default="redis://localhost:6379/1", repr=False)
+
+    # Cognito / site institucional. Vazio desabilita as rotas /api/auth/*
+    # (o restante do identity_api continua funcionando).
+    cognito_domain: str = ""
+    cognito_client_id: str = ""
+    cognito_client_secret: str = Field(default="", repr=False)
+    cognito_region: str = "us-east-2"
+    cognito_user_pool_id: str = ""
+    site_url: str = "http://localhost:4321"
+    allowed_origins: str = ""
+    post_login_redirect: str = "/"
+    platform_app_url: str = ""
+
+    @property
+    def cognito_enabled(self) -> bool:
+        return bool(
+            self.cognito_domain
+            and self.cognito_client_id
+            and self.cognito_user_pool_id
+        )
+
+    @property
+    def cognito_issuer(self) -> str:
+        return (
+            f"https://cognito-idp.{self.cognito_region}.amazonaws.com/"
+            f"{self.cognito_user_pool_id}"
+        )
+
+    @property
+    def cognito_hosted_ui_base(self) -> str:
+        domain = self.cognito_domain.rstrip("/")
+        if not domain.startswith(("http://", "https://")):
+            domain = f"https://{domain}"
+        parsed = urlparse(domain)
+        if parsed.netloc and "." not in parsed.netloc:
+            domain = (
+                f"{parsed.scheme}://{parsed.netloc}.auth."
+                f"{self.cognito_region}.amazoncognito.com"
+            )
+        return domain
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.site_url.startswith("https://")
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        values = [self.site_url, self.platform_app_url]
+        values.extend(self.allowed_origins.split(","))
+        origins: list[str] = []
+        for value in values:
+            cleaned = (value or "").strip().rstrip("/")
+            if cleaned and cleaned not in origins:
+                origins.append(cleaned)
+        return origins
+
+    @field_validator("cognito_domain")
+    @classmethod
+    def _normalize_cognito_domain(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        for prefix in ("https://", "http://"):
+            if cleaned.startswith(prefix):
+                cleaned = cleaned.removeprefix(prefix)
+        return cleaned.rstrip("/")
+
+    @field_validator("cognito_region")
+    @classmethod
+    def _validate_cognito_region(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if cleaned and not re.fullmatch(r"[a-z]{2}-[a-z]+-\d", cleaned):
+            raise ValueError("COGNITO_REGION must look like us-east-2.")
+        return cleaned
+
+    @field_validator("site_url")
+    @classmethod
+    def _validate_site_url(cls, value: str) -> str:
+        cleaned = (value or "").strip().rstrip("/")
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("SITE_URL must be an absolute http(s) URL.")
+        return cleaned
+
+    @field_validator("platform_app_url")
+    @classmethod
+    def _validate_platform_app_url(cls, value: str) -> str:
+        cleaned = (value or "").strip().rstrip("/")
+        if not cleaned:
+            return ""
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(
+                "PLATFORM_APP_URL must be empty or an absolute http(s) URL."
+            )
+        return cleaned
+
+    @field_validator("allowed_origins")
+    @classmethod
+    def _validate_allowed_origins(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned:
+            return ""
+        for item in cleaned.split(","):
+            origin = item.strip().rstrip("/")
+            parsed = urlparse(origin)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError(
+                    "ALLOWED_ORIGINS must be a comma-separated list of "
+                    "absolute http(s) origins."
+                )
+        return cleaned
+
+    @field_validator("post_login_redirect")
+    @classmethod
+    def _validate_post_login_redirect(cls, value: str) -> str:
+        cleaned = (value or "/").strip() or "/"
+        if not cleaned.startswith("/") or cleaned.startswith("//"):
+            raise ValueError("POST_LOGIN_REDIRECT must be a relative path.")
+        return cleaned
 
     @field_validator("jwt_private_key")
     @classmethod

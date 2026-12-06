@@ -2,8 +2,8 @@
 /**
  * Contact / CTA final
  * -------------------------------------------------------------
- * Faixa de conversão com CTA para criação de conta via Auth0.
- * O formulário de e-mail foi removido; o fluxo acontece no Auth0.
+ * Faixa de conversão com CTA para criação de conta via Cognito.
+ * O formulário de e-mail foi removido; o fluxo acontece na Hosted UI.
  */
 ---
 
@@ -18,7 +18,7 @@
     </p>
 
     <div class="cta__actions" data-reveal>
-      <a class="btn btn--primary btn--lg" href="/api/auth/login?screen_hint=signup">
+      <a class="btn btn--primary btn--lg" href="/api/auth/login?signup=1">
         Ativar plataforma
       </a>
       <a class="btn btn--outline btn--lg" href="/api/auth/login">Entrar</a>
