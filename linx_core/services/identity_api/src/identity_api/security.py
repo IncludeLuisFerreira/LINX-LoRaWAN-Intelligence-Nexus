@@ -50,6 +50,7 @@ ADMIN_PERMISSIONS = [
     "device:create",
     "device:update",
     "device:delete",
+    "downlink:create",
 ]
 WS_TICKET_TYPE = "ws"
 WS_TICKET_TTL = timedelta(minutes=1)
@@ -144,6 +145,8 @@ def _permissions_for_user(user: User, db: Session | None) -> list[str]:
             permissions.add(f"tenant:{tenant_id}:admin")
         if membership.is_device_admin:
             permissions.add(f"device:{tenant_id}:create")
+        if membership.is_admin or membership.is_device_admin:
+            permissions.add("downlink:create")
     if memberships:
         # Claim global usada pela UI para liberar a tela de devices. A
         # autorização real continua sendo por tenant em ensure_tenant_access;

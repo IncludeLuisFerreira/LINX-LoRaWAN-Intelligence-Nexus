@@ -143,6 +143,31 @@ def test_access_token_member_permissions_come_from_memberships(db_session):
     assert "user:read" not in permissions
 
 
+def test_access_token_allows_downlink_for_device_admin(db_session):
+    user = _user()
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    tenant = Tenant(id=uuid4(), name="Tenant Downlink", description="")
+    db_session.add(tenant)
+    db_session.add(
+        TenantUser(
+            tenant_id=tenant.id,
+            user_id=user.id,
+            is_device_admin=True,
+        )
+    )
+    db_session.commit()
+
+    permissions = _claims(create_access_token(user, db_session))["permissions"]
+
+    assert "downlink:create" in permissions
+
+
+def test_admin_permissions_include_downlink():
+    assert "downlink:create" in ADMIN_PERMISSIONS
+
+
 def test_refresh_token_has_jti_and_ttl():
     user = _user()
     claims = _claims(create_refresh_token(user))
