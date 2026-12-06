@@ -189,9 +189,12 @@ def notify_application(
         )
 
     if not target.channels:
+        app_config = app_settings.notification_apps.get(app_key)
         logger.warning(
-            "no notification channels configured application_id=%s",
+            "no notification channels configured application_id=%s "
+            "allow_list=%s",
             app_key,
+            app_config.channels if app_config is not None else None,
         )
         return DispatchResult(application_id=app_key, delivered=False)
 

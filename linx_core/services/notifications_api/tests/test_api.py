@@ -1,3 +1,4 @@
+import logging
 from uuid import uuid4
 
 import pytest
@@ -5,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from notifications_api.config import settings
 from notifications_api.dispatch import ChannelResult, DispatchResult
-from notifications_api.main import app
+from notifications_api.main import app, create_app
 
 TOKEN = "t" * 32
 
@@ -28,6 +29,16 @@ def test_health(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_create_app_silences_http_client_loggers():
+    logging.getLogger("httpx2").setLevel(logging.NOTSET)
+    logging.getLogger("httpcore2").setLevel(logging.NOTSET)
+
+    create_app()
+
+    assert logging.getLogger("httpx2").level == logging.WARNING
+    assert logging.getLogger("httpcore2").level == logging.WARNING
 
 
 def test_requires_bearer_token(client):

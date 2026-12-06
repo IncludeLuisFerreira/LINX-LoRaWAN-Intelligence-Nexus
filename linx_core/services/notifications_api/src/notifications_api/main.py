@@ -10,6 +10,7 @@ from linx_shared.logging import (
 from notifications_api.config import NotificationSettings, settings
 from notifications_api.dispatch import notify_application
 from notifications_api.schemas import NotificationRequest, NotificationResponse
+from notifications_api.telegram import silence_http_client_loggers
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,7 @@ def _warn_unready_channels(app_settings: NotificationSettings) -> None:
 
 def create_app() -> FastAPI:
     configure_logging("notifications-api", fallback_to_text=True)
+    silence_http_client_loggers()
     _warn_unready_channels(settings)
 
     application = FastAPI(

@@ -147,7 +147,7 @@ Regras de resolução:
 - Com `action_type` presente (wiring): o canal é exatamente o `action_type`;
   `NOTIFICATION_APPS.channels`, se não vazio, funciona como allow-list.
 - Sem `action_type` (chamada direta): usa `NOTIFICATION_DEFAULT_CHANNELS` da
-  config global.
+  config global, filtrado pela allow-list da aplicação quando ela existe.
 - App configurado: destino da aplicação; campo vazio ou ausente cai no global
   correspondente (`TELEGRAM_DEFAULT_CHAT_ID` / `NOTIFICATION_DEFAULT_EMAIL_TO`).
 - App não configurado: usa os destinos globais.
