@@ -47,7 +47,7 @@
 | --- | --- | --- |
 | 1 | `docs/superpowers/specs/...`, `docs/superpowers/plans/...` | Design e plano |
 | 2 | `infra/terraform/observability.tf` | Log Group, filtros e alarmes |
-| 3 | `infra/terraform/observability.tf`, `infra/terraform/outputs.tf` | Dashboards, consultas e outputs |
+| 3 | `infra/terraform/observability.tf`, `infra/terraform/outputs.tf`, `infra/terraform/tests/` | Dashboards, consultas, outputs e teste mockado |
 | 4 | `infra/kubernetes/base/fluent-bit.yaml` | Novo `LOG_GROUP_NAME` |
 | 5 | `docs/devops/cloudwatch.md` | Fonte única |
 | 6 | `infra/terraform/README.md`, `infra/kubernetes/README.md`, `docs/entrega-4.md`, `PROGRESS.md` | Referências |
@@ -244,6 +244,7 @@ agente.
 **Files:**
 - Modify: `infra/terraform/observability.tf` (locals, dashboards e query definitions)
 - Modify: `infra/terraform/outputs.tf` (URLs dos dashboards e nomes das consultas)
+- Create: `infra/terraform/tests/cloudwatch.tftest.hcl` (mock provider, `enable_alb` false/true)
 
 **Interfaces:**
 - Consumes: alarmes e Log Group da Task 1; `aws_lb.this[0]`, `aws_lb_target_group.identity_api[0]`, `aws_instance.master`, `aws_instance.worker`.
@@ -691,11 +692,21 @@ terraform -chdir=infra/terraform plan -no-color | tee /tmp/opencode/tf-plan-task
 Expected: 3 `aws_cloudwatch_dashboard`, 4 `aws_cloudwatch_query_definition` e
 2 outputs no plano. Nenhum erro de tipo no `jsonencode`.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 6: Rodar o teste mockado dos dois caminhos de ALB**
+
+```bash
+terraform -chdir=infra/terraform test -no-color
+```
+
+Expected: `alb_disabled` e `alb_enabled` passam; o segundo confirma que os
+widgets de ALB entram no body. Esse teste teria pego o bug de `tolist`.
+
+- [ ] **Step 7: Commit**
 
 ```bash
 git add infra/terraform/observability.tf
 git add infra/terraform/outputs.tf
+git add infra/terraform/tests/cloudwatch.tftest.hcl
 git commit -m "feat(observability): adiciona dashboards e consultas do CloudWatch (#$ISSUE)"
 ```
 

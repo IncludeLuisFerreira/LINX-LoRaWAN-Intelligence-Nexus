@@ -272,7 +272,8 @@ AWS antes da apresentação. Sem confirmação, o alarme muda no console, mas
 ### Roteiro
 
 1. Abrir `linx-dev-dashboard-overview` e explicar os estados OK, ALARM e
-   INSUFFICIENT_DATA.
+   INSUFFICIENT_DATA. Manter refresh manual: cada carga executa consultas
+   Logs Insights e gera custo.
 2. Mostrar CPU e alarmes; destacar que o cluster está saudável.
 3. Gerar 6 logs de erro:
    ```bash
@@ -334,6 +335,8 @@ Terraform, crie o novo, troque o Fluent Bit, valide e só então remova o antigo
 ```bash
 terraform -chdir=infra/terraform fmt -check
 terraform -chdir=infra/terraform validate
+terraform -chdir=infra/terraform plan
+terraform -chdir=infra/terraform test
 
 aws cloudwatch list-dashboards --region us-east-2 \
   --dashboard-name-prefix linx-dev-dashboard-

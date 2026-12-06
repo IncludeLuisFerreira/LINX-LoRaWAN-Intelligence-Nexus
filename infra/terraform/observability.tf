@@ -193,7 +193,7 @@ resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_hosts" {
 ###############################################################################
 
 locals {
-  log_group_name = "/linx/${var.environment}/k3s/containers"
+  log_group_name = aws_cloudwatch_log_group.k3s.name
 
   worker_alarm_arns = flatten([
     for i in range(var.node_count) : [
@@ -250,7 +250,7 @@ locals {
         width  = 24
         height = 3
         properties = {
-          markdown = "# LINX — Visão Geral\nAmbiente **dev** · região `us-east-2` · retenção de logs: ${var.log_retention_days} dias.\n\n**Verde** = OK · **vermelho** = alarme · **cinza** = sem dados.\n\nSelecione a janela de 1 h e refresh manual no console; o dashboard não fixa esses valores."
+          markdown = "# LINX — Visão Geral\nAmbiente **${var.environment}** · região `${var.aws_region}` · retenção de logs: ${var.log_retention_days} dias.\n\n**Verde** = OK · **vermelho** = alarme · **cinza** = sem dados.\n\nSelecione a janela de 1 h e refresh manual no console; o dashboard não fixa esses valores."
         }
       },
       {
@@ -488,11 +488,9 @@ locals {
           title  = "ALB — 5XX e unhealthy"
           view   = "timeSeries"
           region = var.aws_region
-          stat   = "Sum"
-          period = 300
           metrics = [
-            ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", aws_lb.this[0].arn_suffix, { label = "5XX" }],
-            ["AWS/ApplicationELB", "UnHealthyHostCount", "LoadBalancer", aws_lb.this[0].arn_suffix, "TargetGroup", aws_lb_target_group.identity_api[0].arn_suffix, { label = "Unhealthy" }],
+            ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", aws_lb.this[0].arn_suffix, { label = "5XX", stat = "Sum", period = 300 }],
+            ["AWS/ApplicationELB", "UnHealthyHostCount", "LoadBalancer", aws_lb.this[0].arn_suffix, "TargetGroup", aws_lb_target_group.identity_api[0].arn_suffix, { label = "Unhealthy", stat = "Maximum", period = 60 }],
           ]
         }
       },
@@ -508,11 +506,9 @@ locals {
           title  = "ALB — requisições e latência"
           view   = "timeSeries"
           region = var.aws_region
-          stat   = "Average"
-          period = 300
           metrics = [
-            ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", aws_lb.this[0].arn_suffix, { label = "Requisições" }],
-            ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", aws_lb.this[0].arn_suffix, { label = "Latência média (s)" }],
+            ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", aws_lb.this[0].arn_suffix, { label = "Requisições", stat = "Sum", period = 300 }],
+            ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", aws_lb.this[0].arn_suffix, { label = "Latência média (s)", stat = "Average", period = 300 }],
           ]
         }
       },

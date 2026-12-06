@@ -2,8 +2,14 @@
 
 > **Status real desta entrega:** implementado, **aplicado na AWS** e validado
 > em 2026-12-06 na conta do profile `linx-dev` (`us-east-2`). IAM, SSM, EBS,
-> CloudWatch, K3s, workloads base e Fluent Bit estão no ar. ALB e mTLS são
-> opt-in e **não foram ativados**. Evidências da execução real na seção 8.
+> CloudWatch, K3s, workloads base e Fluent Bit estavam no ar nessa data. ALB e
+> mTLS são opt-in e **não foram ativados**. Evidências da execução real na
+> seção 8.
+>
+> **Nota de estado (2026-12-06, pós-#345):** a conta foi limpa depois da
+> entrega; não há mais bucket de state, EC2, Log Group, alarmes ou dashboards
+> provisionados. O conteúdo abaixo é histórico; para o estado atual de
+> observabilidade, veja [`docs/devops/cloudwatch.md`](devops/cloudwatch.md).
 >
 > - **Issue:** [#339](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/issues/339)
 > - **Branch:** `feat/339-entrega-4`

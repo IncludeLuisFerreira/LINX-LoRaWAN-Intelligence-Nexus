@@ -1,8 +1,8 @@
 # Design — Reorganização do CloudWatch (dashboards por domínio)
 
 **Data:** 2026-12-06
-**Issue:** a definir (branch `feat/melhorias-no-cloudwatch`)
-**Status:** aguardando aprovação
+**Issue:** #345 (branch `feat/melhorias-no-cloudwatch`)
+**Status:** implementado (PR #346)
 
 ## 1. Intenção
 
@@ -170,7 +170,7 @@ Pergunta: **“qual serviço está com problema e o que ele registrou?”**
 
 | Bloco | Widget | Conteúdo |
 | --- | --- | --- |
-| Topo | Texto | Como o log chega ao CloudWatch, campos disponíveis (`level`, `service`, `request_id`), retenção e dica de custo. |
+| Topo | Texto | Campos disponíveis (`level`, `service`, `logger`, `request_id`, `message`, `exception`) e recomendação de janela de 3 h com refresh manual. |
 | Linha 1 | Time series | `LogErrorsByService` por serviço (dimensão `Service`). |
 | Linha 1 | Logs Insights | Top 10 mensagens de erro por ocorrências. |
 | Linha 2 | Time series | `LogErrors` total, para ver tendência. |
@@ -196,8 +196,8 @@ Pergunta: **“as máquinas e o caminho HTTP estão de pé?”**
 | Linha 1 | Time series | `CPUUtilization` do control plane e de cada worker. |
 | Linha 1 | Time series | `StatusCheckFailed` por instância. |
 | Linha 2 | Alarm status | ARNs explícitos dos alarmes de CPU e status check. |
-| Linha 3 (ALB) | Time series | `HTTPCode_Target_5XX_Count` e `UnHealthyHostCount`. |
-| Linha 3 (ALB) | Single value | Requisições totais e latência média do target group. |
+| Linha 3 (ALB) | Time series | `HTTPCode_Target_5XX_Count` (`Sum`, 300s) e `UnHealthyHostCount` (`Maximum`, 60s). |
+| Linha 3 (ALB) | Time series | `RequestCount` (`Sum`) e `TargetResponseTime` (`Average`) do LoadBalancer. |
 
 Memória, disco e saúde interna do K3s ficam fora: não há agente para isso. O
 texto do dashboard diz isso explicitamente para não gerar expectativa errada.
