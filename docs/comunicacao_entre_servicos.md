@@ -29,9 +29,9 @@ Quatro protocolos sustentam a comunicação:
 
 | Serviço (Compose) | Tecnologia            | Porta           | Papel                                                                              |
 | :---------------- | :-------------------- | :-------------- | :--------------------------------------------------------------------------------- |
-| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` → `identity_api`; `/api/v1/rules` e `/api/v1/device-profile` → `control_api`; resto → `identity_api`. |
+| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` → `identity_api`; `/api/v1/rules`, `/api/v1/device-profile` e `/api/v1/devices` → `control_api`; resto → `identity_api`. |
 | `identity_api`    | FastAPI (REST)        | `8000` (interna) | API do plano de controle: auth/JWT e CRUD de tenants/aplicações. Acessível pelo gateway. |
-| `control_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle novo: `POST /api/v1/rules`, `GET /api/v1/device-profile/` e replicação gRPC `SyncRule`. |
+| `control_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle novo: `/api/v1/rules`, device profiles, devices e replicação gRPC `SyncRule`. |
 | `control_api` (gRPC) | gRPC (`grpcio`)     | `50051` (interna) | **Servidor** do contrato `AgentBridge` — responde `ReportViolation` (#336). `GetAppConfig` deprecado em 2026-12-04. |
 | `docker_provisioner` | gRPC (`grpcio`)    | `50052` (interna) | **Servidor** do contrato `DockerProvisioner` — cria/reaproveita containers por aplicação. Único com acesso ao socket Docker. |
 | `client_agent`    | FastAPI               | `8001`          | Agente por tenant: `GET /health` local (#336). Sem cliente gRPC.                   |
@@ -95,7 +95,7 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 | `telemetry_consumer`            | `timescaledb`                    | PostgreSQL (`asyncpg`)| `5432`  | `INSERT` idempotente e `SELECT` na hypertable `telemetry` | por evento / leitura |
 | `control_api` / `identity_api` | `db`                             | PostgreSQL            | `5432`  | Ler/escrever o plano de controle                       | contínuo      |
 | Clientes na rede do Compose     | `telemetry_consumer`             | HTTP/REST + WebSocket | `8000` (interna) | Histórico (`GET /telemetry`) e stream (`WS /ws/telemetry/{app_id}`) | sob demanda / contínuo |
-| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` → `identity_api`; `/api/v1/rules` e `/api/v1/device-profile` → `control_api`; resto → `identity_api` | sob demanda   |
+| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` → `identity_api`; `/api/v1/rules`, `/api/v1/device-profile` e `/api/v1/devices` → `control_api`; resto → `identity_api` | sob demanda   |
 | `control_api`                  | tenant (agent gRPC)              | gRPC                  | configurável | `SyncRule` (emissor; receptor é a issue #98)            | ao criar regra / retry |
 
 > **Direção do gRPC:** o contrato é único (`AgentBridge`), mas cada lado hospeda o RPC
@@ -451,6 +451,7 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
 | `PROVISIONER_SERVICE_TOKEN` | `identity_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `TENANT_SERVICE_TOKEN`, nunca injetado no tenant. |
 | `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent` e no `telemetry_consumer`. |
+| `APP_KEY_ENCRYPTION_KEY` | `identity_api`, `control_api` | `openssl rand -base64 32` | Chave mestra AES-256-GCM para `devices.app_key`; use o mesmo valor nos dois serviços. Fica nos envs privados/`linx-app-key-secret`. |
 | `DOCKER_GID`             | `docker_provisioner`       | `990`                                      | GID do grupo dono de `/var/run/docker.sock`.                     |
 | `PROVISION_IMAGE`        | `docker_provisioner`       | `linx-tenant-app:latest`                   | Imagem provisionada por aplicação.                               |
 | `PROVISION_PORT_MIN` / `PROVISION_PORT_MAX` | `docker_provisioner` | `8100` / `9100`                    | Range de portas publicado no host.                               |

@@ -37,6 +37,7 @@ os.environ.setdefault("SERVICE_TOKEN", "test-service-token-0123456789abcdef")
 os.environ.setdefault(
     "CHIRPSTACK_API_TOKEN", "test-chirpstack-token-0123456789abcdef"
 )
+os.environ.setdefault("APP_KEY_ENCRYPTION_KEY", "11" * 32)
 # O servidor gRPC do processo é coberto pelos testes de integração que
 # sobem um servidor real em 127.0.0.1:0; o lifespan do app não sobe gRPC.
 os.environ.setdefault("GRPC_ENABLED", "false")

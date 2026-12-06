@@ -27,6 +27,7 @@ from control_api.notifications_client import (
     ensure_notifications_configured,
 )
 from control_api.routes.device_profile import router as device_profile_router
+from control_api.routes.devices import router as devices_router
 from control_api.routes.rules import router as rules_router
 
 logger = logging.getLogger(__name__)
@@ -171,6 +172,7 @@ def create_app() -> FastAPI:
         dependencies=[Depends(require_access_token)],
     )
     application.include_router(device_profile_router)
+    application.include_router(devices_router)
 
     return application
 
