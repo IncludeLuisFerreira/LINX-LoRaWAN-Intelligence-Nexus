@@ -1,6 +1,14 @@
 # Site estático — S3 privado + OAC + CloudFront + API no ALB
+#
+# Todos os recursos do site dependem de `enable_alb`: o login Cognito usa
+# `/api/*` e não há sentido em publicar o site sem a origem da API.
+
+locals {
+  site_count = var.enable_alb ? 1 : 0
+}
 
 resource "aws_s3_bucket" "frontend" {
+  count  = local.site_count
   bucket = "${local.name_prefix}-frontend"
 
   tags = {
@@ -9,7 +17,8 @@ resource "aws_s3_bucket" "frontend" {
 }
 
 resource "aws_s3_bucket_public_access_block" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
+  count  = local.site_count
+  bucket = aws_s3_bucket.frontend[0].id
 
   block_public_acls       = true
   block_public_policy     = true
@@ -18,6 +27,7 @@ resource "aws_s3_bucket_public_access_block" "frontend" {
 }
 
 resource "aws_cloudfront_origin_access_control" "frontend" {
+  count                             = local.site_count
   name                              = "${local.name_prefix}-frontend-oac"
   origin_access_control_origin_type = "s3"
   signing_behavior                  = "always"
@@ -25,9 +35,11 @@ resource "aws_cloudfront_origin_access_control" "frontend" {
 }
 
 data "aws_iam_policy_document" "frontend_bucket_policy" {
+  count = local.site_count
+
   statement {
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.frontend.arn}/*"]
+    resources = ["${aws_s3_bucket.frontend[0].arn}/*"]
 
     principals {
       type        = "Service"
@@ -37,18 +49,20 @@ data "aws_iam_policy_document" "frontend_bucket_policy" {
     condition {
       test     = "StringEquals"
       variable = "AWS:SourceArn"
-      values   = [aws_cloudfront_distribution.frontend.arn]
+      values   = [aws_cloudfront_distribution.frontend[0].arn]
     }
   }
 }
 
 resource "aws_s3_bucket_policy" "frontend" {
-  bucket = aws_s3_bucket.frontend.id
-  policy = data.aws_iam_policy_document.frontend_bucket_policy.json
+  count  = local.site_count
+  bucket = aws_s3_bucket.frontend[0].id
+  policy = data.aws_iam_policy_document.frontend_bucket_policy[0].json
 }
 
 # Resolve /about/ e /about para /about/index.html no origin S3.
 resource "aws_cloudfront_function" "directory_index" {
+  count   = local.site_count
   name    = "${local.name_prefix}-frontend-dir-index"
   runtime = "cloudfront-js-2.0"
   publish = true
@@ -68,14 +82,15 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" {
 }
 
 resource "aws_cloudfront_distribution" "frontend" {
+  count               = local.site_count
   enabled             = true
   is_ipv6_enabled     = true
   default_root_object = "index.html"
 
   origin {
-    domain_name              = aws_s3_bucket.frontend.bucket_regional_domain_name
+    domain_name              = aws_s3_bucket.frontend[0].bucket_regional_domain_name
     origin_id                = "s3-frontend"
-    origin_access_control_id = aws_cloudfront_origin_access_control.frontend.id
+    origin_access_control_id = aws_cloudfront_origin_access_control.frontend[0].id
   }
 
   # /api/* vai para o ALB do identity_api (login/callback/sessão).
@@ -106,7 +121,7 @@ resource "aws_cloudfront_distribution" "frontend" {
 
     function_association {
       event_type   = "viewer-request"
-      function_arn = aws_cloudfront_function.directory_index.arn
+      function_arn = aws_cloudfront_function.directory_index[0].arn
     }
   }
 
@@ -141,13 +156,6 @@ resource "aws_cloudfront_distribution" "frontend" {
     }
   }
 
-  lifecycle {
-    precondition {
-      condition     = var.enable_alb
-      error_message = "enable_alb deve ser true: o site usa /api/* para o login Cognito."
-    }
-  }
-
   viewer_certificate {
     cloudfront_default_certificate = true
   }
@@ -158,14 +166,17 @@ resource "aws_cloudfront_distribution" "frontend" {
 }
 
 output "frontend_bucket_name" {
-  value = aws_s3_bucket.frontend.bucket
+  value = one(aws_s3_bucket.frontend[*].bucket)
 }
 
 output "frontend_cloudfront_url" {
-  value = "https://${aws_cloudfront_distribution.frontend.domain_name}"
+  value = try(
+    "https://${aws_cloudfront_distribution.frontend[0].domain_name}",
+    null,
+  )
 }
 
 output "frontend_cloudfront_distribution_id" {
   description = "ID da distribuição CloudFront (invalidação de cache)."
-  value       = aws_cloudfront_distribution.frontend.id
+  value       = one(aws_cloudfront_distribution.frontend[*].id)
 }

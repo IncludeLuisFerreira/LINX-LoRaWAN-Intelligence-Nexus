@@ -128,10 +128,28 @@ def _allowed_redirect(value: str | None, default: str) -> str:
     return default
 
 
-def _auth_error_redirect(reason: str) -> RedirectResponse:
-    query = urlencode({"auth_error": reason})
+def _append_query(target: str, key: str, value: str) -> str:
+    separator = "&" if "?" in target else "?"
+    return f"{target}{separator}{urlencode({key: value})}"
+
+
+def _auth_error_redirect(
+    reason: str,
+    mode: str = "site",
+    redirect_to: str | None = None,
+) -> RedirectResponse:
+    target = ""
+    if mode == "platform":
+        candidate = _allowed_redirect(redirect_to, "")
+        if candidate:
+            parsed = urlparse(candidate)
+            if parsed.scheme in {"http", "https"} and parsed.netloc:
+                target = candidate
+    if not target:
+        target = f"{settings.site_url}/"
+
     response = RedirectResponse(
-        f"{settings.site_url}/?{query}",
+        _append_query(target, "auth_error", reason),
         status_code=status.HTTP_302_FOUND,
     )
     _clear_transient(response)
@@ -297,7 +315,7 @@ def callback(
 
     if error:
         logger.warning("cognito.callback_error error=%s", error)
-        return _auth_error_redirect("cognito_error")
+        return _auth_error_redirect("cognito_error", mode, redirect_to)
     if (
         not code
         or not state
@@ -306,7 +324,7 @@ def callback(
         or not nonce
         or not verifier
     ):
-        return _auth_error_redirect("invalid_state")
+        return _auth_error_redirect("invalid_state", mode, redirect_to)
 
     try:
         tokens = cognito.exchange_code(code, verifier)
@@ -314,14 +332,24 @@ def callback(
         if not isinstance(id_token, str):
             raise cognito.CognitoAuthError("id_token ausente")
         claims = cognito.verify_id_token(id_token, nonce)
-    except cognito.CognitoAuthError as exc:
+    except cognito.CognitoAuthError:
         logger.exception("cognito.callback_failed")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Não foi possível validar o login Cognito.",
-        ) from exc
+        return _auth_error_redirect("auth_failed", mode, redirect_to)
 
-    user, tenant = _resolve_identity(db, claims, chirpstack)
+    try:
+        user, tenant = _resolve_identity(db, claims, chirpstack)
+    except HTTPException as exc:
+        reason = (
+            "unverified_email"
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED
+            else (
+                "provisioning_failed"
+                if exc.status_code == status.HTTP_502_BAD_GATEWAY
+                else "auth_failed"
+            )
+        )
+        return _auth_error_redirect(reason, mode, redirect_to)
+
     name = claims.get("name")
     if not isinstance(name, str) or not name:
         name = user.email.split("@", 1)[0]
@@ -331,11 +359,15 @@ def callback(
         tenant.id if tenant is not None else None,
         name=name,
     )
-    target = (
-        _platform_redirect(redirect_to, user, tenant)
-        if mode == "platform"
-        else _allowed_redirect(redirect_to, settings.post_login_redirect)
-    )
+    try:
+        target = (
+            _platform_redirect(redirect_to, user, tenant)
+            if mode == "platform"
+            else _allowed_redirect(redirect_to, settings.post_login_redirect)
+        )
+    except HTTPException:
+        return _auth_error_redirect("invalid_redirect", mode, redirect_to)
+
     response = RedirectResponse(target, status_code=status.HTTP_302_FOUND)
     _clear_transient(response)
     response.set_cookie(

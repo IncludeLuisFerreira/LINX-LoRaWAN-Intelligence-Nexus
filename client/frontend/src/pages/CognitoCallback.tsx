@@ -9,8 +9,13 @@ export default function CognitoCallback() {
   const navigate = useNavigate();
   const { loginWithToken } = useAuth();
   const code = params.get('code');
+  const authError = params.get('auth_error');
   const [error, setError] = useState<string | null>(
-    code ? null : 'Código de login ausente.',
+    authError
+      ? `Não foi possível concluir o login (${authError}).`
+      : code
+        ? null
+        : 'Código de login ausente.',
   );
   const started = useRef(false);
 

@@ -85,8 +85,8 @@ def create_app() -> FastAPI:
             CORSMiddleware,
             allow_origins=identity_settings.allowed_origins_list,
             allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type", "Accept"],
         )
 
     auth = [Depends(get_current_principal)]

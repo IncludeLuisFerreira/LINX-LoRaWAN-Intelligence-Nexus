@@ -121,7 +121,7 @@ def test_exchange_code_cannot_be_reused(db_session):
 def test_login_rejects_open_redirect(monkeypatch):
     _configure(monkeypatch)
 
-    response = client.get(
+    platform = client.get(
         "/api/auth/login",
         params={
             "mode": "platform",
@@ -129,8 +129,20 @@ def test_login_rejects_open_redirect(monkeypatch):
         },
         follow_redirects=False,
     )
+    site = client.get(
+        "/api/auth/login",
+        params={"mode": "site", "redirect_to": "/\\evil.example"},
+        follow_redirects=False,
+    )
+    allowed = client.get(
+        "/api/auth/login",
+        params={"mode": "site", "redirect_to": "/about"},
+        follow_redirects=False,
+    )
 
-    assert response.status_code == 400
+    assert platform.status_code == 400
+    assert site.status_code == 400
+    assert allowed.status_code == 302
 
 
 def test_callback_rejects_state_mismatch(monkeypatch):
@@ -145,6 +157,29 @@ def test_callback_rejects_state_mismatch(monkeypatch):
 
     assert response.status_code == 302
     assert "auth_error=invalid_state" in response.headers["location"]
+
+
+def test_platform_error_redirects_to_spa(monkeypatch):
+    _configure(monkeypatch)
+    login = client.get(
+        "/api/auth/login",
+        params={
+            "mode": "platform",
+            "redirect_to": "http://localhost:5173/auth/callback",
+        },
+        follow_redirects=False,
+    )
+
+    response = client.get(
+        "/api/auth/callback?code=abc&state=wrong",
+        cookies=login.cookies,
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert response.headers["location"].startswith(
+        "http://localhost:5173/auth/callback?auth_error=invalid_state"
+    )
 
 
 def test_callback_rejects_unverified_email(db_session, monkeypatch):
@@ -178,7 +213,8 @@ def test_callback_rejects_unverified_email(db_session, monkeypatch):
     finally:
         app.dependency_overrides.pop(get_chirpstack_client, None)
 
-    assert response.status_code == 401
+    assert response.status_code == 302
+    assert "auth_error=unverified_email" in response.headers["location"]
     assert (
         db_session.query(User)
         .filter(User.email == "unverified@example.com")
