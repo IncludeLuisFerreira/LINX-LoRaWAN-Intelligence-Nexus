@@ -25,6 +25,7 @@ master_instance_type = "t3.small"
 nodeport_enabled = false
 
 # ALB opt-in (gera custo). Requer o overlay nodeport aplicado no cluster.
+# Necessário para o site Cognito: o CloudFront encaminha /api/* para o ALB.
 enable_alb          = false
 alb_certificate_arn = "" # ARN de certificado ACM para habilitar HTTPS 443
 alb_ingress_cidr    = "" # vazio usa ssh_cidr como fallback

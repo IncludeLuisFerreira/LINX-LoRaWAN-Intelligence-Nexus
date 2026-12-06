@@ -25,6 +25,7 @@ alembic = ">=1.19.1,<2.0.0"
 grpcio = ">=1.84.0,<2.0.0"
 pydantic = ">=2.13.5,<3.0.0"
 starlette = ">=1.6.0,<1.7.0"
+httpx2 = ">=2.17.0,<3.0.0"
 chirpstack-api = "4.19.0"
 httpx = ">=0.28,<1.0"
 
@@ -37,7 +38,6 @@ dev = [
     "pytest-cov (>=7.1.0,<8.0.0)",
     "taskipy (>=1.14.1,<2.0.0)",
     "isort (>=9.0.1,<10.0.0)",
-    "httpx2 (>=2.17.0,<3.0.0)",
 ]
 
 [tool.pytest.ini_options]

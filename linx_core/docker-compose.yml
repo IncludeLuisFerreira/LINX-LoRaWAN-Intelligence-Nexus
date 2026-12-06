@@ -56,6 +56,17 @@ services:
       - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-100/minute}
       - RATE_LIMIT_LOGIN=${RATE_LIMIT_LOGIN:-10/minute}
       - REDIS_URL=redis://redis:6379/1
+      # Cognito / site institucional (issue #347). Sem os três primeiros
+      # valores as rotas /api/auth/* respondem 503.
+      - COGNITO_DOMAIN=${COGNITO_DOMAIN:-}
+      - COGNITO_CLIENT_ID=${COGNITO_CLIENT_ID:-}
+      - COGNITO_CLIENT_SECRET=${COGNITO_CLIENT_SECRET:-}
+      - COGNITO_REGION=${COGNITO_REGION:-us-east-2}
+      - COGNITO_USER_POOL_ID=${COGNITO_USER_POOL_ID:-}
+      - SITE_URL=${SITE_URL:-http://localhost:4321}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173}
+      - POST_LOGIN_REDIRECT=${POST_LOGIN_REDIRECT:-/}
+      - PLATFORM_APP_URL=${PLATFORM_APP_URL:-http://localhost:5173}
       # Só as redes bridge do Docker (containers nginx). Não confie em 10/8
       # ou 192.168/16 por default: a porta 8000 é publicada no host.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
@@ -104,6 +115,9 @@ services:
       - PROVISIONER_GRPC_TIMEOUT_SECONDS=${PROVISIONER_GRPC_TIMEOUT_SECONDS:-10}
       - PROVISIONER_SERVICE_TOKEN=${PROVISIONER_SERVICE_TOKEN:?PROVISIONER_SERVICE_TOKEN must be set}
       - JOB_MAX_ATTEMPTS=${JOB_MAX_ATTEMPTS:-3}
+      - NOTIFICATIONS_API_URL=http://notifications_api:8000
+      - NOTIFICATIONS_SERVICE_TOKEN=${NOTIFICATIONS_SERVICE_TOKEN:?NOTIFICATIONS_SERVICE_TOKEN must be set}
+      - NOTIFICATIONS_TIMEOUT_SECONDS=${NOTIFICATIONS_TIMEOUT_SECONDS:-10}
       # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
       # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
       # container falha rápido no startup (fail-closed).
@@ -112,6 +126,8 @@ services:
         condition: service_healthy
       identity_api:
         condition: service_healthy
+      notifications_api:
+        condition: service_started
     networks:
       - default
       - linx-network
@@ -128,6 +144,28 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+
+  notifications_api:
+    build:
+      context: .
+      dockerfile: services/notifications_api/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    expose:
+      - "8000"
+    networks:
+      - default
+      - linx-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   gateway:
     image: nginx:1.27-alpine

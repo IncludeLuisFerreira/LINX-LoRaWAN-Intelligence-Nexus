@@ -25,6 +25,7 @@ interface AuthContextValue {
   /** Claim `email` do JWT, quando presente. */
   email: string | null;
   login: (email: string, password: string) => Promise<LoginResponse>;
+  loginWithToken: (accessToken: string) => void;
   logout: () => void;
 }
 
@@ -43,6 +44,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(session.access_token);
 
     return session;
+  }, []);
+
+  const loginWithToken = useCallback((accessToken: string) => {
+    setAccessToken(accessToken);
+    setToken(accessToken);
   }, []);
 
   const logout = useCallback(() => {
@@ -83,9 +89,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       permissions,
       ...identity,
       login,
+      loginWithToken,
       logout,
     }),
-    [accessToken, permissions, identity, login, logout],
+    [accessToken, permissions, identity, login, loginWithToken, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

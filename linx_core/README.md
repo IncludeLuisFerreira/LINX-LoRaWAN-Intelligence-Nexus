@@ -35,10 +35,15 @@ linx_core/
 │   │   ├── Dockerfile
 │   │   ├── src/jobs_worker/   # main.py + processor.py + handlers/
 │   │   └── tests/
-│   └── jobs_status_worker/    # consumidor de status (RabbitMQ) — sem porta HTTP
+│   ├── jobs_status_worker/    # consumidor de status (RabbitMQ) — sem porta HTTP
+│   │   ├── pyproject.toml
+│   │   ├── Dockerfile
+│   │   ├── src/jobs_status_worker/  # main.py + status.py
+│   │   └── tests/
+│   └── notifications_api/     # serviço interno de alertas → :8000 (expose)
 │       ├── pyproject.toml
 │       ├── Dockerfile
-│       ├── src/jobs_status_worker/  # main.py + status.py
+│       ├── src/notifications_api/  # main.py + telegram.py + email.py + dispatch.py
 │       └── tests/
 │
 ├── gateway/                   # nginx da borda (/:8000 no host)
@@ -193,6 +198,49 @@ do gateway) e servidor gRPC hospedado no mesmo processo:
 
 > A porta `50051` é `expose` no Compose — nunca `ports`. O `control_api`
 > consulta o Postgres via `linx_shared`.
+
+### `notifications_api` (REST interno — porta 8000, `expose`)
+
+Serviço interno de alertas (issue #92). O `control_api` chama o endpoint
+autenticado depois de persistir um `Alert`; o serviço resolve o destino por
+aplicação e dispara Telegram e/ou e-mail.
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `GET`  | `/health` | Health check sem dependências externas. |
+| `POST` | `/api/v1/notifications/application` | Dispara o canal do `action_type` (`telegram`/`email`). |
+
+- Auth obrigatória: `Authorization: Bearer $NOTIFICATIONS_SERVICE_TOKEN`.
+- `Rule.action_type` manda no canal; `downlink` não notifica.
+- `NOTIFICATION_APPS` (JSON) define `channels` (allow-list), `telegram_chat_id`
+  e `email_to` por `application_id`; campos ausentes caem no destino global.
+- Telegram e e-mail são disparados em paralelo, com timeout de 8 s por canal.
+  Falha de um canal não impede o outro e retorna `ok=false` no resultado.
+- Entrega é best-effort: o `Alert` persistido não é perdido se o serviço estiver
+  indisponível; `Alert.notified` só vira `true` quando há entrega.
+- A chamada do `control_api` é síncrona, com timeout de 10 s. Com o pool gRPC
+  de 4 workers, um `notifications_api` lento pode enfileirar `ReportViolation`;
+  retry durável/assíncrono fica para issue futura.
+- No SMTP, `SMTP_TIMEOUT_SECONDS` vale por operação de socket (DNS, connect,
+  STARTTLS, login, envio). Um envio completo pode ultrapassar 8 s; o
+  `control_api` pode desistir em 10 s e o e-mail ainda ser entregue.
+
+Teste manual do serviço (com o `.env` preenchido e o serviço rodando em
+`:8001`):
+
+```bash
+TOKEN=$(grep '^NOTIFICATIONS_SERVICE_TOKEN=' .env | cut -d= -f2-)
+curl -sS -X POST http://localhost:8001/api/v1/notifications/application \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"application_id":"<app-uuid>","action_type":"telegram","message":"teste"}'
+```
+
+Para o teste real, configure `TELEGRAM_BOT_TOKEN`/`TELEGRAM_DEFAULT_CHAT_ID`
+ou `SMTP_*` e `NOTIFICATION_APPS` no `.env`, crie uma regra com
+`action_type=telegram`/`email`, dispare um `ReportViolation` pelo tenant e
+confira `alert.notified=true` no Postgres. O endpoint retorna `delivered` e um
+resultado por canal; falha de um canal não impede o outro.
 
 ### `docker_provisioner` (gRPC — porta 50052)
 
@@ -388,6 +436,7 @@ poetry -C services/control_api install
 poetry -C services/docker_provisioner install
 poetry -C services/jobs_worker install
 poetry -C services/jobs_status_worker install
+poetry -C services/notifications_api install
 ```
 
 Antes de subir os workers em modo host, inicie um RabbitMQ acessível em
@@ -415,6 +464,7 @@ poetry -C services/control_api run uvicorn control_api.main:app --port 8002
 poetry -C services/docker_provisioner run python -m docker_provisioner.server
 poetry -C services/jobs_worker run python -m jobs_worker.main
 poetry -C services/jobs_status_worker run python -m jobs_status_worker.main
+poetry -C services/notifications_api run uvicorn notifications_api.main:app --port 8001
 ```
 
 > `poetry -C <serviço>` executa o comando com o diretório de trabalho do
@@ -446,6 +496,7 @@ poetry -C services/control_api run pytest   # exige Postgres em localhost:55432
 poetry -C services/docker_provisioner run pytest  # não exige Docker real
 poetry -C services/jobs_worker run pytest    # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/jobs_status_worker run pytest  # exige Postgres; RabbitMQ é fake nos testes
+poetry -C services/notifications_api run pytest  # sem Postgres; HTTP/SMTP são fakes
 ```
 
 ## Banco de dados e migrações
@@ -511,12 +562,12 @@ bash scripts/gen_proto.sh
 
 ## Docker / Deploy
 
-O `docker-compose.yml` sobe oito serviços: `db` (Postgres), `redis`,
-`rabbitmq`, `identity_api`, `control_api`, `docker_provisioner`, `jobs_worker`
-e `jobs_status_worker`. O `jobs_worker` depende do Postgres saudável, do
-RabbitMQ saudável e do provisioner iniciado; o `jobs_status_worker` depende do
-Postgres e do RabbitMQ saudáveis; o `identity_api` depende do Postgres e do
-Redis saudáveis.
+O `docker-compose.yml` sobe nove serviços: `db` (Postgres), `redis`,
+`rabbitmq`, `identity_api`, `control_api`, `notifications_api`,
+`docker_provisioner`, `jobs_worker` e `jobs_status_worker`. O `jobs_worker`
+depende do Postgres saudável, do RabbitMQ saudável e do provisioner iniciado;
+o `jobs_status_worker` depende do Postgres e do RabbitMQ saudáveis; o
+`identity_api` depende do Postgres e do Redis saudáveis.
 
 ```bash
 # a partir da raiz: builda a imagem mínima usada no provisionamento
@@ -526,6 +577,8 @@ cd linx_core
 cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e DOCKER_GID
 cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY e APP_KEY_ENCRYPTION_KEY (chave privada)
 cp control_api.env.example control_api.env     # JWT_PUBLIC_KEY, AGENT_REPORT_TOKEN e a mesma APP_KEY_ENCRYPTION_KEY
+# preencha também NOTIFICATIONS_SERVICE_TOKEN, TELEGRAM_* e SMTP_* no .env
+# o Compose falha sem NOTIFICATIONS_SERVICE_TOKEN (interpolação obrigatória)
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
@@ -553,8 +606,24 @@ Resposta esperada (`200`):
 | `RATE_LIMIT_DEFAULT` | Limite global por IP (formato do `limits`).                      | `100/minute`                    |
 | `RATE_LIMIT_LOGIN`   | Limite compartilhado de login/token por IP.                      | `10/minute`                     |
 | `REDIS_URL`          | Redis de convites no DB 1 (TTL 48h). O Compose aponta para `redis://redis:6379/1`; o default `localhost` exige um Redis acessível pelo host (o do Compose é `expose`-only). | `redis://localhost:6379/1` |
+| `COGNITO_DOMAIN`     | Domínio da Hosted UI (output `cognito_domain`). Vazio desabilita `/api/auth/*`. | *(vazio)* |
+| `COGNITO_CLIENT_ID`  | Client ID público do app Cognito (output `cognito_client_id`).  | *(vazio)* |
+| `COGNITO_USER_POOL_ID` | ID do user pool (output `cognito_user_pool_id`).               | *(vazio)* |
+| `COGNITO_REGION`     | Região do user pool.                                             | `us-east-2`                     |
+| `SITE_URL`           | URL pública do site (callback/logout e cookie Secure).           | `http://localhost:4321`         |
+| `ALLOWED_ORIGINS`    | Origens extras da SPA, separadas por vírgula (o site é same-origin). | `http://localhost:5173` |
+| `PLATFORM_APP_URL`   | Origem da SPA para o redirect de login Cognito.                  | `http://localhost:5173`         |
 | `FORWARDED_ALLOW_IPS` | Redes de proxies confiáveis para `X-Forwarded-For`.             | `172.16.0.0/12`                 |
 | `AGENT_REPORT_TOKEN` | Token Bearer do `ReportViolation` (mín. 32 chars, distinto dos demais). Fica em `control_api.env`, não no `.env` compartilhado. | *(obrigatório com GRPC_ENABLED=true)* |
+| `NOTIFICATIONS_SERVICE_TOKEN` | Token Bearer do endpoint interno de notificações (mín. 32 chars). O `control_api` envia e o `notifications_api` valida. | `change-me-in-production` |
+| `NOTIFICATIONS_API_URL` | URL interna do `notifications_api`. Vazio desabilita o wiring no `control_api`. O Compose usa `http://notifications_api:8000`. | *(vazio no host)* |
+| `NOTIFICATIONS_TIMEOUT_SECONDS` | Timeout do client HTTP do `control_api` para notificações. | `10` |
+| `TELEGRAM_BOT_TOKEN` | Token do bot do Telegram. Sem ele, o canal Telegram falha em runtime. | *(vazio)* |
+| `TELEGRAM_DEFAULT_CHAT_ID` | Chat de fallback quando a aplicação não define `telegram_chat_id`. | *(vazio)* |
+| `SMTP_HOST` / `SMTP_PORT` | Servidor SMTP e porta. | *(vazio)* / `587` |
+| `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | Credenciais e remetente do e-mail. | *(vazio)* |
+| `SMTP_USE_TLS` / `SMTP_USE_SSL` | STARTTLS (587) ou TLS implícito (465). | `true` / `false` |
+| `NOTIFICATION_APPS` | JSON por `application_id` com `channels`, `telegram_chat_id` e `email_to`. | `{}` |
 | `GRPC_HOST`          | Endereço de bind do `control_api` (gRPC).                        | `0.0.0.0`                       |
 | `GRPC_PORT`          | Porta do `control_api` (gRPC).                                   | `50051`                         |
 | `CHIRPSTACK_HOST`    | Endereço gRPC do ChirpStack.                                     | `localhost:8080`                |
