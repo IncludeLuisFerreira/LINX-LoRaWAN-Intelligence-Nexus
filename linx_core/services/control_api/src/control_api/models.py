@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import linx_shared.models  # noqa: F401
 from linx_shared.db.base_class import Base
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -88,4 +89,33 @@ class Rule(Base):
             "sync_status IN ('pending', 'synced', 'failed')",
             name="ck_rule_sync_status",
         ),
+    )
+
+
+class Alert(Base):
+    __tablename__ = "alert"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+    )
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("rule.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    dev_eui: Mapped[str] = mapped_column(String(16), nullable=False)
+    triggered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    notified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
     )
