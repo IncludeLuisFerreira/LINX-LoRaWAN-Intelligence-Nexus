@@ -25,10 +25,10 @@ linx_core/
 │   │   ├── migrations/        # Alembic (dono: control_api)
 │   │   ├── src/control_api/  # main.py + routes/ + sync/ + grpc_client/
 │   │   └── tests/
-│   ├── agent_bridge/          # microserviço gRPC (AgentBridge)  → :50051
+│   ├── control_api/           # plano de controle (regras/alertas) → :8002, gRPC 50051
 │   │   ├── pyproject.toml
 │   │   ├── Dockerfile
-│   │   ├── src/agent_bridge/  # server.py + config.py
+│   │   ├── src/control_api/   # rotas + servicer gRPC ReportViolation
 │   │   └── tests/
 │   ├── docker_provisioner/    # microserviço gRPC (DockerProvisioner) → :50052
 │   │   ├── pyproject.toml
@@ -60,7 +60,7 @@ linx_core/
 │       └── grpc/              # stubs dos contratos AgentBridge/DockerProvisioner
 │
 ├── alembic.ini
-├── docker-compose.yml         # db + gateway + identity_api + control_api + agent_bridge + docker_provisioner + workers
+├── docker-compose.yml         # db + gateway + identity_api + control_api + docker_provisioner + workers
 ├── scripts/deploy.sh
 └── .env.example
 ```
@@ -87,8 +87,8 @@ estado final no Postgres. Mensagens carregam apenas IDs e payload
 mínimo — nunca senhas ou tokens.
 
 > O código que antes ficava em `src/linx/` foi redistribuído: o que era comum
-> virou `linx_shared`, o REST virou `identity_api` e o gRPC virou
-> `agent_bridge`. Nenhum serviço importa código do outro.
+> virou `linx_shared`, o REST virou `identity_api` e o plano de controle de
+> regras/alertas virou `control_api`. Nenhum serviço importa código do outro.
 
 ## Serviços
 
@@ -173,17 +173,20 @@ host e roteia `/api/v1/rules` para cá; `/api/v1/auth` continua no
   de retry reenvia com backoff; após `RULE_SYNC_MAX_ATTEMPTS`, marca `failed`.
 - O receptor `SyncRule` no tenant é a issue #98.
 
-### `agent_bridge` (gRPC — porta 50051)
+### `control_api` (REST :8002 + gRPC :50051 interno)
 
-Servidor gRPC do contrato `AgentBridge`:
+Serviço do plano de controle (regras e alertas), criado pela #90 e expandido
+pela #336. REST em `:8002` no modo host (no Compose usa `:8000` interno, atrás
+do gateway) e servidor gRPC hospedado no mesmo processo:
 
 | RPC               | Direção            | Uso                                        |
 | ----------------- | ------------------ | ------------------------------------------ |
-| `GetAppConfig`    | Client Agent → SaaS | Config do tenant no startup.              |
-| `ReportViolation` | Client Agent → SaaS | Notificação de violação (placeholder).    |
+| `ReportViolation` | Client Agent → control_api | Persiste violação como `Alert` (#93); exige `AGENT_REPORT_TOKEN`. |
+| `GetAppConfig`    | —                  | **Depreciado em 2026-12-04** junto com o `agent_bridge`; substituído pelo `control_api`. Nenhum RPC devolve `db_password`. |
+| `SyncRule`        | control_api → tenant (cliente) | Emissão de regras para o tenant (#98). |
 
-> O `agent_bridge` consulta o Postgres diretamente via `linx_shared`. Migrar
-> para consultar o `identity_api` é uma evolução futura (desacoplamento total).
+> A porta `50051` é `expose` no Compose — nunca `ports`. O `control_api`
+> consulta o Postgres via `linx_shared`.
 
 ### `docker_provisioner` (gRPC — porta 50052)
 
@@ -376,7 +379,7 @@ poetry install                       # task runner (taskipy)
 poetry -C shared install
 poetry -C services/identity_api install
 poetry -C services/control_api install
-poetry -C services/agent_bridge install
+poetry -C services/control_api install
 poetry -C services/docker_provisioner install
 poetry -C services/jobs_worker install
 poetry -C services/jobs_status_worker install
@@ -398,7 +401,7 @@ Ou individualmente:
 ```bash
 poetry -C services/identity_api run uvicorn identity_api.main:app --reload
 poetry -C services/control_api run uvicorn control_api.main:app --reload
-poetry -C services/agent_bridge run python -m agent_bridge.server
+poetry -C services/control_api run uvicorn control_api.main:app --port 8002
 poetry -C services/docker_provisioner run python -m docker_provisioner.server
 poetry -C services/jobs_worker run python -m jobs_worker.main
 poetry -C services/jobs_status_worker run python -m jobs_status_worker.main
@@ -412,7 +415,7 @@ poetry -C services/jobs_status_worker run python -m jobs_status_worker.main
 
 | Task         | Ação                                                          |
 | ------------ | ------------------------------------------------------------- |
-| `run`        | Sobe `identity_api` + `agent_bridge` + `docker_provisioner` + `jobs_worker` + `jobs_status_worker`. O `control_api` sobe pelo Compose. |
+| `run`        | Sobe `identity_api` + `control_api` + `docker_provisioner` + `jobs_worker` + `jobs_status_worker`. |
 | `run-docker` | `docker compose up --build` (foreground).                     |
 | `up`         | `docker compose up -d --build`.                               |
 | `down`       | `docker compose down`.                                        |
@@ -429,7 +432,7 @@ poetry run task test
 poetry -C shared run pytest
 poetry -C services/identity_api run pytest   # exige Postgres em localhost:5432
 poetry -C services/control_api run pytest   # exige Postgres com as duas migrations
-poetry -C services/agent_bridge run pytest   # exige Postgres em localhost:5432
+poetry -C services/control_api run pytest   # exige Postgres em localhost:55432
 poetry -C services/docker_provisioner run pytest  # não exige Docker real
 poetry -C services/jobs_worker run pytest    # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/jobs_status_worker run pytest  # exige Postgres; RabbitMQ é fake nos testes
@@ -489,7 +492,7 @@ Os contratos ficam em `proto/`:
 
 Os stubs Python são gerados em um único lugar:
 `shared/src/linx_shared/grpc/` (pacote `linx_shared`). `identity_api`,
-`agent_bridge`, `docker_provisioner` e `client_agent` consomem esse pacote via
+`control_api`, `docker_provisioner` e `client_agent` consomem esse pacote via
 path dependency, sem cópia local (#215).
 
 ```bash
@@ -499,7 +502,7 @@ bash scripts/gen_proto.sh
 ## Docker / Deploy
 
 O `docker-compose.yml` sobe oito serviços: `db` (Postgres), `redis`,
-`rabbitmq`, `identity_api`, `agent_bridge`, `docker_provisioner`, `jobs_worker`
+`rabbitmq`, `identity_api`, `control_api`, `docker_provisioner`, `jobs_worker`
 e `jobs_status_worker`. O `jobs_worker` depende do Postgres saudável, do
 RabbitMQ saudável e do provisioner iniciado; o `jobs_status_worker` depende do
 Postgres e do RabbitMQ saudáveis; o `identity_api` depende do Postgres e do
@@ -540,8 +543,8 @@ Resposta esperada (`200`):
 | `RATE_LIMIT_LOGIN`   | Limite compartilhado de login/token por IP.                      | `10/minute`                     |
 | `REDIS_URL`          | Redis de convites no DB 1 (TTL 48h). O Compose aponta para `redis://redis:6379/1`; o default `localhost` exige um Redis acessível pelo host (o do Compose é `expose`-only). | `redis://localhost:6379/1` |
 | `FORWARDED_ALLOW_IPS` | Redes de proxies confiáveis para `X-Forwarded-For`.             | `172.16.0.0/12`                 |
-| `GRPC_HOST`          | Endereço de bind do `agent_bridge`.                              | `0.0.0.0`                       |
-| `GRPC_PORT`          | Porta do `agent_bridge`.                                         | `50051`                         |
+| `GRPC_HOST`          | Endereço de bind do `control_api` (gRPC).                        | `0.0.0.0`                       |
+| `GRPC_PORT`          | Porta do `control_api` (gRPC).                                   | `50051`                         |
 | `CHIRPSTACK_HOST`    | Endereço gRPC do ChirpStack.                                     | `localhost:8080`                |
 | `CHIRPSTACK_API_TOKEN` | Token Bearer de acesso à API do ChirpStack.                    | *(obrigatório)*                 |
 | `CHIRPSTACK_USE_TLS` | Exige TLS na conexão gRPC com o ChirpStack (falha em produção se `false`). | `true`             |
@@ -596,14 +599,14 @@ Resposta esperada (`200`):
 > Kubernetes, use o Secret dedicado `linx-app-key-secret` (injetado no
 > migration e no container principal).
 
-> **Segurança (mTLS, #82):** o gRPC entre `client_agent` e `agent_bridge` exige
-> certificado de cliente assinado pela CA configurada em `GRPC_CA_CERT_PATH`
+> **Segurança (mTLS):** o gRPC entre o tenant e o `control_api` (`ReportViolation`)
+> usa `AGENT_REPORT_TOKEN` obrigatório; mTLS é opcional e exige certificado de
+> cliente assinado pela CA configurada em `GRPC_CA_CERT_PATH`
 > (`require_client_auth=True`). Gere os arquivos com
 > `bash scripts/gen-grpc-certs.sh` e configure também
-> `GRPC_CERT_CHAIN_PATH` e `GRPC_PRIVATE_KEY_PATH` no servidor. `GetAppConfig`
-> devolve usuário/senha do Postgres: mantenha a porta `50051` restrita no
-> Security Group ao IP do Client Agent (defesa em profundidade) — nunca
-> `0.0.0.0/0`.
+> `GRPC_CERT_CHAIN_PATH` e `GRPC_PRIVATE_KEY_PATH` no servidor. Nenhum RPC do
+> plano de controle devolve credencial de banco; a porta `50051` não é
+> publicada no host (`expose`, nunca `ports`).
 
 ### Runbook — EC2 `t3.small`
 

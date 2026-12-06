@@ -2,9 +2,9 @@
 # Cria/atualiza o Secret Kubernetes `linx-grpc-tls` a partir dos certificados
 # gerados por `scripts/gen-grpc-certs.sh` (issue #339).
 #
-# O Secret é consumido pelo overlay opt-in `infra/kubernetes/overlays/mtls`,
-# que monta ca.crt/server.crt/server.key em /certs e habilita mTLS no
-# agent-bridge. Nenhuma chave é impressa no terminal.
+# O Secret é consumido pelo serviço que configura mTLS gRPC (`control_api`,
+# `GRPC_CA_CERT_PATH`/`GRPC_CERT_CHAIN_PATH`/`GRPC_PRIVATE_KEY_PATH`).
+# Nenhuma chave é impressa no terminal.
 #
 # Uso (na máquina com kubectl configurado para o cluster):
 #   infra/scripts/create-grpc-tls-secret.sh

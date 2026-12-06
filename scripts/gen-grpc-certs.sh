@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gera CA, certificado do agent_bridge e par cliente para o mTLS gRPC (#82).
+# Gera CA, certificado do control_api e par cliente para o mTLS gRPC.
 # Artefatos ficam em certs/grpc/ (ignorados pelo git). As chaves da CA nunca
 # são montadas nos containers — apenas a CA pública e os pares de cada lado
 # do canal.
@@ -8,8 +8,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CERT_DIR="${GRPC_CERT_DIR:-$SCRIPT_DIR/../certs/grpc}"
 DAYS="${GRPC_CERT_DAYS:-365}"
-SERVER_HOST="${GRPC_SERVER_HOST:-agent_bridge}"
-CLIENT_NAME="${GRPC_CLIENT_NAME:-linx-client-agent}"
+SERVER_HOST="${GRPC_SERVER_HOST:-control_api}"
+CLIENT_NAME="${GRPC_CLIENT_NAME:-linx-tenant-agent}"
 # UID/GID do usuário dos containers (appuser, UID 1000 nos Dockerfiles).
 # As chaves/diretórios são gerados com o owner de quem executa este script;
 # o chown abaixo garante que o container consiga ler os arquivos montados.
@@ -44,12 +44,12 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes \
   -addext "keyUsage=critical,keyCertSign,cRLSign" \
   -addext "subjectKeyIdentifier=hash" >/dev/null 2>&1
 
-# --- Certificado do servidor (agent_bridge) -------------------------------
-SAN="DNS:localhost,DNS:agent_bridge,DNS:agent-bridge,IP:127.0.0.1"
+# --- Certificado do servidor (control_api) -------------------------------
+SAN="DNS:localhost,DNS:control_api,DNS:control-api,IP:127.0.0.1"
 if [[ "$SERVER_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   SAN="$SAN,IP:$SERVER_HOST"
-elif [[ "$SERVER_HOST" != "localhost" && "$SERVER_HOST" != "agent_bridge" \
-  && "$SERVER_HOST" != "agent-bridge" ]]; then
+elif [[ "$SERVER_HOST" != "localhost" && "$SERVER_HOST" != "control_api" \
+  && "$SERVER_HOST" != "control-api" ]]; then
   SAN="$SAN,DNS:$SERVER_HOST"
 fi
 
