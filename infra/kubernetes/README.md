@@ -1,6 +1,6 @@
 # Service Discovery no k3s (issue #257)
 
-Manifestos Kubernetes para expor `agent_bridge` e `identity_api` internamente via
+Manifestos Kubernetes para expor o plano de controle (`identity_api`) internamente via
 CoreDNS do k3s. Namespace `linx`, aplicação via `kubectl apply -k`.
 
 No caminho padrão as imagens são públicas no Docker Hub e o cluster as puxa
@@ -33,7 +33,6 @@ kubectl config current-context   # deve mostrar k3d-linx
 | Serviço | Imagem padrão |
 | --- | --- |
 | `identity-api` | `includeluisferreira/identity-api:dev` |
-| `agent-bridge` | `includeluisferreira/agent-bridge:dev` |
 | `jobs-worker` | `includeluisferreira/jobs-worker:dev` |
 | `jobs-status-worker` | `includeluisferreira/jobs-status-worker:dev` |
 
@@ -56,8 +55,6 @@ docker build --platform linux/amd64 \
   -t includeluisferreira/identity-api:dev \
   -f linx_core/services/identity_api/Dockerfile linx_core
 docker build --platform linux/amd64 \
-  -t includeluisferreira/agent-bridge:dev \
-  -f linx_core/services/agent_bridge/Dockerfile linx_core
 ```
 
 Para usar a imagem local sem publicar, siga o fallback offline abaixo.
@@ -75,7 +72,7 @@ espera, direto no containerd do nó:
 # containerd de TODOS os nós (senão pods agendados nos demais nós ficam em
 # ImagePullBackOff):
 for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
-  docker save includeluisferreira/identity-api:dev includeluisferreira/agent-bridge:dev \
+  docker save includeluisferreira/identity-api:dev \
     includeluisferreira/jobs-worker:dev includeluisferreira/jobs-status-worker:dev \
     | docker exec -i "$node" ctr -n k8s.io images import -
 done
@@ -83,7 +80,7 @@ done
 
 ```bash
 # sandbox AWS (sem registry)
-docker save includeluisferreira/identity-api:dev includeluisferreira/agent-bridge:dev \
+docker save includeluisferreira/identity-api:dev \
   includeluisferreira/jobs-worker:dev includeluisferreira/jobs-status-worker:dev \
   | ssh <host> 'sudo k3s ctr images import -'
 ```
@@ -112,16 +109,6 @@ kubectl -n linx patch deployment identity-api --type=strategic -p '{
   }}}
 }'
 
-kubectl -n linx patch deployment agent-bridge --type=strategic -p '{
-  "spec":{"template":{"spec":{
-    "initContainers":[
-      {"name":"wait-for-db","imagePullPolicy":"IfNotPresent"}
-    ],
-    "containers":[
-      {"name":"agent-bridge","imagePullPolicy":"IfNotPresent"}
-    ]
-  }}}
-}'
 ```
 
 ## Namespace e Secret
@@ -147,7 +134,7 @@ O `--dry-run=client -o yaml` gera o Secret e o `kubectl apply` o cria ou
 atualiza, sem falhar em execuções repetidas. As chaves mínimas são as do
 template: `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`,
 `POSTGRES_REPLICATION_PASSWORD`, `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN`,
-`AGENT_SERVICE_TOKEN`, `CHIRPSTACK_API_TOKEN`,
+`CHIRPSTACK_API_TOKEN`,
 `RABBITMQ_ADMIN_USER`, `RABBITMQ_ADMIN_PASSWORD`, `RABBITMQ_TENANT_SECRET` e
 `RABBITMQ_AMQP_URL` (usada pelo `jobs_worker` e pelo `jobs_status_worker`;
 aponte para um broker real).
@@ -319,7 +306,7 @@ Probes do `identity-api`:
 - **Liveness:** `tcpSocket` na porta 8000. Não depende do banco: uma
   indisponibilidade do Postgres não reinicia todos os pods em loop.
 
-O `agent-bridge` usa `tcpSocket` na porta 50051 para readiness e liveness, pois
+`agent-bridge` foi removido (#336); não há manifest do `control_api` ainda.
 não expõe HTTP. O `wait-for-db` cobre a disponibilidade inicial do banco. O
 `postgres` usa `pg_isready` em readiness e liveness.
 
@@ -474,8 +461,6 @@ images:
   - name: includeluisferreira/identity-api
     newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/identity-api
     newTag: sha-<SHORT_SHA>
-  - name: includeluisferreira/agent-bridge
-    newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/agent-bridge
     newTag: sha-<SHORT_SHA>
 ```
 
@@ -504,12 +489,13 @@ kubectl apply -k infra/kubernetes/overlays/nodeport
 Sem esse overlay, o ALB sobe mas os targets ficam unhealthy no health check
 `/health`.
 
-## mTLS gRPC opt-in (`agent-bridge`)
+## mTLS gRPC opt-in (removido com o `agent_bridge`, #336)
 
-Por padrão o `agent-bridge` sobe **sem TLS** (canal gRPC em texto claro). O
-overlay `infra/kubernetes/overlays/mtls` habilita mTLS no servidor e **não** é
-o default: ativá-lo quebra qualquer cliente que não apresente certificado
-assinado pela mesma CA.
+O `agent-bridge` foi deprecado em 2026-12-04 (#336); esta seção fica como
+registro do procedimento anterior. Por padrão ele subia **sem TLS** e o
+overlay `infra/kubernetes/overlays/mtls` (removido na #336 junto com o
+`agent_bridge`) era opt-in: ativá-lo quebrava qualquer cliente que não
+apresentasse certificado assinado pela mesma CA.
 
 Pré-requisitos:
 
@@ -532,8 +518,8 @@ em repouso no etcd.
 Aplique o overlay:
 
 ```bash
-kubectl apply -k infra/kubernetes/overlays/mtls
-kubectl -n linx rollout status deployment/agent-bridge
+# kubectl apply -k infra/kubernetes/overlays/mtls  # removido na #336
+kubectl -n linx rollout status deployment/identity-api
 ```
 
 O patch monta o Secret `linx-grpc-tls` em `/certs` (somente leitura) e define:
@@ -544,21 +530,19 @@ O patch monta o Secret `linx-grpc-tls` em `/certs` (somente leitura) e define:
 | `GRPC_PRIVATE_KEY_PATH` | `/certs/server.key` |
 | `GRPC_CA_CERT_PATH` | `/certs/ca.crt` |
 
-O SAN do certificado do servidor inclui `agent_bridge`, `agent-bridge`,
-`localhost` e `127.0.0.1`, então clientes dentro do cluster podem conectar em
-`agent-bridge.linx.svc.cluster.local:50051`.
+O SAN do certificado do servidor inclui `control_api`, `control-api`,
+`localhost` e `127.0.0.1`.
 
-**Clientes:** cada `client_agent` precisa receber `certs/grpc/client/client.crt`,
-`certs/grpc/client/client.key` e `certs/grpc/ca/ca.crt` por um canal seguro e
-configurar `GRPC_CLIENT_CERT_PATH`, `GRPC_CLIENT_KEY_PATH` e
-`GRPC_CA_CERT_PATH`. Clientes sem certificado passam a falhar no handshake TLS.
+**Clientes:** o tenant (`linx-tenant-agent`, #95/#98) precisa receber
+`certs/grpc/client/client.crt`, `certs/grpc/client/client.key` e
+`certs/grpc/ca/ca.crt` por um canal seguro.
 
 Rollback:
 
 ```bash
 # remove volume/env do overlay e volta ao canal plaintext do base
 kubectl apply -k infra/kubernetes
-# alternativa: kubectl -n linx rollout undo deployment/agent-bridge
+# (deployments do agent-bridge não existem mais — removidos na #336)
 ```
 
 Rotação de certificados: regenere com `FORCE=1 bash scripts/gen-grpc-certs.sh`,
@@ -566,24 +550,23 @@ rode novamente o script do Secret e reinicie o deployment (o servidor carrega
 o certificado no startup):
 
 ```bash
-kubectl -n linx rollout restart deployment/agent-bridge
+kubectl -n linx rollout restart deployment/identity-api
 ```
 
 Valide a renderização sem aplicar:
 
 ```bash
-kubectl kustomize infra/kubernetes/overlays/mtls >/dev/null
+# kubectl kustomize infra/kubernetes/overlays/mtls >/dev/null  # removido na #336
 ```
 
 ## Publicação das imagens (GitHub Actions)
 
-Quatro workflows publicam as imagens a partir de `develop` e `main`, além de
+Três workflows publicam as imagens a partir de `develop` e `main`, além de
 `workflow_dispatch` manual:
 
 | Workflow | Publica |
 | --- | --- |
 | `.github/workflows/publish-identity-api-image.yml` | `includeluisferreira/identity-api` |
-| `.github/workflows/publish-agent-bridge-image.yml` | `includeluisferreira/agent-bridge` |
 | `.github/workflows/publish-jobs-worker-image.yml` | `includeluisferreira/jobs-worker` |
 | `.github/workflows/publish-jobs-status-worker-image.yml` | `includeluisferreira/jobs-status-worker` |
 
@@ -592,20 +575,18 @@ Todos chamam o workflow reutilizável
 
 ### Matriz de paths
 
-| Caminho alterado | `identity-api` | `agent-bridge` | `jobs-worker` | `jobs-status-worker` |
-| --- | --- | --- | --- | --- |
-| `linx_core/services/identity_api/**` | sim | não | não | não |
-| `linx_core/services/agent_bridge/**` | não | sim | não | não |
-| `linx_core/services/jobs_worker/**` | não | não | sim | não |
-| `linx_core/services/jobs_status_worker/**` | não | não | não | sim |
-| `linx_core/shared/**` | sim | sim | sim | sim |
-| `linx_core/alembic.ini` | sim | não | não | não |
-| `.github/workflows/publish-identity-api-image.yml` | sim | não | não | não |
-| `.github/workflows/publish-agent-bridge-image.yml` | não | sim | não | não |
-| `.github/workflows/publish-jobs-worker-image.yml` | não | não | sim | não |
-| `.github/workflows/publish-jobs-status-worker-image.yml` | não | não | não | sim |
-| `.github/workflows/publish-linx-core-image.yml` | sim | sim | sim | sim |
-| Demais paths (frontend, docs, routing, middleware etc.) | não | não | não | não |
+| Caminho alterado | `identity-api` | `jobs-worker` | `jobs-status-worker` |
+| --- | --- | --- | --- |
+| `linx_core/services/identity_api/**` | sim | não | não |
+| `linx_core/services/jobs_worker/**` | não | sim | não |
+| `linx_core/services/jobs_status_worker/**` | não | não | sim |
+| `linx_core/shared/**` | sim | sim | sim |
+| `linx_core/alembic.ini` | sim | não | não |
+| `.github/workflows/publish-identity-api-image.yml` | sim | não | não |
+| `.github/workflows/publish-jobs-worker-image.yml` | não | sim | não |
+| `.github/workflows/publish-jobs-status-worker-image.yml` | não | não | sim |
+| `.github/workflows/publish-linx-core-image.yml` | sim | sim | sim |
+| Demais paths (frontend, docs, routing, middleware etc.) | não | não | não |
 
 Os filtros `paths` só valem para `push` em branches; pushes de tag não os
 avaliam. Por isso os workflows ficam restritos a `develop`/`main` e execução
@@ -642,7 +623,7 @@ Para uma reversão rápida do Deployment, volte ao ReplicaSet anterior:
 
 ```bash
 kubectl -n linx rollout undo deployment/identity-api
-kubectl -n linx rollout undo deployment/agent-bridge
+# removido com o agent-bridge (#336)
 kubectl -n linx rollout status deployment/identity-api
 kubectl -n linx rollout history deployment/identity-api
 ```
@@ -653,8 +634,6 @@ reaplicá-lo. Isso é reproduzível e não depende da tag mutável `dev`:
 ```yaml
 images:
   - name: includeluisferreira/identity-api
-    newTag: sha-<SHORT_SHA>
-  - name: includeluisferreira/agent-bridge
     newTag: sha-<SHORT_SHA>
 ```
 
@@ -705,24 +684,16 @@ kubectl -n linx logs deploy/jobs-worker -c jobs-worker | grep "leader election"
 
 ```bash
 kubectl -n linx get pods -o wide
-# 2x agent-bridge, 2x identity-api, 3x jobs-worker, 2x jobs-status-worker,
+# 2x identity-api, 3x jobs-worker, 2x jobs-status-worker,
 # 1x rabbitmq, 1x redis, postgres-0 + postgres-1, todos Running
 # (initContainers concluídos)
 
-kubectl -n linx get endpoints agent-bridge identity-api
+kubectl -n linx get endpoints identity-api
 # endpoints não vazios (selector OK)
 
 kubectl -n linx run dns-test --rm -it --image=busybox:1.36 --restart=Never -- \
-  nslookup agent-bridge.linx.svc.cluster.local
-# resolve para o ClusterIP do Service
-
-kubectl -n linx run dns-test --rm -it --image=busybox:1.36 --restart=Never -- \
   nslookup identity-api.linx.svc.cluster.local
-
-kubectl -n linx port-forward svc/agent-bridge 50051:50051 &
-# o servidor não habilita reflection; informe o proto local ao grpcurl:
-grpcurl -plaintext -import-path proto -proto linx_agent.proto localhost:50051 list
-# lista o serviço linx.AgentBridge do proto/linx_agent.proto
+# resolve para o ClusterIP do Service
 
 kubectl -n linx port-forward svc/identity-api 8000:8000 &
 curl -s http://localhost:8000/health
@@ -782,7 +753,7 @@ rm -f infra/kubernetes/linx-secrets.env
 #    (isto remove o contexto kubectl; para voltar, rode "Criar o cluster local")
 k3d cluster delete linx
 docker rmi includeluisferreira/identity-api:dev \
-  includeluisferreira/agent-bridge:dev \
+  includeluisferreira/identity-api:dev \
   includeluisferreira/jobs-worker:dev \
   includeluisferreira/jobs-status-worker:dev
 ```

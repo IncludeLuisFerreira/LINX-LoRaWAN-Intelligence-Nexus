@@ -1,0 +1,107 @@
+import os
+from collections.abc import Generator
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+
+def _generate_jwt_keys() -> tuple[str, str]:
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = private.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode()
+    public_pem = (
+        private.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+    return private_pem, public_pem
+
+
+JWT_PRIVATE_KEY, JWT_PUBLIC_KEY = _generate_jwt_keys()
+os.environ.setdefault(
+    "DATABASE_URL",
+    "postgresql+psycopg://linx:ci-db-pass@localhost:55432/linx",
+)
+os.environ["JWT_PUBLIC_KEY"] = JWT_PUBLIC_KEY
+os.environ["RULE_SYNC_WORKER_ENABLED"] = "false"
+# O servidor gRPC do processo é coberto pelos testes de integração que
+# sobem um servidor real em 127.0.0.1:0; o lifespan do app não sobe gRPC.
+os.environ.setdefault("GRPC_ENABLED", "false")
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _ensure_schema() -> None:
+    """Garante as tabelas mesmo em um Postgres limpo.
+
+    O CI aplica as duas cadeias Alembic, mas o comando de teste documentado
+    deve funcionar em um banco vazio. `create_all` é idempotente e inclui
+    tenant/application/rule; não substitui migrations em produção.
+    """
+    import linx_shared.models  # noqa: F401
+    from linx_shared.db.base import engine
+    from linx_shared.db.base_class import Base
+
+    import control_api.models  # noqa: F401
+
+    Base.metadata.create_all(engine)
+
+
+@pytest.fixture
+def db_session() -> Generator[object, None, None]:
+    from linx_shared.db.base import engine, get_db
+    from sqlalchemy.orm import Session
+
+    from control_api.main import app
+
+    connection = engine.connect()
+    transaction = connection.begin()
+    session = Session(
+        bind=connection, join_transaction_mode="create_savepoint"
+    )
+
+    def override_get_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+    yield session
+    app.dependency_overrides.pop(get_db, None)
+    session.close()
+    transaction.rollback()
+    connection.close()
+
+
+@pytest.fixture
+def jwt_private_key() -> str:
+    return JWT_PRIVATE_KEY
+
+
+@pytest.fixture
+def access_token(jwt_private_key: str) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": "3f1b6d3a-6c2e-4a1f-9c8b-2f0d5a7e1b44",
+            "email": "operador@example.com",
+            "is_admin": False,
+            "type": "access",
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=15)).timestamp()),
+        },
+        jwt_private_key,
+        algorithm="RS256",
+    )
+
+
+@pytest.fixture
+def auth_headers(access_token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {access_token}"}

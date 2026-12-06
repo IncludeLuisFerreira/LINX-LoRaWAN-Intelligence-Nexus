@@ -6,7 +6,7 @@ from linx_shared.core.config import Settings, require_secret
 def test_settings_database_url_has_no_insecure_default(monkeypatch):
     # #210: o default inseguro (linx:linx) foi removido. A base não impõe
     # validador — routing herda de Settings e não usa banco; quem constrói a
-    # engine (identity_api, agent_bridge) valida no startup.
+    # engine (identity_api, control_api) valida no startup.
     monkeypatch.delenv("DATABASE_URL", raising=False)
     settings = Settings(_env_file=None)
     assert settings.database_url == ""

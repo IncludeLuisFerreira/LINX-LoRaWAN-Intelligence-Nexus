@@ -20,7 +20,7 @@ Quatro protocolos sustentam a comunicação:
 | Protocolo     | Uso                                                                               |
 | :------------ | :-------------------------------------------------------------------------------- |
 | **gRPC**      | Contratos binários `AgentBridge` (config do tenant) e `DockerProvisioner` (provisionamento Docker). |
-| **HTTP/REST** | API do plano de controle (gateway → `identity_api`/`controle_api`) e leitura de telemetria (`GET /telemetry`). |
+| **HTTP/REST** | API do plano de controle (gateway → `identity_api`/`control_api`) e leitura de telemetria (`GET /telemetry`). |
 | **MQTT**      | Ingestão de uplinks LoRaWAN publicados pelo ChirpStack (ChirpStack → `routing`).  |
 | **AMQP**      | Ingestão de telemetria normalizada: exchange `topic` `linx.telemetry` do RabbitMQ → `telemetry_consumer`. |
 | **WebSocket** | Leitura em tempo real de telemetria (`WS /ws/telemetry/{app_id}`).                |
@@ -29,12 +29,12 @@ Quatro protocolos sustentam a comunicação:
 
 | Serviço (Compose) | Tecnologia            | Porta           | Papel                                                                              |
 | :---------------- | :-------------------- | :-------------- | :--------------------------------------------------------------------------------- |
-| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `controle_api`; resto → `identity_api`. |
+| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `control_api`; resto → `identity_api`. |
 | `identity_api`    | FastAPI (REST)        | `8000` (interna) | API do plano de controle: auth/JWT e CRUD de tenants/aplicações. Acessível pelo gateway. |
-| `controle_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle novo: `POST /api/v1/rules` e replicação gRPC `SyncRule`. |
-| `agent_bridge`    | gRPC (`grpcio`)       | `50051`         | **Servidor** do contrato `AgentBridge` — responde `GetAppConfig`.                   |
+| `control_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle novo: `POST /api/v1/rules` e replicação gRPC `SyncRule`. |
+| `control_api` (gRPC) | gRPC (`grpcio`)     | `50051` (interna) | **Servidor** do contrato `AgentBridge` — responde `ReportViolation` (#336). `GetAppConfig` deprecado em 2026-12-04. |
 | `docker_provisioner` | gRPC (`grpcio`)    | `50052` (interna) | **Servidor** do contrato `DockerProvisioner` — cria/reaproveita containers por aplicação. Único com acesso ao socket Docker. |
-| `client_agent`    | FastAPI               | `8001`          | Agente por tenant: cliente gRPC (`GetAppConfig`) e `GET /health`.                  |
+| `client_agent`    | FastAPI               | `8001`          | Agente por tenant: `GET /health` local (#336). Sem cliente gRPC.                   |
 | `routing`         | Python (paho-mqtt + pika) | —        | Ingestão: consome uplinks MQTT, valida e publica envelopes no RabbitMQ.            |
 | `rabbitmq`        | RabbitMQ 3 (AMQP)     | `5672`/`15672`  | Exchange `topic` durável por tenant `linx.telemetry.{app_id}`; usuário e permissões isoladas por aplicação. |
 | `telemetry_consumer` | FastAPI            | `8000` (interna, não publicada) | Ambiente isolado por aplicação: consome a fila `linx.telemetry.{app_id}` com credencial do tenant, persiste no TimescaleDB e serve `GET /telemetry`/WebSocket. Acessível apenas pela rede do Compose. |
@@ -42,7 +42,7 @@ Quatro protocolos sustentam a comunicação:
 | `timescaledb`     | TimescaleDB (pg14)    | `5432` (interna) | Série temporal isolada do tenant (hypertable `telemetry`).                          |
 
 > O `gateway` é o único serviço do plano de controle com mapeamento no host
-> (`ports: "8000:8000"`). `identity_api`, `controle_api` e
+> (`ports: "8000:8000"`). `identity_api`, `control_api` e
 > `telemetry_consumer` escutam em `8000` **apenas dentro das redes do Compose**
 > (sem `ports:`). Portanto, de fora do host, `localhost:8000` é o gateway; a
 > URL externa `/api/v1/...` não muda.
@@ -53,7 +53,7 @@ Quatro protocolos sustentam a comunicação:
 flowchart LR
     subgraph SaaS["Linx Core (plano de controle)"]
         ID["identity_api<br/>REST :8000"]
-        AB["agent_bridge<br/>gRPC :50051"]
+        AB["control_api<br/>gRPC :50051"]
         DP["docker_provisioner<br/>gRPC :50052"]
         DB[("db<br/>PostgreSQL 15")]
         ID --> DB
@@ -72,7 +72,7 @@ flowchart LR
     MQTT -- "uplink" --> RT
     RT -- "publish (topic)" --> RMQ
     RMQ -- "entrega (fila do tenant)" --> TC
-    CA -- "gRPC GetAppConfig" --> AB
+    AG["tenant agent"] -- "gRPC ReportViolation" --> AB
     TC --> TS
     TC -. "GET /telemetry, WS" .-> FE["frontend"]
 ```
@@ -85,7 +85,7 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 
 | Origem                          | Destino                          | Protocolo             | Porta   | Propósito                                              | Momento       |
 | :------------------------------ | :------------------------------- | :-------------------- | :------ | :----------------------------------------------------- | :------------ |
-| `client_agent`                  | `agent_bridge`                   | gRPC                  | `50051` | `GetAppConfig` sob demanda (com cache) e health check  | startup / on-demand |
+| `tenant (agent)`                 | `control_api`                    | gRPC                  | `50051` (interna) | `ReportViolation` (#95/#98; exige `AGENT_REPORT_TOKEN`) | por violação |
 | `jobs_worker`                   | `docker_provisioner`             | gRPC                  | `50052` | `ProvisionApplication` (cria/reaproveita container)    | job de provisionamento |
 | `identity_api`                  | `docker_provisioner`             | gRPC                  | `50052` | `DeprovisionApplication` (remove container e rede)     | delete da aplicação |
 | `docker_provisioner`            | Docker daemon                    | Docker API            | socket  | Criar/remover rede e container; publicar porta         | sob demanda   |
@@ -93,14 +93,14 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 | `routing`                       | `rabbitmq` (exchange `linx.telemetry.{app_id}`) | AMQP            | `5672`  | Publicar envelope normalizado (routing key por tópico) | por uplink    |
 | `rabbitmq` (fila do tenant)     | `telemetry_consumer`             | AMQP                  | `5672`  | Entregar envelope na fila `linx.telemetry.{app_id}` (credencial do tenant) | por evento    |
 | `telemetry_consumer`            | `timescaledb`                    | PostgreSQL (`asyncpg`)| `5432`  | `INSERT` idempotente e `SELECT` na hypertable `telemetry` | por evento / leitura |
-| `agent_bridge` / `identity_api` | `db`                             | PostgreSQL            | `5432`  | Ler/escrever o plano de controle                       | contínuo      |
+| `control_api` / `identity_api` | `db`                             | PostgreSQL            | `5432`  | Ler/escrever o plano de controle                       | contínuo      |
 | Clientes na rede do Compose     | `telemetry_consumer`             | HTTP/REST + WebSocket | `8000` (interna) | Histórico (`GET /telemetry`) e stream (`WS /ws/telemetry/{app_id}`) | sob demanda / contínuo |
-| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `controle_api`; resto → `identity_api` | sob demanda   |
-| `controle_api`                  | tenant (agent gRPC)              | gRPC                  | configurável | `SyncRule` (emissor; receptor é a issue #98)            | ao criar regra / retry |
+| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `control_api`; resto → `identity_api` | sob demanda   |
+| `control_api`                  | tenant (agent gRPC)              | gRPC                  | configurável | `SyncRule` (emissor; receptor é a issue #98)            | ao criar regra / retry |
 
 > **Direção do gRPC:** o contrato é único (`AgentBridge`), mas cada lado hospeda o RPC
-> que lhe cabe. O **SaaS** hospeda `GetAppConfig` (em `agent_bridge`) e o `client_agent`
-> é o cliente que o consome. Os demais RPCs do contrato ainda não estão implementados.
+> que lhe cabe. O **plano de controle** hospeda `ReportViolation` (em `control_api`);
+> `GetAppConfig`/`agent_bridge` foram deprecados em 2026-12-04 (#336).
 
 > **Isolamento de rede:** cada aplicação provisionada recebe uma rede bridge
 > exclusiva `linx-app-<app_id>`, com labels de gerenciamento. O
@@ -125,10 +125,10 @@ o Client Agent consome esse pacote via path dependency (#215).
 
 | RPC               | Request          | Response    | Direção                    | Status                              |
 | :---------------- | :--------------- | :---------- | :------------------------- | :---------------------------------- |
-| `GetAppConfig`    | `AppId`          | `AppConfig` | Cliente → SaaS             | **Implementado e em uso**           |
+| `GetAppConfig`    | `AppId`          | `AppConfig` | Cliente → SaaS             | **Depreciado em 2026-12-04** (#336) |
 | `IngestTelemetry` | `TelemetryEvent` | `Ack`       | SaaS → Cliente             | Não implementado                    |
-| `SyncRule`        | `Rule`           | `Ack`       | SaaS → Cliente             | Emissor no `controle_api` (#90); receptor no tenant (#98) |
-| `ReportViolation` | `Violation`      | `Ack`       | Cliente → SaaS             | Placeholder (retorna `ok=false`)    |
+| `SyncRule`        | `Rule`           | `Ack`       | SaaS → Cliente             | Emissor no `control_api` (#90); receptor no tenant (#98) |
+| `ReportViolation` | `Violation`      | `Ack`       | Cliente → SaaS             | Implementado no `control_api` (#336); cliente no tenant (#95) |
 
 ### 3.2 Mensagens do fluxo de configuração
 
@@ -159,136 +159,62 @@ o Client Agent consome esse pacote via path dependency (#215).
 
 ---
 
-## 4. Fluxo gRPC: `GetAppConfig`
+## 4. Fluxo gRPC: `ReportViolation` (`control_api`)
 
-Este é o fluxo de comunicação gRPC entre o `client_agent` e o SaaS.
+O contrato `AgentBridge` é único (`proto/linx_agent.proto`), mas cada lado hospeda
+o RPC que lhe cabe. **`GetAppConfig`/`agent_bridge` estão deprecados desde
+2026-12-04 (#336)**: o `client_agent` não é mais cliente gRPC (o `/health` é
+local) e nenhum RPC do plano de controle devolve credencial de banco
+(`db_password`).
+
+O `control_api` hospeda `ReportViolation`; o cliente (tenant) é a issue #95 e a
+injeção de rede/token é a #98.
 
 ### 4.1 Sequência
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant CA as client_agent (cliente gRPC)
-    participant AB as agent_bridge (SaaS, servidor gRPC)
+    participant AG as tenant (agent, cliente gRPC)
+    participant CA as control_api (servidor gRPC)
     participant DB as db (PostgreSQL)
 
-    Note over CA: startup (lifespan do FastAPI)
-    CA->>AB: check_connectivity (channel_ready)
-    Note over CA: estado exposto em GET /health
-    CA->>AB: GetAppConfig(AppId{app_id}) sob demanda
-    AB->>AB: valida UUID do app_id
-    AB->>DB: SELECT application WHERE id = app_id
-    DB-->>AB: Application
-    AB-->>CA: AppConfig{app_id, db_host, db_port, db_name, db_user, db_password, mqtt_topic}
-    Note over CA: cache TTL de 60 s por app_id
+    Note over AG: violação detectada
+    AG->>CA: ReportViolation(Violation{rule_id, dev_eui, message, violation_id}) — Bearer AGENT_REPORT_TOKEN
+    CA->>CA: valida token, UUIDs e dev_eui
+    CA->>DB: SELECT alert WHERE id = violation_id (idempotência)
+    CA->>DB: SELECT rule WHERE id = rule_id
+    CA->>DB: INSERT alert (notified=false, triggered_at=now)
+    CA-->>AG: Ack{ok=true}
 ```
 
-### 4.2 Quem chama
+### 4.2 Comportamento do servicer
 
-**`client_agent` (conectividade e cache).** É o único cliente gRPC restante. No startup
-ele apenas valida a conectividade com o SaaS (`check_connectivity`) e expõe o resultado
-em `GET /health`. Quando precisa da configuração de um tenant, resolve
-`GetAppConfig(app_id)` **sob demanda**, com **cache de 60 s** (`CONFIG_CACHE_TTL_SECONDS`).
+1. Token ausente/errado → `UNAUTHENTICATED` (comparação em tempo constante, sem
+   vazar o valor esperado).
+2. `rule_id`/`violation_id` fora de UUID ou `dev_eui` vazio/> 16 →
+   `Ack(ok=false)`.
+3. `violation_id` já persistido → `Ack(ok=true)` sem duplicar (retry idempotente).
+4. Regra inexistente → `Ack(ok=false, error="rule not found")`.
+5. `message` vazio → fallback `<sensor_field> <operator> <threshold>` da regra.
+6. Erro de banco → `UNAVAILABLE`, sem vazar SQL ou credencial.
+7. `GetAppConfig`, `IngestTelemetry` e `SyncRule` respondem `UNIMPLEMENTED` no
+   `control_api`.
 
-> O `telemetry_consumer` **não** usa gRPC: é um serviço por tenant, configurado por env
-> (`APP_ID`, `RABBIT_URL`, `DB_*`), dono da própria fila e do pool do TimescaleDB.
+### 4.3 Segurança
 
-### 4.3 Resolução no servidor (`agent_bridge`)
-
-O servicer `AgentBridgeServicer.GetAppConfig`:
-
-1. Converte `request.app_id` para `UUID` — erro de formato → `INVALID_ARGUMENT`.
-2. Consulta a tabela `application` no `db` do plano de controle.
-3. Monta o `AppConfig` a partir da `DATABASE_URL` configurada no `agent_bridge` (host,
-   porta, nome, usuário, senha) e deriva o `mqtt_topic` como
-   `application/{app_id}/device/+/event/up`.
-
-### 4.4 Exemplo de chamada e resposta
-
-Request (`AppId`):
-
-```text
-app_id: "206b6a58-532c-47af-a4c9-258ddb171e73"
-```
-
-Response (`AppConfig`):
-
-```text
-app_id: "206b6a58-532c-47af-a4c9-258ddb171e73"
-db_host: "db"
-db_port: 5432
-db_name: "linx"
-db_user: "linx"
-db_password: "<segredo>"
-mqtt_topic: "application/206b6a58-532c-47af-a4c9-258ddb171e73/device/+/event/up"
-```
-
-Log esperado no `client_agent` (`docker compose logs client_agent`):
-
-```text
-INFO agent.main Linx Core acessível em agent_bridge:50051
-```
-
-> Por segurança, `db_user`, `db_password` e `db_name` **não** são logados nem expostos.
->
-> No estado atual, os campos `db_*` refletem a `DATABASE_URL` do plano de controle
-> configurada no `agent_bridge`. O `client_agent` usa o `AppConfig` sob demanda com cache;
-> o `telemetry_consumer` monta seu pool do TimescaleDB a partir das variáveis `DB_*`
-> (não consome o `AppConfig`).
-
-### 4.5 Tratamento de erros
-
-| Situação                                  | Status gRPC         | Comportamento                                                  |
-| :---------------------------------------- | :------------------ | :------------------------------------------------------------- |
-| `app_id` não é UUID válido                | `INVALID_ARGUMENT`  | `client_agent` loga erro e segue (degradação graciosa).        |
-| Aplicação não encontrada                  | `NOT_FOUND`         | Idem.                                                          |
-| `db` indisponível                         | `UNAVAILABLE`       | Idem.                                                          |
-| SaaS inacessível / timeout                | `UNAVAILABLE`       | `client_agent` marca `saas_grpc: false` em `/health`.          |
-
-Em todos os casos o serviço **não** deixa de subir — a configuração vinda por env é
-mantida como fallback.
-
-### 4.6 Segurança — mTLS obrigatório (#82)
-
-O canal `client_agent → agent_bridge` usa **mTLS**: as duas pontas apresentam
-certificado assinado pela mesma CA. O servidor chama
-`grpc.ssl_server_credentials(..., root_certificates=ca, require_client_auth=True)` e
-o cliente `grpc.ssl_channel_credentials(root_certificates=ca,
-certificate_chain=client.crt, private_key=client.key)`. Um cliente sem
-certificado válido é rejeitado no handshake — antes mesmo da validação do
-`AGENT_SERVICE_TOKEN`, que continua como segunda camada.
-
-O handshake negocia **TLS 1.3** por default. O `grpcio` Python 1.84 não expõe
-versão mínima/máxima de TLS nas credenciais de servidor, então um cliente que
-ofereça apenas TLS 1.2 ainda é aceito; desligar 1.2 no servidor gRPC depende das
-PRs upstream [`grpc/grpc#43074`](https://github.com/grpc/grpc/pull/43074)
-(core server credentials) e
-[`grpc/grpc#43080`](https://github.com/grpc/grpc/pull/43080) (migração Python).
-A [`grpc/grpc#43045`](https://github.com/grpc/grpc/pull/43045) cobre apenas
-canais client. A borda HTTPS do dashboard é TLS 1.3-only (#78).
-
-Os certificados são gerados por `scripts/gen-grpc-certs.sh` e ficam em
-`certs/grpc/` (ignorados pelo Git). A chave da CA (`certs/grpc/ca/ca.key`) fica
-no host e **nunca** é montada em container — apenas a CA pública e o par de cada
-ponta são distribuídos. Configure os cinco caminhos apontando para `certs/grpc/`;
-configuração parcial aborta o startup.
-
-```bash
-bash scripts/gen-grpc-certs.sh   # gera CA + certificado do servidor + par cliente
-# Dev local: configure linx_core/.env e o client_agent; a cada chamada
-# autenticada o servidor emite:
-#   Handshake mTLS confirmado: peer=linx-client-agent transport=ssl
-```
-
-Sem nenhum caminho de certificado configurado o canal volta a `insecure_channel`
-(com warning no log) — comportamento restrito a desenvolvimento local.
-Mesmo com mTLS, a porta `50051` não é publicada no host e o Security Group deve
-continuar restrito ao IP do `client_agent` — **nunca** `0.0.0.0/0`.
-
-> **Pendência:** a montagem dos certificados em container/Kubernetes
-> (`infra/kubernetes/base/agent-bridge.yaml`, que ainda não tem contraparte
-> `client_agent`) fica como follow-up; o `deploy/docker-compose.yml` legado foi
-> removido no #300.
+- `AGENT_REPORT_TOKEN` é obrigatório no startup quando `GRPC_ENABLED=true`
+  (≥32 chars, sem placeholder, distinto dos demais tokens).
+- A porta `50051` é `expose` no Compose — **nunca** `ports: "50051:50051"`.
+- mTLS (`GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`,
+  `GRPC_PRIVATE_KEY_PATH` configurados juntos; configuração parcial aborta o
+  startup). Em produção os três são obrigatórios; em dev local o servidor sobe
+  sem TLS e loga warning. Os certificados são gerados por
+  `scripts/gen-grpc-certs.sh` (host default `control_api`, cliente
+  `linx-tenant-agent`).
+- **Pendência (#95/#98):** containers provisionados vivem em
+  `linx-app-<app_id>` e não têm rota para o `control_api`; a conectividade e a
+  injeção do `AGENT_REPORT_TOKEN` no tenant ficam para essas issues.
 
 ---
 
@@ -475,15 +401,12 @@ audiência por tipo: access `aud=linx-platform`, refresh
 `aud=linx-identity-api` e ticket WS `aud=linx-telemetry`. O `identity_api` e o
 `telemetry_consumer` exigem `exp`, `sub`, `type`, `iss` e `aud` (e `app_id` no
 ticket) na validação; tokens antigos sem essas claims são rejeitados e exigem
-novo login. O `client_agent`, depreciado junto com o `agent_bridge`, não faz
-parte deste endurecimento e foi deixado intocado; como o `python-jose` rejeita
-`aud` sem `audience`, os novos access tokens retornam `401` nele até o serviço
-ser removido. Desative o `client_agent` antes do deploy do `identity_api` ou
-aceite o `401` em `/api/v1/agent/me`.
+novo login. O `client_agent` continua validando JWT RS256 com `JWT_PUBLIC_KEY`; a validação
+`aud` exigida pelo `identity_api` não se aplica ao `/api/v1/agent/me` dele
+(endpoints independentes de credencial: `X-Service-Token` em `/health`).
 
 O `id` e o `app_id` são `UUID` v4 gerados pelo banco. O `app_id` criado aqui é o mesmo
-`APP_ID` usado pelo `telemetry_consumer` (fila/binding) e pelo `client_agent` para
-resolver a configuração via gRPC.
+`APP_ID` usado pelo `telemetry_consumer` (fila/binding) e pelo provisionamento dos containers.
 
 ---
 
@@ -494,15 +417,12 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 
 | Variável                 | Serviço                    | Exemplo                                    | Descrição                                                        |
 | :----------------------- | :------------------------- | :----------------------------------------- | :--------------------------------------------------------------- |
-| `SAAS_GRPC_HOST`         | `client_agent`             | `agent_bridge:50051`                       | Endereço do servidor gRPC do SaaS.                               |
-| `GRPC_PORT`              | `agent_bridge`             | `50051`                                    | Porta de bind do servidor gRPC.                                  |
-| `GRPC_CA_CERT_PATH`      | `agent_bridge`, `client_agent` | `../certs/grpc/ca/ca.crt` (core) / `../../../certs/grpc/ca/ca.crt` (client_agent) | CA pública que assina os certificados mTLS.                      |
-| `GRPC_CERT_CHAIN_PATH`   | `agent_bridge`             | `../certs/grpc/server/server.crt`          | Certificado do servidor gRPC.                                    |
-| `GRPC_PRIVATE_KEY_PATH`  | `agent_bridge`             | `../certs/grpc/server/server.key`          | Chave privada do servidor gRPC.                                  |
-| `GRPC_CLIENT_CERT_PATH`  | `client_agent`             | `../../../certs/grpc/client/client.crt`    | Certificado do cliente gRPC.                                     |
-| `GRPC_CLIENT_KEY_PATH`   | `client_agent`             | `../../../certs/grpc/client/client.key`    | Chave privada do cliente gRPC.                                   |
-| `GRPC_TIMEOUT_SECONDS`   | `client_agent`             | `5`                                        | Timeout das chamadas gRPC.                                       |
-| `CONFIG_CACHE_TTL_SECONDS` | `client_agent`           | `60`                                       | TTL do cache de `GetAppConfig`.                                  |
+| `AGENT_REPORT_TOKEN`     | `control_api`, `tenant (agent)` | `openssl rand -hex 32`                | Token Bearer obrigatório do `ReportViolation` (mín. 32 chars, distinto dos demais tokens). |
+| `TENANT_AGENT_SERVICE_TOKEN` | `control_api`, `tenant (agent)` | `openssl rand -hex 32`            | Token Bearer da chamada `SyncRule` do `control_api` ao tenant; nunca confundir com `TENANT_SERVICE_TOKEN`. |
+| `GRPC_PORT`              | `control_api`              | `50051`                                    | Porta de bind do servidor gRPC (`ReportViolation`).              |
+| `GRPC_CA_CERT_PATH`      | `control_api`              | `../certs/grpc/ca/ca.crt`                  | CA pública que assina os certificados mTLS.                      |
+| `GRPC_CERT_CHAIN_PATH`   | `control_api`              | `../certs/grpc/server/server.crt`          | Certificado do servidor gRPC.                                    |
+| `GRPC_PRIVATE_KEY_PATH`  | `control_api`              | `../certs/grpc/server/server.key`          | Chave privada do servidor gRPC.                                  |
 | `MQTT_BROKER_HOST`       | `routing`                  | `mosquitto`                                | Host do broker MQTT (ChirpStack).                                |
 | `MQTT_BROKER_PORT`       | `routing`                  | `8883`                                     | Porta TLS do broker MQTT (#81).                                  |
 | `MQTT_QOS`               | `routing`                  | `1`                                        | QoS da inscrição no tópico de uplink.                            |
@@ -523,19 +443,19 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `DB_HOST` / `DB_PORT`    | `telemetry_consumer`       | `timescaledb` / `5432`                     | Conexão com o TimescaleDB.                                       |
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `telemetry_consumer`, `timescaledb` | `tenant` / `...` / `tenantdb` | Credenciais do banco do tenant.                        |
 | `HTTP_HOST` / `HTTP_PORT` | `telemetry_consumer`      | `0.0.0.0` / `8000`                         | Bind do FastAPI de leitura.                                      |
-| `DATABASE_URL`           | `agent_bridge`, `identity_api` | `postgresql+psycopg://...@db:5432/linx` | Banco do plano de controle.                                      |
+| `DATABASE_URL`           | `control_api`, `identity_api` | `postgresql+psycopg://...@db:5432/linx` | Banco do plano de controle.                                      |
 | `PROVISIONER_GRPC_HOST`  | `identity_api`, `jobs_worker` | `docker_provisioner:50052` (vazio desabilita o deprovisionamento) | Endereço gRPC do provisioner.                |
 | `PROVISIONER_GRPC_TIMEOUT_SECONDS` | `identity_api`, `jobs_worker` | `10`                           | Timeout das chamadas `ProvisionApplication`/`DeprovisionApplication`. |
 | `SERVICE_TOKEN`          | `identity_api` | `openssl rand -hex 32` | Token interno do header `X-Service-Token` do plano de controle. Não é compartilhado com tenants nem com o stack `client`. |
 | `TELEMETRY_SERVICE_TOKEN` | `telemetry_consumer` | `openssl rand -hex 32` | Token do REST interno de telemetria; valor distinto do `SERVICE_TOKEN` do plano de controle. |
-| `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN` e `PROVISIONER_SERVICE_TOKEN`. Não abre o plano de controle. |
+| `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
 | `PROVISIONER_SERVICE_TOKEN` | `identity_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `TENANT_SERVICE_TOKEN`, nunca injetado no tenant. |
 | `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent` e no `telemetry_consumer`. |
 | `DOCKER_GID`             | `docker_provisioner`       | `990`                                      | GID do grupo dono de `/var/run/docker.sock`.                     |
 | `PROVISION_IMAGE`        | `docker_provisioner`       | `linx-tenant-app:latest`                   | Imagem provisionada por aplicação.                               |
 | `PROVISION_PORT_MIN` / `PROVISION_PORT_MAX` | `docker_provisioner` | `8100` / `9100`                    | Range de portas publicado no host.                               |
 
-> Em containers, os hosts são **nomes de serviço do Compose** (`db`, `agent_bridge`,
+> Em containers, os hosts são **nomes de serviço do Compose** (`db`, `control_api`,
 > `telemetry_consumer`, `mosquitto`, `rabbitmq`), não `localhost`.
 
 ---
@@ -550,11 +470,9 @@ make up-core
 docker compose -f linx_core/docker-compose.yml ps   # serviços do plano de controle "Up"
 
 # 2. Prova do gRPC mTLS: handshake com certificado do cliente
-docker compose -f linx_core/docker-compose.yml logs agent_bridge \
+docker compose -f linx_core/docker-compose.yml logs control_api \
   | grep -i "grpc"
-docker compose -f linx_core/docker-compose.yml logs agent_bridge \
-  | grep "Handshake mTLS confirmado"
-# Sem certificado válido, o handshake é recusado (UNAVAILABLE no cliente).
+# ReportViolation sem AGENT_REPORT_TOKEN responde UNAUTHENTICATED.
 
 # 3. Prova do REST: criar um tenant no banco do plano de controle
 curl -i -X POST localhost:8000/api/v1/tenant/ \

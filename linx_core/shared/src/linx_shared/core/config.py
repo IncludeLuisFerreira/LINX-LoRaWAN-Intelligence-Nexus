@@ -84,7 +84,7 @@ def require_connection_string(
 
 class Settings(BaseSettings):
     # Default vazio de propósito: quem constrói a engine (identity_api,
-    # agent_bridge) valida no startup e aborta. Routing herda desta classe mas
+    # control_api) valida no startup e aborta. Routing herda desta classe mas
     # não usa banco, então a base não impõe o validador.
     database_url: str = ""
     db_connect_timeout: int = 2

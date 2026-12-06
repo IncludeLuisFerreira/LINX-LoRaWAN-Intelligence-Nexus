@@ -6,9 +6,6 @@ images:
   - name: includeluisferreira/identity-api
     newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/identity-api
     newTag: sha-<SHORT_SHA>
-  - name: includeluisferreira/agent-bridge
-    newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/agent-bridge
-    newTag: sha-<SHORT_SHA>
   - name: includeluisferreira/jobs-worker
     newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/jobs-worker
     newTag: sha-<SHORT_SHA>
