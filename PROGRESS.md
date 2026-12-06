@@ -160,10 +160,10 @@
 ## Entrega 4 — status real (#339)
 
 > **Branch:** `feat/339-entrega-4` · **Commits:** `523a397`, `de3444c`, `62a7c40`
-> **Importante:** implementado e validado localmente; **`terraform apply` não
-> foi executado** nesta sessão e nenhum recurso AWS foi criado. “Preparado”
-> significa que o código/manifesto está pronto, mas depende de apply do
-> operador. Documento completo: [`docs/entrega-4.md`](docs/entrega-4.md).
+> **Deploy:** aplicado na AWS em 2026-12-06 (profile `linx-dev`, `us-east-2`):
+> 19 recursos criados, 5 alterados, 0 destruídos; 3 nós K3s e workloads base
+> `Ready`. ALB/mTLS opt-in não ativados. Evidências e correções operacionais em
+> [`docs/entrega-4.md`](docs/entrega-4.md) §8.
 
 | Item | O que foi entregue | Status | Issue(s) |
 | --- | --- | --- | --- |
@@ -176,10 +176,10 @@
 | WebSocket reconnect | Backoff exponencial 1s→30s e fallback REST no dashboard. | ✅ Implementado/validado localmente (fecha após review) | #100 |
 | Probes/recursos | Readiness/liveness e requests/limits em todos os workloads; liveness não depende de DB/Rabbit. | ✅ Implementado/validado localmente; requer cluster para evidência final | #339 |
 | Leader election | `jobs-worker` com Lease `jobs-worker` (15s, retry 2s) e RBAC mínimo. | ✅ Implementado/validado localmente; requer cluster para failover ao vivo | #273, #339 |
-| IAM/SSM/EBS/IMDSv2/K3s encryption | Role `linx-k3s-node`, token e segredos no SSM, EBS gp3 criptografado, IMDSv2 obrigatório, `--secrets-encryption`. | 🟡 Não aplicado na AWS — requer `terraform apply` | #339 |
-| CloudWatch/Fluent Bit | Logs JSON com `request_id`/redaction, DaemonSet Fluent Bit, Log Group, filtro de erro, alarmes e SNS. | 🟡 Não aplicado na AWS — requer `terraform apply` | #339 |
-| ALB opt-in | Target group 30080, health `/health`, HTTP/HTTPS ACM, alarmes 5XX/unhealthy. | 🟡 Não aplicado na AWS — requer `terraform apply`; desligado por default | #339 |
-| mTLS gRPC opt-in | Overlay `infra/kubernetes/overlays/mtls` + script de Secret; default continua texto claro. | 🟡 Não aplicado na AWS — requer cluster/apply | #82, #339 |
+| IAM/SSM/EBS/IMDSv2/K3s encryption | Role `linx-k3s-node`, token e segredos no SSM, EBS gp3 criptografado, IMDSv2 obrigatório, `--secrets-encryption`. | ✅ Aplicado e validado na AWS em 2026-12-06 | #339 |
+| CloudWatch/Fluent Bit | Logs JSON com `request_id`/redaction, DaemonSet Fluent Bit, Log Group, filtro de erro, alarmes e SNS. | ✅ Aplicado e validado na AWS em 2026-12-06 | #339 |
+| ALB opt-in | Target group 30080, health `/health`, HTTP/HTTPS ACM, alarmes 5XX/unhealthy. | 🟡 Preparado; desligado por default (`enable_alb=false`) | #339 |
+| mTLS gRPC opt-in | Overlay `infra/kubernetes/overlays/mtls` + script de Secret; default continua texto claro. | 🟡 Preparado; overlay não aplicado | #82, #339 |
 | Docs/evidências | `docs/entrega-4.md`, `docs/devops/cloudwatch.md`, READMEs de Terraform/K8s. | ✅ Implementado | #339 |
 
 ### Issues relacionadas — status honesto
