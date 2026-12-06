@@ -31,10 +31,16 @@ export function authBaseUrl(): string {
 }
 
 /** URL da Hosted UI via identity_api; volta para `redirectTo` com um code. */
-export function buildCognitoLoginUrl(redirectTo: string): string {
+export function buildCognitoLoginUrl(
+  redirectTo: string,
+  signup = false,
+): string {
   const url = new URL(`${authBaseUrl()}/login`, window.location.origin);
   url.searchParams.set('mode', 'platform');
   url.searchParams.set('redirect_to', redirectTo);
+  if (signup) {
+    url.searchParams.set('signup', '1');
+  }
   return url.toString();
 }
 

@@ -75,4 +75,16 @@ describe('Login page', () => {
     expect(await screen.findByText('Formato de e-mail inválido')).toBeTruthy();
     expect(auth.login).not.toHaveBeenCalled();
   });
+
+  it('oferece criação de conta pelo Cognito com signup=1', () => {
+    renderLogin();
+
+    const link = screen.getByRole('link', { name: 'Criar conta' });
+    const url = new URL(link.getAttribute('href') ?? '');
+
+    expect(url.pathname).toBe('/api/auth/login');
+    expect(url.searchParams.get('mode')).toBe('platform');
+    expect(url.searchParams.get('signup')).toBe('1');
+    expect(url.searchParams.get('redirect_to')).toMatch(/\/auth\/callback$/);
+  });
 });
