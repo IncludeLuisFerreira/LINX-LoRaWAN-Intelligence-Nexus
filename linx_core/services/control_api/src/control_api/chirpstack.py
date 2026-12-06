@@ -64,6 +64,32 @@ class ChirpStackClient:
                 original_error=exc,
             ) from exc
 
+    def enqueue(
+        self,
+        dev_eui: str,
+        data: bytes,
+        f_port: int,
+        confirmed: bool,
+    ) -> None:
+        stub = api.DeviceServiceStub(self._channel)
+        request = api.EnqueueDeviceQueueItemRequest(
+            queue_item=api.DeviceQueueItem(
+                dev_eui=dev_eui,
+                data=data,
+                f_port=f_port,
+                confirmed=confirmed,
+            )
+        )
+        try:
+            stub.Enqueue(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="enqueue",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+
     def create_device_keys(self, dev_eui: str, app_key: str) -> None:
         stub = api.DeviceServiceStub(self._channel)
         request = api.CreateDeviceKeysRequest(
