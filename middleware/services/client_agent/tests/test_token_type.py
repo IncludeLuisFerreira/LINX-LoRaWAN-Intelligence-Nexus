@@ -1,7 +1,6 @@
 """Garante que o Client Agent só aceita JWTs de acesso (type=access)."""
 
 from collections.abc import Generator
-from unittest.mock import patch
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -43,10 +42,8 @@ def client(
     monkeypatch: pytest.MonkeyPatch, rsa_keys: tuple[str, str]
 ) -> Generator[TestClient, None, None]:
     monkeypatch.setenv("JWT_PUBLIC_KEY", rsa_keys[1])
-    with patch("agent.main.SaasGrpcClient") as saas_client:
-        saas_client.return_value.check_connectivity.return_value = True
-        with TestClient(app) as test_client:
-            yield test_client
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def _request(client: TestClient, token: str):

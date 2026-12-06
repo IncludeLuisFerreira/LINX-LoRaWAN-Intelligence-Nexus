@@ -1,6 +1,5 @@
 import time
 from collections.abc import Generator
-from unittest.mock import patch
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -42,10 +41,8 @@ def client(
     monkeypatch: pytest.MonkeyPatch, rsa_keys: tuple[str, str]
 ) -> Generator[TestClient, None, None]:
     monkeypatch.setenv("JWT_PUBLIC_KEY", rsa_keys[1])
-    with patch("agent.main.SaasGrpcClient") as saas_client:
-        saas_client.return_value.check_connectivity.return_value = True
-        with TestClient(app) as test_client:
-            yield test_client
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def test_valid_token_is_accepted(
@@ -141,12 +138,10 @@ def test_public_key_with_escaped_newlines_is_supported(
         {"sub": "alice", "type": "access"}, private_pem, algorithm="RS256"
     )
 
-    with patch("agent.main.SaasGrpcClient") as saas_client:
-        saas_client.return_value.check_connectivity.return_value = True
-        with TestClient(app) as test_client:
-            response = test_client.get(
-                ME_URL, headers={"Authorization": f"Bearer {token}"}
-            )
+    with TestClient(app) as test_client:
+        response = test_client.get(
+            ME_URL, headers={"Authorization": f"Bearer {token}"}
+        )
 
     assert response.status_code == 200
 
@@ -159,12 +154,10 @@ def test_request_returns_401_when_public_key_is_not_configured(
         {"sub": "alice", "type": "access"}, rsa_keys[0], algorithm="RS256"
     )
 
-    with patch("agent.main.SaasGrpcClient") as saas_client:
-        saas_client.return_value.check_connectivity.return_value = True
-        with TestClient(app) as test_client:
-            response = test_client.get(
-                ME_URL, headers={"Authorization": f"Bearer {token}"}
-            )
+    with TestClient(app) as test_client:
+        response = test_client.get(
+            ME_URL, headers={"Authorization": f"Bearer {token}"}
+        )
 
     assert response.status_code == 401
 
