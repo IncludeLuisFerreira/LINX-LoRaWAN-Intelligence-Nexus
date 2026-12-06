@@ -501,8 +501,9 @@ O CloudFront acessa o ALB por **HTTP 80** na rede origin-facing. Com
 `alb_certificate_arn`, o listener HTTP 80 tem uma regra `priority=10` que
 encaminha `/api/*` sem redirect; o restante continua com 301 para HTTPS.
 
-A distribuição tem uma `precondition` que exige `enable_alb = true` — sem ALB
-não existe origem para `/api/*` e o login Cognito não funcionaria.
+Todos os recursos de `web_site.tf` e `cognito.tf` usam `count = enable_alb ? 1 : 0`.
+Com `enable_alb = false`, nada do site/Cognito é criado e os outputs
+`frontend_*`/`cognito_*` são `null`; o login Cognito não existe.
 
 O Cognito (`cognito.tf`) cria o user pool, o domínio da Hosted UI e o app client
 com callbacks em `http://localhost:4321/api/auth/callback` e
@@ -510,8 +511,8 @@ com callbacks em `http://localhost:4321/api/auth/callback` e
 
 Pré-requisitos:
 
-1. `enable_alb = true` (o login do site usa `/api/*`; sem ALB o CloudFront não
-   tem origem para a API);
+1. `enable_alb = true` (cria o site/Cognito e a origem `/api/*`; com `false`
+   nada do site é criado);
 2. aplicar o overlay NodePort do `identity-api`;
 3. configurar o `identity_api` com os outputs:
    `COGNITO_DOMAIN`, `COGNITO_CLIENT_ID`, `COGNITO_USER_POOL_ID`,
@@ -647,13 +648,13 @@ Sintomas comuns:
 | `sns_alerts_topic_arn` | ARN do tópico SNS de alarmes. |
 | `alb_dns_name` | DNS do ALB (null com `enable_alb = false`). |
 | `alb_https_enabled` | `true` se ALB + certificado ACM estão configurados. |
-| `frontend_bucket_name` | Bucket S3 privado do site. |
-| `frontend_cloudfront_url` | URL pública do site no CloudFront. |
-| `frontend_cloudfront_distribution_id` | ID da distribuição (invalidação de cache). |
-| `cognito_user_pool_id` | ID do User Pool. |
-| `cognito_client_id` | Client ID público da Hosted UI. |
-| `cognito_domain` | Domínio Cognito (`<prefix>.auth.<region>.amazoncognito.com`). |
-| `cognito_hosted_ui_url` | Base HTTPS da Hosted UI. |
-| `cognito_issuer` | Issuer OIDC para validar o `id_token`. |
+| `frontend_bucket_name` | Bucket S3 privado do site (null com `enable_alb = false`). |
+| `frontend_cloudfront_url` | URL pública do site no CloudFront (null com `enable_alb = false`). |
+| `frontend_cloudfront_distribution_id` | ID da distribuição (null com `enable_alb = false`). |
+| `cognito_user_pool_id` | ID do User Pool (null com `enable_alb = false`). |
+| `cognito_client_id` | Client ID público da Hosted UI (null com `enable_alb = false`). |
+| `cognito_domain` | Domínio Cognito (null com `enable_alb = false`). |
+| `cognito_hosted_ui_url` | Base HTTPS da Hosted UI (null com `enable_alb = false`). |
+| `cognito_issuer` | Issuer OIDC para validar o `id_token` (null com `enable_alb = false`). |
 | `cognito_callback_urls` | Callbacks registrados (`localhost:4321` e CloudFront). |
 | `cognito_logout_urls` | Logout URLs registradas. |
