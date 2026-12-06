@@ -114,6 +114,12 @@ def test_openapi_exposes_refresh_route():
     assert refresh["responses"]["200"]["content"]["application/json"]
 
 
+def test_openapi_does_not_expose_migrated_device_profile_route():
+    paths = _openapi()["paths"]
+
+    assert "/api/v1/device-profile/" not in paths
+
+
 def test_openapi_stub_file_matches_live_spec():
     stub = json.loads(STUB_PATH.read_text())
 

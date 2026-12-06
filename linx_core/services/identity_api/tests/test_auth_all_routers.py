@@ -63,7 +63,6 @@ def db_session() -> Generator[None, None, None]:
         ("post", "/api/v1/devices"),
         ("patch", "/api/v1/devices/{device_id}"),
         ("delete", "/api/v1/devices/{device_id}"),
-        ("get", "/api/v1/device-profile/"),
         ("post", "/api/v1/user"),
         ("get", "/api/v1/user"),
         ("get", "/api/v1/user/{user_id}"),
@@ -110,14 +109,6 @@ def test_user_list_with_service_token_returns_200():
 
     assert response.status_code == 200
     assert isinstance(response.json(), list)
-
-
-def test_device_profile_with_service_token_reaches_handler():
-    response = auth_client.get(
-        "/api/v1/device-profile/", params={"app_id": uuid4()}
-    )
-
-    assert response.status_code == 404
 
 
 def test_health_stays_public():

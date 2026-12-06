@@ -4,6 +4,8 @@ from linx_shared.core.exceptions import ExternalServiceError
 
 
 class ChirpStackClient:
+    # TODO(#334): consolidar com control_api/chirpstack.py quando as fases
+    # B/C moverem os usos restantes; a duplicação é transitória.
     def __init__(
         self,
         host: str,
