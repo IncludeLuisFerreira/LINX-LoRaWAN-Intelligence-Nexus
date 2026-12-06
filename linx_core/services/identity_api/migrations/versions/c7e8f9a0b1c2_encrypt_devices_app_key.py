@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 from linx_shared.core.config import require_secret
 
-from identity_api.crypto import (
+from linx_shared.crypto import (
     APP_KEY_ENCRYPTION_KEY_ENV,
     LEGACY_ENCRYPTION_KEY_ENV,
     decrypt_app_key,

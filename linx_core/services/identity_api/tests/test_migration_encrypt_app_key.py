@@ -13,8 +13,7 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
-
-from identity_api.crypto import decrypt_app_key, load_app_key_encryption_key
+from linx_shared.crypto import decrypt_app_key, load_app_key_encryption_key
 
 ALEMBIC_INI = Path(__file__).resolve().parents[3] / "alembic.ini"
 PARENT_REVISION = "b8c9d0e1f2a3"

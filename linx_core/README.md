@@ -110,13 +110,10 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 | `DELETE`| `/api/v1/tenant/{id}/applications/{app_id}` | Remove a application, o container e a rede dedicada (`204`). |
 | `POST`  | `/api/v1/tenant/{id}/applications/{app_id}/provision` | Enfileira o provisionamento assíncrono do container (`202 Accepted`). |
 |  `GET`  | `/api/v1/tenant/{id}/jobs/{job_id}`        | Consulta o status do job de provisionamento.      |
-| `POST`  | `/api/v1/devices`                          | Cria um device (`201`) e provisiona no ChirpStack. |
-|  `GET`  | `/api/v1/devices?app_id={id}`              | Lista os devices de uma application.               |
-| `DELETE`| `/api/v1/devices/{id}`                     | Remove um device (`204`) e deleta no ChirpStack.   |
 
-> **Migração #334:** `GET /api/v1/device-profile/` já foi movido para o
-> `control_api` (Fase A). As demais rotas de domínio seguem no `identity_api`
-> até as próximas fases.
+> **Migração #334:** `GET /api/v1/device-profile/` (Fase A) e `/api/v1/devices`
+> (Fase B) já foram movidos para o `control_api`. As demais rotas de domínio
+> seguem no `identity_api` até as próximas fases.
 
 ### Rate limiting (#79)
 
@@ -158,13 +155,17 @@ o frontend monta o link de convite.
 ### `control_api` (REST — porta 8000 interna, atrás do gateway)
 
 Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
-host e roteia `/api/v1/rules` e `/api/v1/device-profile` para cá; `/api/v1/auth`
-continua no `identity_api`.
+host e roteia `/api/v1/rules`, `/api/v1/device-profile` e `/api/v1/devices`
+para cá; `/api/v1/auth` continua no `identity_api`.
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
 | `POST` | `/api/v1/rules` | Persiste a regra no PostgreSQL global e replica ao tenant via gRPC `SyncRule`. |
 | `GET`  | `/api/v1/device-profile/` | Lista os device profiles do tenant no ChirpStack (#334 Fase A). |
+| `GET`  | `/api/v1/devices?app_id={id}` | Lista os devices de uma application. |
+| `POST` | `/api/v1/devices` | Cria um device, criptografa o `app_key` e provisiona no ChirpStack (#334 Fase B). |
+| `PATCH` | `/api/v1/devices/{device_id}` | Atualiza o nickname do device. |
+| `DELETE` | `/api/v1/devices/{device_id}` | Remove o device e o deleta no ChirpStack. |
 | `GET`  | `/health` | Health check do banco (público, interno). |
 
 - JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).
@@ -521,7 +522,7 @@ make build-tenant-image
 cd linx_core
 cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e DOCKER_GID
 cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY e APP_KEY_ENCRYPTION_KEY só no identity_api
-cp control_api.env.example control_api.env     # JWT_PUBLIC_KEY e AGENT_REPORT_TOKEN do gRPC (openssl rand -hex 32)
+cp control_api.env.example control_api.env     # JWT_PUBLIC_KEY, AGENT_REPORT_TOKEN e a mesma APP_KEY_ENCRYPTION_KEY
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
@@ -561,7 +562,7 @@ Resposta esperada (`200`):
 | `TENANT_SERVICE_TOKEN` | Token injetado no container do tenant e validado em `/info` (mín. 32 chars). Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`; não abre o plano de controle. | *(obrigatório)* |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica a chamada gRPC ao `docker_provisioner` (mín. 32 chars). Nunca é injetado no container do tenant. | *(obrigatório)* |
 | `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
-| `APP_KEY_ENCRYPTION_KEY` | Chave mestra de 32 bytes (base64 ou 64 hex) para criptografar `devices.app_key` com AES-256-GCM. Obrigatória no `identity_api` e no backfill da migration; fica em `identity_api.env`/`linx-app-key-secret`, nunca no `.env` compartilhado. | *(obrigatório)* |
+| `APP_KEY_ENCRYPTION_KEY` | Chave mestra de 32 bytes (base64 ou 64 hex) para criptografar `devices.app_key` com AES-256-GCM. Obrigatória no `identity_api` (migration/backfill) e no `control_api` (create device); use o mesmo valor nos dois. Fica em `identity_api.env`/`control_api.env`/`linx-app-key-secret`, nunca no `.env` compartilhado. | *(obrigatório)* |
 | `DOCKER_GID`         | GID do grupo dono de `/var/run/docker.sock`.                     | `990`                           |
 | `RABBITMQ_ADMIN_USER` | Usuário admin do broker (Compose).                              | `linx`                          |
 | `RABBITMQ_ADMIN_PASSWORD` | Senha admin do broker (obrigatória no Compose).             | `change-me-in-production`       |
@@ -596,16 +597,17 @@ Resposta esperada (`200`):
 > tokens antigos deixam de valer.
 
 > **`app_key` em repouso (#85):** gere `APP_KEY_ENCRYPTION_KEY` com
-> `openssl rand -base64 32`. O `identity_api` grava em `devices.app_key` um
+> `openssl rand -base64 32`. O `control_api` grava em `devices.app_key` um
 > blob AES-256-GCM versionado (formato v2: versão + key-id de 4 bytes +
 > nonce + ciphertext/tag; blobs v1 sem key-id continuam legíveis) e a
-> migration faz o backfill dos dispositivos antigos; sem a chave, migrar um
-> banco com dispositivos falha de forma explícita. O key-id identifica a
+> migration do `identity_api` faz o backfill dos dispositivos antigos; sem a
+> chave, migrar um banco com dispositivos falha de forma explícita. Use o
+> mesmo valor no `identity_api` e no `control_api`. O key-id identifica a
 > chave que gerou cada blob, mas trocar a chave exige reencriptar as linhas
 > existentes: guarde a chave atual até concluir a rotação. Perder a chave
 > torna os `app_key` irrecuperáveis, então guarde-a no backup de segredos. No
 > Kubernetes, use o Secret dedicado `linx-app-key-secret` (injetado no
-> migration e no container principal).
+> migration e nos containers que criam/decifram devices).
 
 > **Segurança (mTLS):** o gRPC entre o tenant e o `control_api` (`ReportViolation`)
 > usa `AGENT_REPORT_TOKEN` obrigatório; mTLS é obrigatório em produção

@@ -10,6 +10,8 @@ def test_openapi_lists_control_plane_routes(db_session):
     paths = response.json()["paths"]
     assert "/api/v1/rules" in paths
     assert "/api/v1/device-profile/" in paths
+    assert {"get", "post"} <= set(paths["/api/v1/devices"])
+    assert "patch" in paths["/api/v1/devices/{device_id}"]
 
 
 def test_lifespan_closes_cached_chirpstack_client(monkeypatch):
