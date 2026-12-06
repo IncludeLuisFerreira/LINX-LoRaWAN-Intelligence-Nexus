@@ -56,6 +56,11 @@ def ensure_tenant_access(
             return
         if device_write and f"device:{tenant_key}:create" in permissions:
             return
+        if tenant_read not in permissions:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=TENANT_ACCESS_DENIED,
+            )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=TENANT_ADMIN_REQUIRED,

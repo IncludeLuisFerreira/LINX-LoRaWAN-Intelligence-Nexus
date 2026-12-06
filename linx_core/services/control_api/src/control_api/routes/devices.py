@@ -4,10 +4,10 @@ from chirpstack_api import api
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4
+from linx_shared.crypto import encrypt_app_key
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
-from linx_shared.models.user import User
 from linx_shared.schemas.device import (
     DeviceCreate,
     DeviceResponse,
@@ -17,12 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from identity_api.authorization import ensure_tenant_access
-from identity_api.chirpstack_client import ChirpStackClient
-from identity_api.config import settings as identity_settings
-from identity_api.crypto import encrypt_app_key
-from identity_api.dependencies import get_chirpstack_client
-from identity_api.security import get_current_principal
+from control_api.auth import get_current_principal
+from control_api.authorization import ensure_tenant_access
+from control_api.chirpstack import ChirpStackClient
+from control_api.config import settings
+from control_api.dependencies import get_chirpstack_client
 
 router = APIRouter(prefix="/api/v1", tags=["Device"])
 
@@ -50,7 +49,7 @@ def list_devices(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     application = db.get(Application, app_id)
     if not application:
@@ -58,7 +57,7 @@ def list_devices(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
-    ensure_tenant_access(db, principal, application.tenant_id)
+    ensure_tenant_access(principal, application.tenant_id)
 
     devices = db.scalars(
         select(Device)
@@ -79,7 +78,7 @@ def create_device(
     payload: DeviceCreate,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     application = db.get(Application, payload.app_id)
     if not application:
@@ -88,7 +87,6 @@ def create_device(
             detail="Application not found!",
         )
     ensure_tenant_access(
-        db,
         principal,
         application.tenant_id,
         write=True,
@@ -124,7 +122,7 @@ def create_device(
         )
 
     encrypted_app_key = encrypt_app_key(
-        payload.app_key, identity_settings.app_key_encryption_key_bytes
+        payload.app_key, settings.app_key_encryption_key_bytes
     )
 
     chirpstack_device = api.Device(
@@ -160,6 +158,9 @@ def create_device(
         db.commit()
     except IntegrityError:
         db.rollback()
+        # Não compensar o ChirpStack aqui: numa corrida de dev_eui, o registro
+        # vencedor pode pertencer a outra request; deletar removeria o device
+        # correto. A UNIQUE do banco resolve o conflito local.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device already exists!",
@@ -177,7 +178,7 @@ def update_device(
     device_id: UUID4,
     payload: DeviceUpdate,
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     device = db.get(Device, device_id)
     if not device:
@@ -192,7 +193,6 @@ def update_device(
             detail="Application not found!",
         )
     ensure_tenant_access(
-        db,
         principal,
         application.tenant_id,
         write=True,
@@ -211,7 +211,7 @@ def delete_device(
     device_id: UUID4,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     device = db.get(Device, device_id)
     if not device:
@@ -226,7 +226,6 @@ def delete_device(
             detail="Application not found!",
         )
     ensure_tenant_access(
-        db,
         principal,
         application.tenant_id,
         write=True,

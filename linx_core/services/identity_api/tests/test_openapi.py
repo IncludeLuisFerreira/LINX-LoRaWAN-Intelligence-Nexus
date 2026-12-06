@@ -58,26 +58,17 @@ def test_openapi_schemas_have_id_uuid_and_name():
         assert "name" in properties
 
 
-def test_openapi_exposes_device_nickname_and_patch():
-    spec = _openapi()
-    paths = spec["paths"]
+def test_openapi_does_not_expose_migrated_device_routes():
+    paths = _openapi()["paths"]
 
-    assert {"get", "post"} <= set(paths["/api/v1/devices"])
-    assert "patch" in paths["/api/v1/devices/{device_id}"]
-
-    schemas = spec["components"]["schemas"]
-    assert "nickname" in schemas["DeviceCreate"]["properties"]
-    assert "nickname" in schemas["DeviceResponse"]["properties"]
-    assert set(schemas["DeviceUpdate"]["properties"]) == {"nickname"}
+    assert "/api/v1/devices" not in paths
+    assert "/api/v1/devices/{device_id}" not in paths
 
 
 def test_openapi_list_endpoints_expose_pagination():
     paths = _openapi()["paths"]
 
-    for path in (
-        "/api/v1/devices",
-        "/api/v1/tenant/{tenant_id}/applications",
-    ):
+    for path in ("/api/v1/tenant/{tenant_id}/applications",):
         parameters = {
             parameter["name"]
             for parameter in paths[path]["get"].get("parameters", [])

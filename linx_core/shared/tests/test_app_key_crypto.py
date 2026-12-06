@@ -3,7 +3,7 @@ import base64
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from identity_api.crypto import (
+from linx_shared.crypto import (
     FORMAT_VERSION_V1,
     FORMAT_VERSION_V2,
     AppKeyCryptoError,
