@@ -1,0 +1,69 @@
+"""Cliente gRPC do ChirpStack usado pelo control_api.
+
+Nesta fase o control_api só precisa listar device profiles. O cliente completo
+continua no identity_api até as próximas fases do #334 migrarem os demais
+routers; a duplicação é transitória e fica restrita ao método usado aqui.
+"""
+
+import grpc
+from chirpstack_api import api
+from linx_shared.core.exceptions import ExternalServiceError
+
+
+class ChirpStackClient:
+    def __init__(
+        self,
+        host: str,
+        token: str,
+        channel: grpc.Channel | None = None,
+        use_tls: bool = False,
+        ca_cert: str | None = None,
+    ):
+        self._host = host
+        self._token = token
+        if channel is not None:
+            self._channel = channel
+        elif use_tls:
+            root_certificates = None
+            if ca_cert:
+                with open(ca_cert, "rb") as cert_file:
+                    root_certificates = cert_file.read()
+            credentials = grpc.ssl_channel_credentials(
+                root_certificates=root_certificates
+            )
+            self._channel = grpc.secure_channel(host, credentials)
+        else:
+            self._channel = grpc.insecure_channel(host)
+
+    def _metadata(self) -> list[tuple[str, str]]:
+        return [("authorization", f"Bearer {self._token}")]
+
+    def list_device_profiles(
+        self, tenant_id: str
+    ) -> list[api.DeviceProfileListItem]:
+        stub = api.DeviceProfileServiceStub(self._channel)
+        try:
+            first = stub.List(
+                api.ListDeviceProfilesRequest(tenant_id=tenant_id, limit=1),
+                metadata=self._metadata(),
+            )
+            total = first.total_count
+            if total == 0:
+                return []
+            response = stub.List(
+                api.ListDeviceProfilesRequest(
+                    tenant_id=tenant_id, limit=total
+                ),
+                metadata=self._metadata(),
+            )
+            return list(response.result)
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="list_device_profiles",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+
+    def close(self) -> None:
+        self._channel.close()

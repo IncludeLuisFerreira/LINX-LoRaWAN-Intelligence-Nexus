@@ -7,7 +7,7 @@ from linx_shared.core.config import (
     require_connection_string,
     require_secret,
 )
-from pydantic import Field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 
 
 class ControleSettings(Settings):
@@ -21,6 +21,10 @@ class ControleSettings(Settings):
     tenant_agent_grpc_allow_insecure: bool = False
     tenant_agent_service_token: str = Field(default="", repr=False)
     tenant_service_token: str = Field(default="", repr=False)
+    chirpstack_host: str = "localhost:8080"
+    chirpstack_api_token: str = Field(default="", repr=False)
+    chirpstack_use_tls: bool = True
+    chirpstack_ca_cert: str | None = None
     rule_sync_worker_enabled: bool = True
     rule_sync_interval_seconds: float = 30.0
     rule_sync_max_attempts: int = 5
@@ -66,6 +70,24 @@ class ControleSettings(Settings):
     @classmethod
     def _validate_database_url(cls, value: str) -> str:
         return require_connection_string("DATABASE_URL", value, ("linx:linx",))
+
+    @field_validator("chirpstack_api_token")
+    @classmethod
+    def _validate_chirpstack_api_token(cls, value: str) -> str:
+        return require_secret("CHIRPSTACK_API_TOKEN", value)
+
+    @field_validator("chirpstack_use_tls")
+    @classmethod
+    def _validate_chirpstack_tls(
+        cls, value: bool, info: ValidationInfo
+    ) -> bool:
+        environment = str(info.data.get("environment", "")).strip().lower()
+        if environment == "production" and not value:
+            raise ValueError(
+                "CHIRPSTACK_USE_TLS must be true in production; "
+                "configure the ChirpStack CA certificate and use TLS."
+            )
+        return value
 
     @field_validator(
         "rule_sync_interval_seconds",

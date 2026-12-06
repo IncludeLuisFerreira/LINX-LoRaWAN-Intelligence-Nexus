@@ -13,9 +13,16 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from control_api.auth import require_access_token
+from control_api.auth import (
+    ensure_service_token_configured,
+    require_access_token,
+)
 from control_api.config import settings
-from control_api.dependencies import get_rule_sync_service
+from control_api.dependencies import (
+    close_chirpstack_client,
+    get_rule_sync_service,
+)
+from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.rules import router as rules_router
 
 logger = logging.getLogger(__name__)
@@ -27,6 +34,8 @@ async def lifespan(_app: FastAPI):
     grpc_started = False
     stop_event = asyncio.Event()
     task = None
+
+    ensure_service_token_configured()
 
     try:
         if settings.grpc_enabled:
@@ -92,16 +101,19 @@ async def lifespan(_app: FastAPI):
 
         yield
     finally:
-        if grpc_started:
-            assert grpc_server is not None
-            # Para de aceitar novas chamadas antes de encerrar o worker.
-            await asyncio.to_thread(grpc_server.stop(5.0).wait)
-        stop_event.set()
-        if task is not None:
-            try:
-                await asyncio.wait_for(task, timeout=5.0)
-            except TimeoutError:
-                task.cancel()
+        try:
+            if grpc_started:
+                assert grpc_server is not None
+                # Para de aceitar novas chamadas antes de encerrar o worker.
+                await asyncio.to_thread(grpc_server.stop(5.0).wait)
+            stop_event.set()
+            if task is not None:
+                try:
+                    await asyncio.wait_for(task, timeout=5.0)
+                except TimeoutError:
+                    task.cancel()
+        finally:
+            close_chirpstack_client()
 
 
 def create_app() -> FastAPI:
@@ -136,6 +148,7 @@ def create_app() -> FastAPI:
         rules_router,
         dependencies=[Depends(require_access_token)],
     )
+    application.include_router(device_profile_router)
 
     return application
 

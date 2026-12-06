@@ -52,7 +52,7 @@ poetry -C services/identity_api install
 poetry -C services/control_api install
 poetry -C services/docker_provisioner install
 make -C .. build-tenant-image  # imagem mínima provisionada por aplicação
-cp .env.example .env        # ajuste POSTGRES_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN, DOCKER_GID e CHIRPSTACK_API_TOKEN
+cp .env.example .env        # ajuste POSTGRES_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN, DOCKER_GID, CHIRPSTACK_API_TOKEN e CHIRPSTACK_USE_TLS
 cp control_api.env.example control_api.env  # preencha JWT_PUBLIC_KEY e AGENT_REPORT_TOKEN (openssl rand -hex 32)
 poetry run task run
 

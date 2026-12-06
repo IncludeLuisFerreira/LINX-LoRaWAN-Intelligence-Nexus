@@ -5,6 +5,7 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 
 
 def _generate_jwt_keys() -> tuple[str, str]:
@@ -32,6 +33,10 @@ os.environ.setdefault(
 )
 os.environ["JWT_PUBLIC_KEY"] = JWT_PUBLIC_KEY
 os.environ["RULE_SYNC_WORKER_ENABLED"] = "false"
+os.environ.setdefault("SERVICE_TOKEN", "test-service-token-0123456789abcdef")
+os.environ.setdefault(
+    "CHIRPSTACK_API_TOKEN", "test-chirpstack-token-0123456789abcdef"
+)
 # O servidor gRPC do processo é coberto pelos testes de integração que
 # sobem um servidor real em 127.0.0.1:0; o lifespan do app não sobe gRPC.
 os.environ.setdefault("GRPC_ENABLED", "false")
@@ -94,6 +99,8 @@ def access_token(jwt_private_key: str) -> str:
             "email": "operador@example.com",
             "is_admin": False,
             "type": "access",
+            "iss": JWT_ISSUER,
+            "aud": ACCESS_TOKEN_AUDIENCE,
             "iat": int(now.timestamp()),
             "exp": int((now + timedelta(minutes=15)).timestamp()),
         },

@@ -96,7 +96,7 @@ spec:
             - name: AWS_REGION
               value: us-east-2
             - name: LOG_GROUP_NAME
-              value: /linx/k3s/containers
+              value: /linx/dev/k3s/containers
             - name: NODE_NAME
               valueFrom:
                 fieldRef:
