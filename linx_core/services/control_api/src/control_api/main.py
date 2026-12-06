@@ -22,6 +22,10 @@ from control_api.dependencies import (
     close_chirpstack_client,
     get_rule_sync_service,
 )
+from control_api.notifications_client import (
+    NotificationsClient,
+    ensure_notifications_configured,
+)
 from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
 from control_api.routes.rules import router as rules_router
@@ -35,6 +39,7 @@ async def lifespan(_app: FastAPI):
     grpc_started = False
     stop_event = asyncio.Event()
     task = None
+    notifier = None
 
     ensure_service_token_configured()
 
@@ -54,7 +59,22 @@ async def lifespan(_app: FastAPI):
             # Valida o token ANTES de criar qualquer task: startup falho não
             # deixa órfã a task do rule sync.
             ensure_agent_report_token(settings)
-            servicer = ControlAgentServicer(session_factory=SessionLocal)
+            if settings.notifications_api_url:
+                ensure_notifications_configured(settings)
+                notifier = NotificationsClient(
+                    settings.notifications_api_url,
+                    settings.notifications_service_token,
+                    settings.notifications_timeout_seconds,
+                )
+                logger.info(
+                    "notifications wiring enabled url=%s",
+                    settings.notifications_api_url,
+                )
+            else:
+                logger.info("notifications wiring disabled")
+            servicer = ControlAgentServicer(
+                session_factory=SessionLocal, notifier=notifier
+            )
             grpc_server = grpc.server(
                 futures.ThreadPoolExecutor(max_workers=4)
             )
@@ -114,6 +134,8 @@ async def lifespan(_app: FastAPI):
                 except TimeoutError:
                     task.cancel()
         finally:
+            if notifier is not None:
+                notifier.close()
             close_chirpstack_client()
 
 
