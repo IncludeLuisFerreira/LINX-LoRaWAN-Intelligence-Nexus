@@ -116,6 +116,7 @@ def create_application(
     try:
         application_uuid = ensure_uuid_v4(chirpstack_application_id)
     except ValueError:
+        _delete_application_best_effort(chirpstack, chirpstack_application_id)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=(
@@ -254,7 +255,7 @@ def provision_application(
         )
     ensure_tenant_access(principal, tenant_id, write=True)
 
-    application = db.get(Application, application_id)
+    application = db.get(Application, application_id, with_for_update=True)
     if not application or application.tenant_id != tenant_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -348,7 +349,7 @@ def delete_application(
         )
     ensure_tenant_access(principal, tenant_id, write=True)
 
-    application = db.get(Application, application_id)
+    application = db.get(Application, application_id, with_for_update=True)
     if not application or application.tenant_id != tenant_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -376,16 +377,31 @@ def delete_application(
                     status_code=exc.status_code,
                     detail=f"Failed to deprovision application: {exc.message}",
                 ) from exc
+    else:
+        logger.warning(
+            "PROVISIONER_GRPC_HOST is not configured; deleting application "
+            "%s without removing its container/network",
+            application_id,
+        )
 
     try:
         chirpstack.delete_application(str(application_id))
     except ExternalServiceError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=(
-                "Failed to delete application in ChirpStack: " f"{exc.message}"
-            ),
-        ) from exc
+        original = exc.original_error
+        code = original.code() if isinstance(original, grpc.RpcError) else None
+        if code == grpc.StatusCode.NOT_FOUND:
+            logger.warning(
+                "Application %s already absent in ChirpStack; continuing",
+                application_id,
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "Failed to delete application in ChirpStack: "
+                    f"{exc.message}"
+                ),
+            ) from exc
 
     db.delete(application)
     db.commit()

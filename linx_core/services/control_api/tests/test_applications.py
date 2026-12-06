@@ -731,7 +731,55 @@ def test_member_cannot_access_application_of_other_tenant(
         f"{_applications_url(tenant_b)}/{application_b['id']}/status",
         headers=headers,
     )
+    patch = client.patch(
+        f"{_applications_url(tenant_b)}/{application_b['id']}",
+        headers=headers,
+        json={"name": "Hijack"},
+    )
+    delete = client.delete(
+        f"{_applications_url(tenant_b)}/{application_b['id']}",
+        headers=headers,
+    )
+    provision = client.post(
+        f"{_applications_url(tenant_b)}/{application_b['id']}/provision",
+        headers=headers,
+    )
 
-    for response in (listing, detail, create, status):
+    for response in (
+        listing,
+        detail,
+        create,
+        status,
+        patch,
+        delete,
+        provision,
+    ):
         assert response.status_code == 403
         assert response.json() == {"detail": "Tenant access denied"}
+
+
+def test_delete_application_tolerates_chirpstack_not_found(
+    chirpstack, db_session
+):
+    tenant_id = _create_tenant()
+    created = client.post(
+        _applications_url(tenant_id), json={"name": "Fazenda"}
+    ).json()
+
+    class _NotFound(grpc.RpcError):
+        def code(self):
+            return grpc.StatusCode.NOT_FOUND
+
+        def details(self) -> str:
+            return "not found"
+
+    chirpstack.application_error = ExternalServiceError(
+        "chirpstack",
+        "delete_application",
+        "not found",
+        original_error=_NotFound(),
+    )
+
+    response = _delete_application(db_session, tenant_id, created["id"])
+
+    assert response.status_code == 204
