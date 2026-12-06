@@ -492,10 +492,10 @@ Sem esse overlay, o ALB sobe mas os targets ficam unhealthy no health check
 ## mTLS gRPC opt-in (removido com o `agent_bridge`, #336)
 
 O `agent-bridge` foi deprecado em 2026-12-04 (#336); esta seção fica como
-registro do procedimento anterior. Por padrão ele subia **sem TLS**
-overlay `infra/kubernetes/overlays/mtls` (removido na #336 junto com o `agent_bridge`)
-o default: ativá-lo quebra qualquer cliente que não apresente certificado
-assinado pela mesma CA.
+registro do procedimento anterior. Por padrão ele subia **sem TLS** e o
+overlay `infra/kubernetes/overlays/mtls` (removido na #336 junto com o
+`agent_bridge`) era opt-in: ativá-lo quebrava qualquer cliente que não
+apresentasse certificado assinado pela mesma CA.
 
 Pré-requisitos:
 
@@ -561,7 +561,7 @@ Valide a renderização sem aplicar:
 
 ## Publicação das imagens (GitHub Actions)
 
-Quatro workflows publicam as imagens a partir de `develop` e `main`, além de
+Três workflows publicam as imagens a partir de `develop` e `main`, além de
 `workflow_dispatch` manual:
 
 | Workflow | Publica |
@@ -576,17 +576,17 @@ Todos chamam o workflow reutilizável
 ### Matriz de paths
 
 | Caminho alterado | `identity-api` | `jobs-worker` | `jobs-status-worker` |
-| --- | --- | --- | --- | --- |
+| --- | --- | --- | --- |
 | `linx_core/services/identity_api/**` | sim | não | não |
-| `linx_core/services/jobs_worker/**` | não | não | sim | não |
-| `linx_core/services/jobs_status_worker/**` | não | não | não | sim |
+| `linx_core/services/jobs_worker/**` | não | sim | não |
+| `linx_core/services/jobs_status_worker/**` | não | não | sim |
 | `linx_core/shared/**` | sim | sim | sim |
 | `linx_core/alembic.ini` | sim | não | não |
-| `.github/workflows/publish-identity-api-image.yml` | sim | não | não | não |
-| `.github/workflows/publish-jobs-worker-image.yml` | não | não | sim | não |
-| `.github/workflows/publish-jobs-status-worker-image.yml` | não | não | não | sim |
-| `.github/workflows/publish-linx-core-image.yml` | sim | sim | sim | sim |
-| Demais paths (frontend, docs, routing, middleware etc.) | não | não | não | não |
+| `.github/workflows/publish-identity-api-image.yml` | sim | não | não |
+| `.github/workflows/publish-jobs-worker-image.yml` | não | sim | não |
+| `.github/workflows/publish-jobs-status-worker-image.yml` | não | não | sim |
+| `.github/workflows/publish-linx-core-image.yml` | sim | sim | sim |
+| Demais paths (frontend, docs, routing, middleware etc.) | não | não | não |
 
 Os filtros `paths` só valem para `push` em branches; pushes de tag não os
 avaliam. Por isso os workflows ficam restritos a `develop`/`main` e execução
@@ -634,7 +634,6 @@ reaplicá-lo. Isso é reproduzível e não depende da tag mutável `dev`:
 ```yaml
 images:
   - name: includeluisferreira/identity-api
-    newTag: sha-<SHORT_SHA>
     newTag: sha-<SHORT_SHA>
 ```
 
@@ -693,16 +692,8 @@ kubectl -n linx get endpoints identity-api
 # endpoints não vazios (selector OK)
 
 kubectl -n linx run dns-test --rm -it --image=busybox:1.36 --restart=Never -- \
-  
-# resolve para o ClusterIP do Service
-
-kubectl -n linx run dns-test --rm -it --image=busybox:1.36 --restart=Never -- \
   nslookup identity-api.linx.svc.cluster.local
-
-
-# o servidor não habilita reflection; informe o proto local ao grpcurl:
-grpcurl -plaintext -import-path proto -proto linx_agent.proto localhost:50051 list
-# lista o serviço linx.AgentBridge do proto/linx_agent.proto
+# resolve para o ClusterIP do Service
 
 kubectl -n linx port-forward svc/identity-api 8000:8000 &
 curl -s http://localhost:8000/health

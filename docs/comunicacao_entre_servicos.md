@@ -206,10 +206,12 @@ sequenceDiagram
 - `AGENT_REPORT_TOKEN` é obrigatório no startup quando `GRPC_ENABLED=true`
   (≥32 chars, sem placeholder, distinto dos demais tokens).
 - A porta `50051` é `expose` no Compose — **nunca** `ports: "50051:50051"`.
-- mTLS opcional (`GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`,
+- mTLS (`GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`,
   `GRPC_PRIVATE_KEY_PATH` configurados juntos; configuração parcial aborta o
-  startup). Os certificados são gerados por `scripts/gen-grpc-certs.sh`
-  (host default `control_api`, cliente `linx-tenant-agent`).
+  startup). Em produção os três são obrigatórios; em dev local o servidor sobe
+  sem TLS e loga warning. Os certificados são gerados por
+  `scripts/gen-grpc-certs.sh` (host default `control_api`, cliente
+  `linx-tenant-agent`).
 - **Pendência (#95/#98):** containers provisionados vivem em
   `linx-app-<app_id>` e não têm rota para o `control_api`; a conectividade e a
   injeção do `AGENT_REPORT_TOKEN` no tenant ficam para essas issues.
@@ -415,6 +417,8 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 
 | Variável                 | Serviço                    | Exemplo                                    | Descrição                                                        |
 | :----------------------- | :------------------------- | :----------------------------------------- | :--------------------------------------------------------------- |
+| `AGENT_REPORT_TOKEN`     | `control_api`, `tenant (agent)` | `openssl rand -hex 32`                | Token Bearer obrigatório do `ReportViolation` (mín. 32 chars, distinto dos demais tokens). |
+| `TENANT_AGENT_SERVICE_TOKEN` | `control_api`, `tenant (agent)` | `openssl rand -hex 32`            | Token Bearer da chamada `SyncRule` do `control_api` ao tenant; nunca confundir com `TENANT_SERVICE_TOKEN`. |
 | `GRPC_PORT`              | `control_api`              | `50051`                                    | Porta de bind do servidor gRPC (`ReportViolation`).              |
 | `GRPC_CA_CERT_PATH`      | `control_api`              | `../certs/grpc/ca/ca.crt`                  | CA pública que assina os certificados mTLS.                      |
 | `GRPC_CERT_CHAIN_PATH`   | `control_api`              | `../certs/grpc/server/server.crt`          | Certificado do servidor gRPC.                                    |
@@ -444,7 +448,7 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `PROVISIONER_GRPC_TIMEOUT_SECONDS` | `identity_api`, `jobs_worker` | `10`                           | Timeout das chamadas `ProvisionApplication`/`DeprovisionApplication`. |
 | `SERVICE_TOKEN`          | `identity_api` | `openssl rand -hex 32` | Token interno do header `X-Service-Token` do plano de controle. Não é compartilhado com tenants nem com o stack `client`. |
 | `TELEMETRY_SERVICE_TOKEN` | `telemetry_consumer` | `openssl rand -hex 32` | Token do REST interno de telemetria; valor distinto do `SERVICE_TOKEN` do plano de controle. |
-| `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN` e `PROVISIONER_SERVICE_TOKEN`. Não abre o plano de controle. |
+| `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
 | `PROVISIONER_SERVICE_TOKEN` | `identity_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `TENANT_SERVICE_TOKEN`, nunca injetado no tenant. |
 | `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent` e no `telemetry_consumer`. |
 | `DOCKER_GID`             | `docker_provisioner`       | `990`                                      | GID do grupo dono de `/var/run/docker.sock`.                     |

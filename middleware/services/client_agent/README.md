@@ -55,7 +55,8 @@ estiver configurado no agente, o endpoint responde `503` (fail-closed).
 - `SaasGrpcClient`, cache TTL, `GetAppConfig` e as variáveis
   `SAAS_GRPC_HOST`, `GRPC_TIMEOUT_SECONDS`, `CONFIG_CACHE_TTL_SECONDS` e
   `GRPC_CLIENT_CERT_PATH`/`GRPC_CLIENT_KEY_PATH`/`GRPC_CA_CERT_PATH` foram
-  removidos, junto com `grpcio`, `protobuf` e os stubs de tipo.
+  removidos. `grpcio`/`protobuf` também saíram das dependências diretas; ainda
+  aparecem no lock como transitivos do `linx-shared` (logging/auth).
 
 ## 📁 Estrutura
 

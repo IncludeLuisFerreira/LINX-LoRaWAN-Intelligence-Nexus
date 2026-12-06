@@ -7,12 +7,14 @@ Autenticação por token dedicado `AGENT_REPORT_TOKEN` no metadado
 """
 
 import logging
+import re
 import secrets
 from collections.abc import Iterable
 from concurrent import futures
 from uuid import UUID
 
 import grpc
+from linx_shared.core.config import require_secret
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -23,9 +25,8 @@ from control_api.models import Alert, Rule
 logger = logging.getLogger(__name__)
 
 MIN_AGENT_TOKEN_LENGTH = 32
-PLACEHOLDER_AGENT_TOKENS = frozenset(
-    {"changeme", "change-me", "change-me-in-production"}
-)
+MAX_MESSAGE_LENGTH = 4096
+DEV_EUI_RE = re.compile(r"^[0-9A-Fa-f]{16}$")
 UNIMPLEMENTED_DETAILS = "not implemented by control_api"
 
 
@@ -57,24 +58,19 @@ def ensure_agent_report_token(app_settings: ControleSettings) -> None:
     Obrigatório quando GRPC_ENABLED=true: o processo falha rápido em vez de
     subir exposto. O valor também não pode coincidir com os outros tokens do
     sistema (SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN,
-    TENANT_AGENT_SERVICE_TOKEN).
+    TENANT_AGENT_SERVICE_TOKEN e TENANT_SERVICE_TOKEN).
     """
     if not app_settings.grpc_enabled:
         return
 
-    token = (app_settings.agent_report_token or "").strip()
-    if not token:
-        raise RuntimeError("AGENT_REPORT_TOKEN must not be blank.")
-    if token.lower() in PLACEHOLDER_AGENT_TOKENS:
-        raise RuntimeError(
-            "AGENT_REPORT_TOKEN uses a known placeholder value; "
-            "set a unique random secret."
+    try:
+        token = require_secret(
+            "AGENT_REPORT_TOKEN",
+            app_settings.agent_report_token,
+            min_length=MIN_AGENT_TOKEN_LENGTH,
         )
-    if len(token) < MIN_AGENT_TOKEN_LENGTH:
-        raise RuntimeError(
-            f"AGENT_REPORT_TOKEN must be at least "
-            f"{MIN_AGENT_TOKEN_LENGTH} characters long."
-        )
+    except ValueError as err:
+        raise RuntimeError(str(err)) from err
 
     others = {
         "SERVICE_TOKEN": app_settings.service_token,
@@ -82,10 +78,12 @@ def ensure_agent_report_token(app_settings: ControleSettings) -> None:
         "TENANT_AGENT_SERVICE_TOKEN": (
             app_settings.tenant_agent_service_token
         ),
+        "TENANT_SERVICE_TOKEN": app_settings.tenant_service_token,
     }
     for name, value in others.items():
-        if value and secrets.compare_digest(
-            token.encode("utf-8"), value.encode("utf-8")
+        cleaned = (value or "").strip()
+        if cleaned and secrets.compare_digest(
+            token.encode("utf-8"), cleaned.encode("utf-8")
         ):
             raise RuntimeError(f"AGENT_REPORT_TOKEN must differ from {name}.")
 
@@ -163,21 +161,34 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
             return linx_agent_pb2.Ack(ok=False, error="invalid payload")
 
         dev_eui = request.dev_eui.strip()
-        if not dev_eui or len(dev_eui) > 16:
+        if not DEV_EUI_RE.fullmatch(dev_eui):
+            return linx_agent_pb2.Ack(ok=False, error="invalid payload")
+
+        message = request.message.strip()
+        if len(message) > MAX_MESSAGE_LENGTH:
             return linx_agent_pb2.Ack(ok=False, error="invalid payload")
 
         try:
             with self._session_factory() as session:
-                if session.get(Alert, violation_id) is not None:
+                existing = session.get(Alert, violation_id)
+                if existing is not None:
+                    if (
+                        existing.rule_id != rule_id
+                        or existing.dev_eui != dev_eui
+                    ):
+                        return linx_agent_pb2.Ack(
+                            ok=False, error="violation_id conflict"
+                        )
                     return linx_agent_pb2.Ack(ok=True)
 
                 rule = session.scalar(select(Rule).where(Rule.id == rule_id))
                 if rule is None:
                     return linx_agent_pb2.Ack(ok=False, error="rule not found")
 
-                message = request.message.strip() or (
-                    f"{rule.sensor_field} {rule.operator} {rule.threshold}"
-                )
+                if not message:
+                    message = (
+                        f"{rule.sensor_field} {rule.operator} {rule.threshold}"
+                    )
                 session.add(
                     Alert(
                         id=violation_id,
@@ -187,13 +198,32 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
                     )
                 )
                 session.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
             # Race de retry: outro worker persistiu o mesmo violation_id entre
-            # o check e o commit. Só PK duplicada é deduplicação; violação de
-            # FK (regra apagada entre o SELECT e o INSERT) é erro real.
-            with self._session_factory() as session:
-                if session.get(Alert, violation_id) is not None:
-                    return linx_agent_pb2.Ack(ok=True)
+            # o check e o commit. Só unique/PK é deduplicação; FK (regra
+            # apagada entre o SELECT e o INSERT) é erro de negócio.
+            code = getattr(exc.orig, "pgcode", None) or getattr(
+                exc.orig, "sqlstate", None
+            )
+            if code == "23503":
+                return linx_agent_pb2.Ack(ok=False, error="rule not found")
+            try:
+                with self._session_factory() as session:
+                    existing = session.get(Alert, violation_id)
+                    if existing is not None:
+                        if (
+                            existing.rule_id != rule_id
+                            or existing.dev_eui != dev_eui
+                        ):
+                            return linx_agent_pb2.Ack(
+                                ok=False, error="violation_id conflict"
+                            )
+                        return linx_agent_pb2.Ack(ok=True)
+            except SQLAlchemyError:
+                logger.exception(
+                    "Falha ao confirmar deduplicação da violação %s",
+                    violation_id,
+                )
             logger.exception("Falha de banco ao persistir violação.")
             context.abort(
                 grpc.StatusCode.UNAVAILABLE, "Banco de dados indisponível"

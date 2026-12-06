@@ -29,6 +29,6 @@ RUN chmod +x ./services/control_api/docker-entrypoint.sh \
 
 USER appuser
 
-EXPOSE 8000
+EXPOSE 8000 50051
 
 ENTRYPOINT [ "./services/control_api/docker-entrypoint.sh" ]

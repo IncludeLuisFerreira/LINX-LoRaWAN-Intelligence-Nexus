@@ -40,8 +40,9 @@ A geração dos stubs Python é feita na issue #20.
 > **Segurança:** `GetAppConfig` foi removido; nenhum RPC do plano de controle
 > devolve credencial de banco. `ReportViolation` exige o metadado
 > `authorization: Bearer <AGENT_REPORT_TOKEN>` (mín. 32 chars, distinto dos
-> demais tokens); mTLS é opcional — geração em `scripts/gen-grpc-certs.sh`
-> (host default `control_api`, cliente `linx-tenant-agent`).
+> demais tokens); mTLS é obrigatório em produção e opcional em dev local —
+> geração em `scripts/gen-grpc-certs.sh` (host default `control_api`, cliente
+> `linx-tenant-agent`).
 
 ## Mensagens
 

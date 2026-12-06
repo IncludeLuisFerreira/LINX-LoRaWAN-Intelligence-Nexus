@@ -170,6 +170,66 @@ def test_dev_eui_longer_than_16_returns_not_ok(grpc_target):
     assert ack.ok is False
 
 
+def test_dev_eui_must_be_hex_returns_not_ok(grpc_target):
+    target, _servicer, session = grpc_target
+    rule = _make_rule(session)
+
+    violation = linx_agent_pb2.Violation(
+        # type: ignore[attr-defined]
+        rule_id=str(rule.id),
+        dev_eui="ZZZZZZZZZZZZZZZZ",
+        message="x",
+        violation_id=str(uuid4()),
+    )
+    ack = _stub(target).ReportViolation(violation, metadata=_metadata())
+
+    assert ack.ok is False
+
+
+def test_message_too_long_returns_not_ok(grpc_target):
+    target, _servicer, session = grpc_target
+    rule = _make_rule(session)
+
+    ack = _stub(target).ReportViolation(
+        _violation(rule, message="x" * 4097), metadata=_metadata()
+    )
+
+    assert ack.ok is False
+
+
+def test_same_violation_id_with_different_rule_is_conflict(grpc_target):
+    target, _servicer, session = grpc_target
+    first_rule = _make_rule(session)
+    second_rule = _make_rule(session)
+    first_rule_id = first_rule.id
+    second_rule_id = second_rule.id
+    violation_id = str(uuid4())
+
+    first = _stub(target).ReportViolation(
+        linx_agent_pb2.Violation(  # type: ignore[attr-defined]
+            rule_id=str(first_rule_id),
+            dev_eui="AABBCCDDEEFF0011",
+            message="x",
+            violation_id=violation_id,
+        ),
+        metadata=_metadata(),
+    )
+    conflicting = _stub(target).ReportViolation(
+        linx_agent_pb2.Violation(  # type: ignore[attr-defined]
+            rule_id=str(second_rule_id),
+            dev_eui="AABBCCDDEEFF0011",
+            message="x",
+            violation_id=violation_id,
+        ),
+        metadata=_metadata(),
+    )
+
+    assert first.ok is True
+    assert conflicting.ok is False
+    assert "conflict" in conflicting.error
+    assert session.query(Alert).count() == 1
+
+
 def test_empty_message_gets_rule_fallback(grpc_target):
     target, _servicer, session = grpc_target
     rule = _make_rule(session)
@@ -341,3 +401,36 @@ def test_integrity_error_from_fk_is_unavailable_not_ok(db_session):
         servicer.ReportViolation(violation, context)
     db_session.commit = original_commit
     assert context.code == grpc.StatusCode.UNAVAILABLE
+
+
+def test_pg_fk_integrity_error_returns_ack_not_ok(db_session):
+    """PG 23503 (FK) é regra removida, não deduplicação nem UNAVAILABLE."""
+    from types import SimpleNamespace
+
+    from sqlalchemy.exc import IntegrityError
+
+    rule = _make_rule(db_session)
+    violation = _violation(rule, message="x")
+
+    class FakeContext:
+        def invocation_metadata(self):
+            return _metadata()
+
+        def abort(self, code, detail):
+            raise AssertionError("abort não deveria ser chamado")
+
+    servicer = ControlAgentServicer(session_factory=lambda: db_session)
+    servicer._expected_token = VALID_TOKEN
+    original_commit = db_session.commit
+
+    def broken_commit():
+        raise IntegrityError("fk", None, SimpleNamespace(pgcode="23503"))
+
+    db_session.commit = broken_commit
+    try:
+        ack = servicer.ReportViolation(violation, FakeContext())
+    finally:
+        db_session.commit = original_commit
+
+    assert ack.ok is False
+    assert "rule not found" in ack.error

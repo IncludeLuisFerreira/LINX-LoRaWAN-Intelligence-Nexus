@@ -28,8 +28,10 @@ def ensure_version_table(engine: Engine | Connection) -> None:
     """Renomeia a version table legada para a nova, de forma idempotente.
 
     Aceita `Engine` (gerencia o próprio begin/commit) ou `Connection` —
-    caminho de `migrations/env.py`, que executa dentro de um transaction
-    existente (advisory lock) e **não** tolera um `begin()` aninhado.
+    caminho de `migrations/env.py`, que executa dentro do advisory lock e
+    **não** tolera um `begin()` aninhado. No caminho `Connection`, o commit do
+    rename é feito aqui: o Alembic abre uma segunda conexão para rodar as
+    migrations e, no PostgreSQL, DDL não commitado fica invisível para ela.
     """
     names = set(inspect(engine).get_table_names())
     has_legacy = LEGACY_VERSION_TABLE in names
@@ -45,6 +47,7 @@ def ensure_version_table(engine: Engine | Connection) -> None:
     if has_legacy:
         if isinstance(engine, Connection):
             _rename(engine)
+            engine.commit()
         else:
             with engine.begin() as connection:
                 _rename(connection)

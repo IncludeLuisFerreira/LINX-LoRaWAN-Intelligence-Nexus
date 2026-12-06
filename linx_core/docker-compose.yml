@@ -104,6 +104,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      identity_api:
+        condition: service_healthy
     networks:
       - default
       - linx-network
@@ -135,7 +137,7 @@ services:
       identity_api:
         condition: service_healthy
       control_api:
-        condition: service_healthy
+        condition: service_started
     networks:
       - default
       - linx-network

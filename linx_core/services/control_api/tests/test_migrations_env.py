@@ -112,3 +112,51 @@ def test_connection_typed_parameter_is_accepted() -> None:
     with engine.connect() as connection:
         assert isinstance(connection, Connection)
         ensure_version_table(connection)
+
+
+def test_connection_commit_is_visible_to_next_connection() -> None:
+    """O rename precisa estar commitado antes da 2ª conexão do env.py.
+
+    SQLite não serve aqui: DDL é efetivamente auto-commit. Em PostgreSQL o
+    rename sem commit fica invisível para a conexão que roda as migrations.
+    """
+    from linx_shared.db.base import engine
+
+    if engine.dialect.name != "postgresql":
+        pytest.skip("Teste de visibilidade transacional exige PostgreSQL.")
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    # NullPool evita devolver ao pool uma conexão com search_path alterado.
+    test_engine = create_engine(engine.url, poolclass=NullPool)
+    schema = "cutover_visibility_test"
+    try:
+        with test_engine.begin() as connection:
+            connection.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+            connection.execute(text(f"CREATE SCHEMA {schema}"))
+
+        with test_engine.connect() as connection:
+            connection.execute(text(f"SET search_path TO {schema}"))
+            connection.execute(
+                text(
+                    f"CREATE TABLE {LEGACY_VERSION_TABLE} "
+                    "(version_num VARCHAR(32) NOT NULL, "
+                    "PRIMARY KEY (version_num))"
+                )
+            )
+            connection.commit()
+
+        with test_engine.connect() as connection:
+            connection.execute(text(f"SET search_path TO {schema}"))
+            ensure_version_table(connection)
+
+        with test_engine.connect() as connection:
+            connection.execute(text(f"SET search_path TO {schema}"))
+            names = set(inspect(connection).get_table_names())
+            assert VERSION_TABLE in names
+            assert LEGACY_VERSION_TABLE not in names
+    finally:
+        with test_engine.begin() as connection:
+            connection.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        test_engine.dispose()

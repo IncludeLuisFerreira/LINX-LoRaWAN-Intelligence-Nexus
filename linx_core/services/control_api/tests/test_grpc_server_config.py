@@ -76,6 +76,28 @@ def test_startup_fails_when_equal_to_tenant_agent_token():
         )
 
 
+def test_startup_fails_when_equal_to_tenant_service_token():
+    shared = "a" * 32
+    with pytest.raises(RuntimeError):
+        ensure_agent_report_token(
+            _settings(
+                agent_report_token=shared,
+                tenant_service_token=shared,
+            )
+        )
+
+
+def test_startup_normalizes_whitespace_before_comparing_tokens():
+    shared = "a" * 32
+    with pytest.raises(RuntimeError):
+        ensure_agent_report_token(
+            _settings(
+                agent_report_token=f"  {shared}\n",
+                tenant_service_token=shared,
+            )
+        )
+
+
 def test_startup_accepts_valid_distinct_token():
     ensure_agent_report_token(
         _settings(
@@ -83,6 +105,7 @@ def test_startup_accepts_valid_distinct_token():
             service_token="b" * 32,
             provisioner_service_token="c" * 32,
             tenant_agent_service_token="d" * 32,
+            tenant_service_token="e" * 32,
         )
     )
 
@@ -206,6 +229,42 @@ def test_lifespan_fails_when_grpc_port_taken(monkeypatch):
             asyncio.run(run())
     finally:
         occupant.close()
+
+
+def test_lifespan_warns_when_running_without_tls(monkeypatch, caplog):
+    from control_api.config import settings
+    from control_api.main import app
+
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "grpc_enabled", True)
+    monkeypatch.setattr(settings, "agent_report_token", "a" * 32)
+    monkeypatch.setattr(settings, "grpc_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "grpc_port", 0)
+    monkeypatch.setattr(settings, "grpc_ca_cert_path", "")
+    monkeypatch.setattr(settings, "grpc_cert_chain_path", "")
+    monkeypatch.setattr(settings, "grpc_private_key_path", "")
+
+    with caplog.at_level("WARNING", logger="control_api.main"):
+        _run_lifespan(app)
+
+    assert "sem mTLS" in caplog.text
+
+
+def test_lifespan_production_requires_tls(monkeypatch):
+    from control_api.config import settings
+    from control_api.main import app
+
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "grpc_enabled", True)
+    monkeypatch.setattr(settings, "agent_report_token", "a" * 32)
+    monkeypatch.setattr(settings, "grpc_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "grpc_port", 0)
+    monkeypatch.setattr(settings, "grpc_ca_cert_path", "")
+    monkeypatch.setattr(settings, "grpc_cert_chain_path", "")
+    monkeypatch.setattr(settings, "grpc_private_key_path", "")
+
+    with pytest.raises(RuntimeError, match="mTLS"):
+        _run_lifespan(app)
 
 
 def test_servicer_accepts_token_with_surrounding_whitespace(monkeypatch):

@@ -20,6 +20,7 @@ class ControleSettings(Settings):
     tenant_agent_grpc_timeout_seconds: float = 5.0
     tenant_agent_grpc_allow_insecure: bool = False
     tenant_agent_service_token: str = Field(default="", repr=False)
+    tenant_service_token: str = Field(default="", repr=False)
     rule_sync_worker_enabled: bool = True
     rule_sync_interval_seconds: float = 30.0
     rule_sync_max_attempts: int = 5

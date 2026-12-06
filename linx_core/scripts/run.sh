@@ -20,6 +20,9 @@ if [ -f .env ]; then
   set +a
 fi
 
+echo "Aplicando migrations..."
+poetry run task migrate
+
 pids=()
 cleanup() {
   echo ""

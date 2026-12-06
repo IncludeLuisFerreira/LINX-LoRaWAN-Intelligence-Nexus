@@ -17,18 +17,13 @@ linx_core/
 │   │   ├── migrations/        # Alembic (dono: identity_api)
 │   │   ├── src/identity_api/  # main.py + routes/ + templates/ + static/
 │   │   └── tests/
-│   ├── control_api/          # microserviço REST do plano de controle → :8000 (interno)
+│   ├── control_api/          # plano de controle → :8002, gRPC :50051 (interno)
 │   │   ├── pyproject.toml
 │   │   ├── Dockerfile
 │   │   ├── docker-entrypoint.sh
 │   │   ├── alembic.ini
 │   │   ├── migrations/        # Alembic (dono: control_api)
-│   │   ├── src/control_api/  # main.py + routes/ + sync/ + grpc_client/
-│   │   └── tests/
-│   ├── control_api/           # plano de controle (regras/alertas) → :8002, gRPC 50051
-│   │   ├── pyproject.toml
-│   │   ├── Dockerfile
-│   │   ├── src/control_api/   # rotas + servicer gRPC ReportViolation
+│   │   ├── src/control_api/  # main.py + routes/ + sync/ + grpc_server/
 │   │   └── tests/
 │   ├── docker_provisioner/    # microserviço gRPC (DockerProvisioner) → :50052
 │   │   ├── pyproject.toml
@@ -379,7 +374,6 @@ poetry install                       # task runner (taskipy)
 poetry -C shared install
 poetry -C services/identity_api install
 poetry -C services/control_api install
-poetry -C services/control_api install
 poetry -C services/docker_provisioner install
 poetry -C services/jobs_worker install
 poetry -C services/jobs_status_worker install
@@ -387,10 +381,16 @@ poetry -C services/jobs_status_worker install
 
 Antes de subir os workers em modo host, inicie um RabbitMQ acessível em
 `RABBITMQ_AMQP_URL` (por exemplo, `docker compose up -d rabbitmq`; a UI de
-gestão fica em `http://localhost:15672`).
+gestão fica em `http://localhost:15672`). O `run.sh` também exige
+`control_api.env`:
 
-Subir os serviços de uma vez (carrega o `.env` da raiz e sobe REST, os dois
-servidores gRPC e os dois workers; `Ctrl+C` encerra todos):
+```bash
+cp control_api.env.example control_api.env
+# preencha JWT_PUBLIC_KEY e AGENT_REPORT_TOKEN (openssl rand -hex 32)
+```
+
+Subir os serviços de uma vez (carrega o `.env` da raiz, aplica as migrations
+e sobe REST, os dois servidores gRPC e os dois workers; `Ctrl+C` encerra todos):
 
 ```bash
 poetry run task run
@@ -400,7 +400,6 @@ Ou individualmente:
 
 ```bash
 poetry -C services/identity_api run uvicorn identity_api.main:app --reload
-poetry -C services/control_api run uvicorn control_api.main:app --reload
 poetry -C services/control_api run uvicorn control_api.main:app --port 8002
 poetry -C services/docker_provisioner run python -m docker_provisioner.server
 poetry -C services/jobs_worker run python -m jobs_worker.main
@@ -515,7 +514,7 @@ make build-tenant-image
 cd linx_core
 cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e DOCKER_GID
 cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY e APP_KEY_ENCRYPTION_KEY só no identity_api
-cp control_api.env.example control_api.env     # AGENT_REPORT_TOKEN do gRPC (gere: openssl rand -hex 32)
+cp control_api.env.example control_api.env     # JWT_PUBLIC_KEY e AGENT_REPORT_TOKEN do gRPC (openssl rand -hex 32)
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
@@ -544,6 +543,7 @@ Resposta esperada (`200`):
 | `RATE_LIMIT_LOGIN`   | Limite compartilhado de login/token por IP.                      | `10/minute`                     |
 | `REDIS_URL`          | Redis de convites no DB 1 (TTL 48h). O Compose aponta para `redis://redis:6379/1`; o default `localhost` exige um Redis acessível pelo host (o do Compose é `expose`-only). | `redis://localhost:6379/1` |
 | `FORWARDED_ALLOW_IPS` | Redes de proxies confiáveis para `X-Forwarded-For`.             | `172.16.0.0/12`                 |
+| `AGENT_REPORT_TOKEN` | Token Bearer do `ReportViolation` (mín. 32 chars, distinto dos demais). Fica em `control_api.env`, não no `.env` compartilhado. | *(obrigatório com GRPC_ENABLED=true)* |
 | `GRPC_HOST`          | Endereço de bind do `control_api` (gRPC).                        | `0.0.0.0`                       |
 | `GRPC_PORT`          | Porta do `control_api` (gRPC).                                   | `50051`                         |
 | `CHIRPSTACK_HOST`    | Endereço gRPC do ChirpStack.                                     | `localhost:8080`                |
@@ -551,7 +551,7 @@ Resposta esperada (`200`):
 | `CHIRPSTACK_USE_TLS` | Exige TLS na conexão gRPC com o ChirpStack (falha em produção se `false`). | `true`             |
 | `CHIRPSTACK_CA_CERT` | CA usada para validar o certificado do ChirpStack.              | *(vazio)*                       |
 | `SERVICE_TOKEN`      | Token do plano de controle (REST interno do `identity_api`; mín. 32 chars). | *(obrigatório)*                 |
-| `TENANT_SERVICE_TOKEN` | Token injetado no container do tenant e validado em `/info` (mín. 32 chars). Distinto de `SERVICE_TOKEN`/`PROVISIONER_SERVICE_TOKEN`; não abre o plano de controle. | *(obrigatório)* |
+| `TENANT_SERVICE_TOKEN` | Token injetado no container do tenant e validado em `/info` (mín. 32 chars). Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`; não abre o plano de controle. | *(obrigatório)* |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica a chamada gRPC ao `docker_provisioner` (mín. 32 chars). Nunca é injetado no container do tenant. | *(obrigatório)* |
 | `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
 | `APP_KEY_ENCRYPTION_KEY` | Chave mestra de 32 bytes (base64 ou 64 hex) para criptografar `devices.app_key` com AES-256-GCM. Obrigatória no `identity_api` e no backfill da migration; fica em `identity_api.env`/`linx-app-key-secret`, nunca no `.env` compartilhado. | *(obrigatório)* |
@@ -601,7 +601,8 @@ Resposta esperada (`200`):
 > migration e no container principal).
 
 > **Segurança (mTLS):** o gRPC entre o tenant e o `control_api` (`ReportViolation`)
-> usa `AGENT_REPORT_TOKEN` obrigatório; mTLS é opcional e exige certificado de
+> usa `AGENT_REPORT_TOKEN` obrigatório; mTLS é obrigatório em produção
+> (o startup recusa subir sem os três caminhos) e exige certificado de
 > cliente assinado pela CA configurada em `GRPC_CA_CERT_PATH`
 > (`require_client_auth=True`). Gere os arquivos com
 > `bash scripts/gen-grpc-certs.sh` e configure também

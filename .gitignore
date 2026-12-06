@@ -4,7 +4,7 @@ configNode.h
 *.pem
 *.cert
 *.crt
-*.env
+.env
 .env.local
 .env.*.local
 infra/kubernetes/linx-secrets.env
