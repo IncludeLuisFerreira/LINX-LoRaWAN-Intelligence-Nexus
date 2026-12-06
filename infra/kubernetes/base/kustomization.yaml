@@ -6,7 +6,6 @@ resources:
   - redis.yaml
   - rabbitmq.yaml
   - linx-config.yaml
-  - agent-bridge.yaml
   - identity-api.yaml
   - jobs-worker.yaml
   - jobs-status-worker.yaml

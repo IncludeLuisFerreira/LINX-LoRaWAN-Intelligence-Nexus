@@ -63,7 +63,6 @@ POSTGRES_REPLICATION_PASSWORD
 DATABASE_URL
 SERVICE_TOKEN
 PROVISIONER_SERVICE_TOKEN
-AGENT_SERVICE_TOKEN
 CHIRPSTACK_API_TOKEN
 RABBITMQ_ADMIN_USER
 RABBITMQ_ADMIN_PASSWORD
@@ -90,4 +89,4 @@ unset PARAM_VALUE
 
 echo "Secret '$SECRET_NAME' sincronizado no namespace '$NAMESPACE' a partir de '$PARAM_NAME' (valores não impressos)."
 echo "Reinicie os workloads que usam o Secret para garantir o rollout:"
-echo "  kubectl -n $NAMESPACE rollout restart deployment/identity-api deployment/agent-bridge deployment/jobs-worker deployment/jobs-status-worker"
+echo "  kubectl -n $NAMESPACE rollout restart deployment/identity-api deployment/jobs-worker deployment/jobs-status-worker"

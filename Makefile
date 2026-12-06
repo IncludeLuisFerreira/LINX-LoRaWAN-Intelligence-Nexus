@@ -60,7 +60,7 @@ logs-base:
 build-tenant-image:
 	docker build -t linx-tenant-app:latest client/tenant_app
 
-# --- Plano de controle (linx_core: identity_api + agent_bridge + db) ---
+# --- Plano de controle (linx_core: identity_api + control_api + db) ---
 up-core:
 	docker compose -f $(CORE) up -d
 down-core:

@@ -11,7 +11,8 @@ infra/kubernetes/linx-secrets.env
 infra/kubernetes/linx-jwt-secret.env
 infra/kubernetes/linx-app-key-secret.env
 linx_core/identity_api.env
-linx_core/controle_api.env
+linx_core/control_api.env
+linx_core/services/control_api/control_api.env
 # Chaves OTAA do End Device (NAO versionar)
 nvs_secrets.h
 # Hash de senha do Mosquitto (issue #208) — gerar via gen-mosquitto-passwd.sh

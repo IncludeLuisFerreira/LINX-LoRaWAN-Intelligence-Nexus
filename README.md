@@ -44,15 +44,16 @@ cd LINX-LoRaWAN-Intelligence-Nexus
 # 2. Subir a stack LoRaWAN (ChirpStack + MQTT + PostgreSQL)
 make up
 
-# 3. Backend do plano de controle (REST :8000 + gRPC :50051)
+# 3. Backend do plano de controle (REST :8000 + :8002; gRPC interno :50051)
 cd linx_core
 poetry install
 poetry -C shared install
 poetry -C services/identity_api install
-poetry -C services/agent_bridge install
+poetry -C services/control_api install
 poetry -C services/docker_provisioner install
 make -C .. build-tenant-image  # imagem mínima provisionada por aplicação
 cp .env.example .env        # ajuste POSTGRES_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN, DOCKER_GID e CHIRPSTACK_API_TOKEN
+cp control_api.env.example control_api.env  # preencha JWT_PUBLIC_KEY e AGENT_REPORT_TOKEN (openssl rand -hex 32)
 poetry run task run
 
 # 4. Dashboard web (opcional, em outro terminal)
@@ -72,7 +73,7 @@ Cada compose do repositório tem um target `up-<stack>` (e `down-<stack>` /
 | --- | --- | --- |
 | `make up` / `up-infra` | `infra/docker-compose.yml` | ChirpStack v4 + MQTT + PostgreSQL |
 | `make up-base` | `infra/docker-compose.base.yml` | Base de dev (PostgreSQL + Redis + Mosquitto + RabbitMQ) |
-| `make up-core` | `linx_core/docker-compose.yml` | Plano de controle (identity_api + agent_bridge + docker_provisioner + jobs + db) |
+| `make up-core` | `linx_core/docker-compose.yml` | Plano de controle (identity_api + control_api + docker_provisioner + jobs + db) |
 | `make up-client` | `client/docker-compose.yml` | Ambiente isolado (frontend + telemetry_consumer + TimescaleDB) |
 | `make build-tenant-image` | `client/tenant_app/` | Imagem mínima `linx-tenant-app:latest` usada no provisionamento |
 | `make test-integration` | `tests/integration/run.sh` | Testes de integração ponta-a-ponta |

@@ -305,7 +305,7 @@ garantir o rollout com os valores novos:
 
 ```bash
 kubectl -n linx rollout restart \
-  deployment/identity-api deployment/agent-bridge \
+  deployment/identity-api \
   deployment/jobs-worker deployment/jobs-status-worker
 kubectl -n linx rollout status deployment/identity-api
 ```
@@ -453,7 +453,7 @@ curl -i "http://$(terraform -chdir=infra/terraform output -raw alb_dns_name)/hea
 > `kubectl port-forward`/SSH no master. O certificado público no ACM é gratuito.
 >
 > O ALB cobre apenas o `identity-api` via NodePort 30080. Ele **não** expõe o
-> frontend, o `agent-bridge` gRPC nem um ingress controller.
+> frontend nem um ingress controller (o host gRPC do `agent_bridge` foi removido na #336; o `control_api` ainda não tem manifest).
 
 ## Deploy dos manifests (manual)
 
@@ -495,7 +495,7 @@ Secrets, mTLS e overlays estão em
   `kubectl apply -k infra/kubernetes`. Sem o manifesto, o alarme de erros fica
   sem dados (`notBreaching`).
 - **ALB opt-in e limitado:** cobre somente `identity-api`/`/health` na 30080;
-  não cobre frontend, gRPC (`agent-bridge`) nem WAF/Shield. Gera custo fixo.
+  não cobre frontend nem WAF/Shield. Gera custo fixo.
 - **NodePort desligado por padrão:** com `nodeport_enabled = false`, a faixa
   30000-32767 não é acessível pela internet; use SSH/port-forward ou o ALB.
 - **Estado contém segredos:** token K3s e, se usado, o env-file de segredos

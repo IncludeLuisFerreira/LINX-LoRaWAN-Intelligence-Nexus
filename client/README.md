@@ -225,7 +225,7 @@ borda HTTPS, veja a seção "HTTPS no deploy (issue #73)" em
 ### Stack completa (`deploy/docker-compose.yml`)
 
 Na raiz do repositório, sobe a topologia de produção: `db`, `identity_api`,
-`nginx`, `agent_bridge`, `client_agent`, `timescaledb`, `telemetry_consumer`,
+`nginx`, `identity_api`, `control_api`, `client_agent`, `timescaledb`, `telemetry_consumer`,
 `mosquitto`, `rabbitmq` e `routing`. O `telemetry_consumer` é construído a
 partir de `../client/services/telemetry_consumer` e recebe o `RABBIT_URL`
 apontando para o serviço `rabbitmq`.

@@ -78,14 +78,15 @@ services:
       retries: 3
       start_period: 20s
 
-  controle_api:
+  control_api:
     build:
       context: .
-      dockerfile: services/controle_api/Dockerfile
+      dockerfile: services/control_api/Dockerfile
     restart: unless-stopped
     env_file:
       - .env
-      - controle_api.env
+      - path: control_api.env
+        required: false
     environment:
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
       - TENANT_AGENT_GRPC_TARGET=${TENANT_AGENT_GRPC_TARGET:-}
@@ -97,14 +98,20 @@ services:
       - RULE_SYNC_MAX_ATTEMPTS=${RULE_SYNC_MAX_ATTEMPTS:-5}
       - RULE_SYNC_BACKOFF_SECONDS=${RULE_SYNC_BACKOFF_SECONDS:-10}
       - RULE_SYNC_BACKOFF_MAX_SECONDS=${RULE_SYNC_BACKOFF_MAX_SECONDS:-3600}
+      # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
+      # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
+      # container falha rápido no startup (fail-closed).
     depends_on:
       db:
+        condition: service_healthy
+      identity_api:
         condition: service_healthy
     networks:
       - default
       - linx-network
     expose:
       - "8000"
+      - "50051"
     healthcheck:
       test:
         - CMD
@@ -129,8 +136,8 @@ services:
     depends_on:
       identity_api:
         condition: service_healthy
-      controle_api:
-        condition: service_healthy
+      control_api:
+        condition: service_started
     networks:
       - default
       - linx-network
@@ -140,24 +147,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 5s
-
-  agent_bridge:
-    build:
-      context: .
-      dockerfile: services/agent_bridge/Dockerfile
-    restart: unless-stopped
-    env_file: .env
-    environment:
-      - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
-      - GRPC_HOST=0.0.0.0
-      - GRPC_PORT=50051
-    ports:
-      # 50051 expõe GetAppConfig (sem auth). Restrinja no Security Group ao IP
-      # do Client Agent; nunca a 0.0.0.0/0. Ver README (Runbook — Security Group).
-      - "50051:50051"
-    depends_on:
-      db:
-        condition: service_healthy
 
   docker_provisioner:
     build:
