@@ -26,15 +26,6 @@ def test_path_param_rejects_non_v4_tenant(value: UUID) -> None:
     assert "version 4" in response.text.lower()
 
 
-@pytest.mark.parametrize("value", NON_V4)
-def test_path_param_rejects_non_v4_nested_application(
-    value: UUID,
-) -> None:
-    response = client.get(f"/api/v1/tenant/{value}/applications")
-    assert response.status_code == 422
-    assert "version 4" in response.text.lower()
-
-
 @pytest.mark.parametrize("value", INVALID)
 def test_path_param_rejects_invalid_uuid(value: str) -> None:
     response = client.get(f"/api/v1/tenant/{value}")

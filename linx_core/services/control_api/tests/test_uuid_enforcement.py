@@ -36,3 +36,11 @@ def test_create_device_body_rejects_non_v4_device_profile() -> None:
 
     assert response.status_code == 422
     assert "version 4" in response.text.lower()
+
+
+@pytest.mark.parametrize("value", NON_V4)
+def test_applications_path_rejects_non_v4_tenant(value: UUID) -> None:
+    response = client.get(f"/api/v1/tenant/{value}/applications")
+
+    assert response.status_code == 422
+    assert "version 4" in response.text.lower()

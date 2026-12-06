@@ -107,6 +107,58 @@ class ChirpStackClient:
                 original_error=exc,
             ) from exc
 
+    def create_application(
+        self, tenant_id: str, name: str, description: str
+    ) -> str:
+        stub = api.ApplicationServiceStub(self._channel)
+        request = api.CreateApplicationRequest(
+            application=api.Application(
+                tenant_id=tenant_id, name=name, description=description
+            )
+        )
+        try:
+            response = stub.Create(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="create_application",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+        return response.id
+
+    def update_application(
+        self, application_id: str, name: str, description: str
+    ) -> None:
+        stub = api.ApplicationServiceStub(self._channel)
+        request = api.UpdateApplicationRequest(
+            application=api.Application(
+                id=application_id, name=name, description=description
+            )
+        )
+        try:
+            stub.Update(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="update_application",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+
+    def delete_application(self, application_id: str) -> None:
+        stub = api.ApplicationServiceStub(self._channel)
+        request = api.DeleteApplicationRequest(id=application_id)
+        try:
+            stub.Delete(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="delete_application",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+
     def list_device_profiles(
         self, tenant_id: str
     ) -> list[api.DeviceProfileListItem]:

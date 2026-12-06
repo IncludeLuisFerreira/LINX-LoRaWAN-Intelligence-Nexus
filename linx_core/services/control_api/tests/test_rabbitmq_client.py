@@ -2,7 +2,7 @@ import httpx
 import pytest
 from linx_shared.core.exceptions import ExternalServiceError
 
-from identity_api.rabbitmq_client import RabbitMQClient
+from control_api.rabbitmq_client import RabbitMQClient
 
 
 def _client(handler) -> RabbitMQClient:

@@ -18,7 +18,6 @@ from linx_shared.jobs.constants import JobStatus
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.tenant import Tenant
-from linx_shared.models.user import User
 from linx_shared.schemas.application import (
     ApplicationCreate,
     ApplicationResponse,
@@ -28,21 +27,21 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from identity_api.authorization import ensure_tenant_access
-from identity_api.chirpstack_client import ChirpStackClient
-from identity_api.config import settings
-from identity_api.dependencies import (
+from control_api.auth import get_current_principal
+from control_api.authorization import ensure_tenant_access
+from control_api.chirpstack import ChirpStackClient
+from control_api.config import settings
+from control_api.dependencies import (
     get_chirpstack_client,
     get_docker_provisioner_client,
     get_rabbitmq_client,
 )
-from identity_api.jobs import (
+from control_api.jobs import (
     create_provisioning_job,
     get_active_provisioning_job,
 )
-from identity_api.rabbitmq_client import RabbitMQClient
-from identity_api.schemas import JobAcceptedResponse
-from identity_api.security import get_current_principal
+from control_api.rabbitmq_client import RabbitMQClient
+from control_api.schemas import JobAcceptedResponse
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Application"])
 
@@ -92,7 +91,7 @@ def create_application(
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
     rabbitmq: RabbitMQClient = Depends(get_rabbitmq_client),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -100,7 +99,7 @@ def create_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
-    ensure_tenant_access(db, principal, tenant_id, write=True)
+    ensure_tenant_access(principal, tenant_id, write=True)
 
     try:
         chirpstack_application_id = chirpstack.create_application(
@@ -117,6 +116,7 @@ def create_application(
     try:
         application_uuid = ensure_uuid_v4(chirpstack_application_id)
     except ValueError:
+        _delete_application_best_effort(chirpstack, chirpstack_application_id)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=(
@@ -176,7 +176,7 @@ def list_applications(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -184,7 +184,7 @@ def list_applications(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
-    ensure_tenant_access(db, principal, tenant_id)
+    ensure_tenant_access(principal, tenant_id)
 
     applications = db.scalars(
         select(Application)
@@ -205,7 +205,7 @@ def get_application(
     tenant_id: UUID4,
     application_id: UUID4,
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -213,7 +213,7 @@ def get_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
-    ensure_tenant_access(db, principal, tenant_id)
+    ensure_tenant_access(principal, tenant_id)
 
     application = db.get(Application, application_id)
     if not application or application.tenant_id != tenant_id:
@@ -239,11 +239,11 @@ def provision_application(
     application_id: UUID4,
     response: Response,
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     """Enfileira o provisionamento assíncrono do container da aplicação.
 
-    O identity_api valida o vínculo tenant/application no banco e grava o
+    O control_api valida o vínculo tenant/application no banco e grava o
     job e a mensagem de outbox na mesma transação. A execução fica a cargo
     do worker de provisionamento, consumindo a fila pelo broker.
     """
@@ -253,9 +253,9 @@ def provision_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
-    ensure_tenant_access(db, principal, tenant_id, write=True)
+    ensure_tenant_access(principal, tenant_id, write=True)
 
-    application = db.get(Application, application_id)
+    application = db.get(Application, application_id, with_for_update=True)
     if not application or application.tenant_id != tenant_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -289,7 +289,7 @@ def update_application(
     payload: ApplicationUpdate,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -297,7 +297,7 @@ def update_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
-    ensure_tenant_access(db, principal, tenant_id, write=True)
+    ensure_tenant_access(principal, tenant_id, write=True)
 
     application = db.get(Application, application_id)
     if not application or application.tenant_id != tenant_id:
@@ -339,7 +339,7 @@ def delete_application(
     provisioner: DockerProvisionerClient | None = Depends(
         get_docker_provisioner_client
     ),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
@@ -347,9 +347,9 @@ def delete_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Tenant not found!",
         )
-    ensure_tenant_access(db, principal, tenant_id, write=True)
+    ensure_tenant_access(principal, tenant_id, write=True)
 
-    application = db.get(Application, application_id)
+    application = db.get(Application, application_id, with_for_update=True)
     if not application or application.tenant_id != tenant_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -377,16 +377,31 @@ def delete_application(
                     status_code=exc.status_code,
                     detail=f"Failed to deprovision application: {exc.message}",
                 ) from exc
+    else:
+        logger.warning(
+            "PROVISIONER_GRPC_HOST is not configured; deleting application "
+            "%s without removing its container/network",
+            application_id,
+        )
 
     try:
         chirpstack.delete_application(str(application_id))
     except ExternalServiceError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=(
-                "Failed to delete application in ChirpStack: " f"{exc.message}"
-            ),
-        ) from exc
+        original = exc.original_error
+        code = original.code() if isinstance(original, grpc.RpcError) else None
+        if code == grpc.StatusCode.NOT_FOUND:
+            logger.warning(
+                "Application %s already absent in ChirpStack; continuing",
+                application_id,
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "Failed to delete application in ChirpStack: "
+                    f"{exc.message}"
+                ),
+            ) from exc
 
     db.delete(application)
     db.commit()
