@@ -1,3 +1,4 @@
+import base64
 from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -287,3 +288,38 @@ def test_enqueue_downlink_without_credentials_returns_401(downlink_context):
 
     assert response.status_code == 401
     assert downlink_context.enqueued == []
+
+
+def test_enqueue_downlink_payload_over_limit_returns_422(downlink_context):
+    _device(downlink_context)
+    oversized = base64.b64encode(b"a" * 243).decode()
+
+    response = client.post(
+        "/api/v1/downlinks", json=_payload(payload=oversized)
+    )
+
+    assert response.status_code == 422
+    assert downlink_context.enqueued == []
+
+
+def test_enqueue_downlink_base64_with_whitespace_returns_422(
+    downlink_context,
+):
+    _device(downlink_context)
+
+    response = client.post("/api/v1/downlinks", json=_payload(payload="AQ ID"))
+
+    assert response.status_code == 422
+    assert downlink_context.enqueued == []
+
+
+def test_enqueue_downlink_normalizes_uppercase_dev_eui(downlink_context):
+    _device(downlink_context)
+
+    response = client.post(
+        "/api/v1/downlinks",
+        json=_payload(dev_eui=DEV_EUI.upper()),
+    )
+
+    assert response.status_code == 202
+    assert downlink_context.enqueued == [(DEV_EUI, b"\x01\x02\x03", 10, True)]

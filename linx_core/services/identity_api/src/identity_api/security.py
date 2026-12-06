@@ -146,6 +146,8 @@ def _permissions_for_user(user: User, db: Session | None) -> list[str]:
         if membership.is_device_admin:
             permissions.add(f"device:{tenant_id}:create")
         if membership.is_admin or membership.is_device_admin:
+            # Claim global: a rota que a consome deve combinar com
+            # ensure_tenant_access para escopar o device ao tenant.
             permissions.add("downlink:create")
     if memberships:
         # Claim global usada pela UI para liberar a tela de devices. A
