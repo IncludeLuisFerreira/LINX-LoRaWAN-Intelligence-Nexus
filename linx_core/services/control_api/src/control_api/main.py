@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
 from linx_shared.db.base import get_db
+from linx_shared.grpc import linx_agent_pb2_grpc
 from linx_shared.logging import (
     configure_logging,
     install_request_id_middleware,
@@ -24,12 +25,53 @@ async def lifespan(_app: FastAPI):
     if settings.rule_sync_worker_enabled:
         service = get_rule_sync_service()
         task = asyncio.create_task(service.run_forever(stop_event))
+
+    grpc_server = None
+    if settings.grpc_enabled:
+        from concurrent import futures
+
+        import grpc
+        from linx_shared.db.base import SessionLocal
+
+        from control_api.grpc_server import (
+            ControlAgentServicer,
+            _build_server_credentials,
+            ensure_agent_report_token,
+        )
+
+        ensure_agent_report_token(settings)
+        servicer = ControlAgentServicer(session_factory=SessionLocal)
+        grpc_server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
+        linx_agent_pb2_grpc.add_AgentBridgeServicer_to_server(
+            servicer, grpc_server
+        )
+        bind = (
+            f"[{settings.grpc_host}]:{settings.grpc_port}"
+            if ":" in settings.grpc_host
+            else f"{settings.grpc_host}:{settings.grpc_port}"
+        )
+        if (
+            settings.grpc_ca_cert_path
+            or settings.grpc_cert_chain_path
+            or settings.grpc_private_key_path
+        ):
+            credentials = _build_server_credentials(
+                settings.grpc_ca_cert_path,
+                settings.grpc_cert_chain_path,
+                settings.grpc_private_key_path,
+            )
+            grpc_server.add_secure_port(bind, credentials)
+        else:
+            grpc_server.add_insecure_port(bind)
+        grpc_server.start()
     try:
         yield
     finally:
         stop_event.set()
         if task is not None:
             await task
+        if grpc_server is not None:
+            grpc_server.stop(0)
 
 
 def create_app() -> FastAPI:

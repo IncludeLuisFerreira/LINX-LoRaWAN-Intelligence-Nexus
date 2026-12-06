@@ -26,6 +26,13 @@ class ControleSettings(Settings):
     rule_sync_backoff_seconds: float = 10.0
     rule_sync_backoff_max_seconds: float = 3600.0
     rule_sync_claim_ttl_seconds: float = 30.0
+    grpc_enabled: bool = True
+    grpc_host: str = "0.0.0.0"
+    grpc_port: int = 50051
+    grpc_ca_cert_path: str = ""
+    grpc_cert_chain_path: str = ""
+    grpc_private_key_path: str = ""
+    agent_report_token: str = Field(default="", repr=False)
 
     @field_validator("environment", mode="before")
     @classmethod

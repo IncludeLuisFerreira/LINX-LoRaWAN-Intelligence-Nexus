@@ -32,6 +32,9 @@ os.environ.setdefault(
 )
 os.environ["JWT_PUBLIC_KEY"] = JWT_PUBLIC_KEY
 os.environ["RULE_SYNC_WORKER_ENABLED"] = "false"
+# O servidor gRPC do processo é coberto pelos testes de integração que
+# sobem um servidor real em 127.0.0.1:0; o lifespan do app não sobe gRPC.
+os.environ.setdefault("GRPC_ENABLED", "false")
 
 
 @pytest.fixture(scope="session", autouse=True)
