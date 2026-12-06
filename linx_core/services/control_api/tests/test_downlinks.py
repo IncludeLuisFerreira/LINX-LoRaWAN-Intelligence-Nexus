@@ -49,9 +49,7 @@ class DownlinkContext:
         finally:
             session.close()
 
-    def create_application(
-        self, tenant_id: str, name: str = "Fazenda"
-    ) -> str:
+    def create_application(self, tenant_id: str, name: str = "Fazenda") -> str:
         session = Session(
             bind=self.connection,
             join_transaction_mode="create_savepoint",
@@ -162,9 +160,7 @@ def test_enqueue_downlink_with_service_token_returns_202(downlink_context):
 
     assert response.status_code == 202
     assert response.json() == {"status": "queued"}
-    assert downlink_context.enqueued == [
-        (DEV_EUI, b"\x01\x02\x03", 10, True)
-    ]
+    assert downlink_context.enqueued == [(DEV_EUI, b"\x01\x02\x03", 10, True)]
 
 
 def test_enqueue_downlink_with_jwt_permission_returns_202(
@@ -182,9 +178,7 @@ def test_enqueue_downlink_with_jwt_permission_returns_202(
     )
 
     assert response.status_code == 202
-    assert downlink_context.enqueued == [
-        (DEV_EUI, b"\x01\x02\x03", 10, True)
-    ]
+    assert downlink_context.enqueued == [(DEV_EUI, b"\x01\x02\x03", 10, True)]
 
 
 def test_enqueue_downlink_without_permission_is_forbidden(
@@ -205,9 +199,7 @@ def test_enqueue_downlink_without_permission_is_forbidden(
     )
 
     assert response.status_code == 403
-    assert response.json() == {
-        "detail": "Missing permission: downlink:create"
-    }
+    assert response.json() == {"detail": "Missing permission: downlink:create"}
     assert downlink_context.enqueued == []
 
 
@@ -262,9 +254,7 @@ def test_enqueue_downlink_f_port_out_of_range_returns_422(
 ):
     _device(downlink_context)
 
-    response = client.post(
-        "/api/v1/downlinks", json=_payload(f_port=f_port)
-    )
+    response = client.post("/api/v1/downlinks", json=_payload(f_port=f_port))
 
     assert response.status_code == 422
     assert downlink_context.enqueued == []

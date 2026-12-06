@@ -25,9 +25,7 @@ def create_downlink(
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
     principal: dict | None = Depends(require_permission("downlink:create")),
 ) -> DownlinkResponse:
-    device = db.scalar(
-        select(Device).where(Device.dev_eui == payload.dev_eui)
-    )
+    device = db.scalar(select(Device).where(Device.dev_eui == payload.dev_eui))
     if device is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

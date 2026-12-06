@@ -214,9 +214,7 @@ def test_create_device_keys_wraps_rpc_error(monkeypatch):
 def test_enqueue_builds_queue_item_and_token(monkeypatch):
     fake_channel = MagicMock()
     fake_stub = MagicMock()
-    monkeypatch.setattr(
-        api, "DeviceServiceStub", lambda channel: fake_stub
-    )
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
     client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
 
     client.enqueue("1122334455667788", b"\x01\x02", 10, True)
@@ -234,9 +232,7 @@ def test_enqueue_wraps_rpc_error(monkeypatch):
     fake_channel = MagicMock()
     fake_stub = MagicMock()
     fake_stub.Enqueue.side_effect = _FakeRpcError()
-    monkeypatch.setattr(
-        api, "DeviceServiceStub", lambda channel: fake_stub
-    )
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
 
     client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
 
