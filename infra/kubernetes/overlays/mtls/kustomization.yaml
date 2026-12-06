@@ -1,0 +1,50 @@
+# mTLS gRPC opt-in do agent-bridge (issue #339).
+#
+# Este overlay NÃO é o default: aplicá-lo exige certificados de cliente
+# distribuídos aos client_agents e quebra clientes sem certificado.
+# Gere os certificados com `bash scripts/gen-grpc-certs.sh` e crie o Secret
+# com `bash infra/scripts/create-grpc-tls-secret.sh`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: agent-bridge
+      namespace: linx
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: agent-bridge
+        namespace: linx
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: grpc-tls
+                secret:
+                  secretName: linx-grpc-tls
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+                    - key: server.crt
+                      path: server.crt
+                    - key: server.key
+                      path: server.key
+            containers:
+              - name: agent-bridge
+                env:
+                  - name: GRPC_CERT_CHAIN_PATH
+                    value: /certs/server.crt
+                  - name: GRPC_PRIVATE_KEY_PATH
+                    value: /certs/server.key
+                  - name: GRPC_CA_CERT_PATH
+                    value: /certs/ca.crt
+                volumeMounts:
+                  - name: grpc-tls
+                    mountPath: /certs
+                    readOnly: true

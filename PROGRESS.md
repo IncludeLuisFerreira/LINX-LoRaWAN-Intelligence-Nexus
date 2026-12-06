@@ -156,3 +156,54 @@
 - [ ] [#128 docs(backend): DR.md (failover/disaster recovery)](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/issues/128)
 
 **Total de issues:** 129 (38 concluídas)
+
+## Entrega 4 — status real (#339)
+
+> **Branch:** `feat/339-entrega-4` · **Commits:** `523a397`, `de3444c`, `62a7c40`
+> **Importante:** implementado e validado localmente; **`terraform apply` não
+> foi executado** nesta sessão e nenhum recurso AWS foi criado. “Preparado”
+> significa que o código/manifesto está pronto, mas depende de apply do
+> operador. Documento completo: [`docs/entrega-4.md`](docs/entrega-4.md).
+
+| Item | O que foi entregue | Status | Issue(s) |
+| --- | --- | --- | --- |
+| RBAC cross-tenant | `ensure_tenant_access` com 403 para tenant sem vínculo; admin global e token de serviço com bypass; escrita de tenant exige admin, devices aceitam `is_device_admin`. | ✅ Implementado/validado localmente | #339 (relacionado: #77) |
+| Claim `permissions` | Access token RS256 carrega permissões derivadas de `tenant_user` (admin global x member). | ✅ Implementado/validado localmente | #339 (relacionado: #77) |
+| Membership API | CRUD administrativo de vínculos em `/api/v1/tenant/{tenant_id}/members`. | ✅ Implementado/validado localmente | #339 |
+| gRPC retry/backoff | Retry próprio no `client_agent` para códigos transitórios, com full jitter. | 🟠 Parcial (implementação própria, sem `tenacity`) | #103 |
+| Circuit breaker | Implementação própria `CLOSED/OPEN/HALF_OPEN` no `client_agent`. | 🟠 Parcial (implementação própria, sem `pybreaker`) | #104 |
+| Retry frontend | Axios retenta somente métodos idempotentes (`GET/HEAD/OPTIONS`) em rede/5xx. | 🟠 Parcial | #99 |
+| WebSocket reconnect | Backoff exponencial 1s→30s e fallback REST no dashboard. | ✅ Implementado/validado localmente (fecha após review) | #100 |
+| Probes/recursos | Readiness/liveness e requests/limits em todos os workloads; liveness não depende de DB/Rabbit. | ✅ Implementado/validado localmente; requer cluster para evidência final | #339 |
+| Leader election | `jobs-worker` com Lease `jobs-worker` (15s, retry 2s) e RBAC mínimo. | ✅ Implementado/validado localmente; requer cluster para failover ao vivo | #273, #339 |
+| IAM/SSM/EBS/IMDSv2/K3s encryption | Role `linx-k3s-node`, token e segredos no SSM, EBS gp3 criptografado, IMDSv2 obrigatório, `--secrets-encryption`. | 🟡 Não aplicado na AWS — requer `terraform apply` | #339 |
+| CloudWatch/Fluent Bit | Logs JSON com `request_id`/redaction, DaemonSet Fluent Bit, Log Group, filtro de erro, alarmes e SNS. | 🟡 Não aplicado na AWS — requer `terraform apply` | #339 |
+| ALB opt-in | Target group 30080, health `/health`, HTTP/HTTPS ACM, alarmes 5XX/unhealthy. | 🟡 Não aplicado na AWS — requer `terraform apply`; desligado por default | #339 |
+| mTLS gRPC opt-in | Overlay `infra/kubernetes/overlays/mtls` + script de Secret; default continua texto claro. | 🟡 Não aplicado na AWS — requer cluster/apply | #82, #339 |
+| Docs/evidências | `docs/entrega-4.md`, `docs/devops/cloudwatch.md`, READMEs de Terraform/K8s. | ✅ Implementado | #339 |
+
+### Issues relacionadas — status honesto
+
+- **#99 (retry Axios):** 🟠 parcial. Só métodos idempotentes são retentados;
+  `POST/PUT/PATCH/DELETE` não têm retry para evitar duplicação de efeito.
+- **#100 (reconnect WebSocket):** ✅ implementado e testado localmente
+  (backoff 1s→30s, timeout de 5s, fallback REST); encerrar após review/demo.
+- **#103/#104 (retry/circuit breaker):** 🟠 parciais. A entrega usa
+  implementação própria testada, não `tenacity`/`pybreaker`; se o critério da
+  issue exigir as bibliotecas, reabrir como próximo passo.
+- **#77 (RBAC granular/permissions/user_roles):** 🟠 parcial. A entrega
+  implementa membership por tenant, admin do tenant e claim `permissions`, mas
+  não a matriz completa de permissões por recurso nem `user_roles`.
+- **#105 (DLQ):** já existente em entregas anteriores (DLQ por tenant no
+  `telemetry_consumer` e DLX/DLQ nos jobs); não foi reimplementada nesta
+  entrega. Validar no cluster na demo.
+- **#118/#314 (métricas Prometheus):** ⛔ não feitas. Observabilidade atual é
+  CloudWatch Logs + alarmes; não há `/metrics` nem dashboard Prometheus.
+- **#107/#128 (backup/DR):** ⛔ não feitos. Não há pg_dump agendado, restore
+  testado ou runbook de DR.
+- **#312 (HA do broker):** ⛔ não feita. RabbitMQ/Redis continuam singletons de
+  laboratório.
+- **#296/#297/#295 (logout/refresh hardening):** ⛔ não tratados nesta entrega.
+- **#259/#258:** ⛔ não tocados.
+- **#339 (guarda-chuva):** entrega documentada; `terraform apply` pendente de
+  execução pelo operador.

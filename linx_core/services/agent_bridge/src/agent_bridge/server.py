@@ -9,6 +9,7 @@ from uuid import UUID
 import grpc
 from linx_shared.db.base import SessionLocal
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
+from linx_shared.logging import configure_logging
 from linx_shared.models.application import Application
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
@@ -294,6 +295,7 @@ def is_grpc_serving(
 
 
 def serve():
+    configure_logging("agent-bridge", fallback_to_text=True)
     ensure_agent_service_token()
     server = create_server()
     server.start()

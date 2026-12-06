@@ -322,6 +322,7 @@ def test_create_tenant_persist_failure_compensates_in_chirpstack(chirpstack):
             response=Response(),
             db=_StubDb(),
             chirpstack=chirpstack,
+            principal=None,
         )
 
     assert exc_info.value.status_code == 500

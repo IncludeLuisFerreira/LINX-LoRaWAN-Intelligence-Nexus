@@ -5,6 +5,7 @@ on:
     paths:
       - "tests/integration/**"
       - "client/services/telemetry_consumer/**"
+      - "linx_core/shared/**"
       - "middleware/services/routing/**"
       # TLS do Mosquitto (#81): qualquer mudanca em infra/ (composes,
       # mosquitto.conf, script de certificados) deve disparar a suite.
@@ -19,6 +20,7 @@ on:
     paths:
       - "tests/integration/**"
       - "client/services/telemetry_consumer/**"
+      - "linx_core/shared/**"
       - "middleware/services/routing/**"
       # TLS do Mosquitto (#81): qualquer mudanca em infra/ (composes,
       # mosquitto.conf, script de certificados) deve disparar a suite.

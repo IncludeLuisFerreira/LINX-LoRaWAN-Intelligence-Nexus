@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { useTelemetrySocket } from './useTelemetrySocket';
+import { reconnectDelayMs, useTelemetrySocket } from './useTelemetrySocket';
 import { fetchWsTicket, type TelemetryItem } from '../services/telemetry';
 
 vi.mock('../services/telemetry', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../services/telemetry')>();
+  const actual = await importOriginal<typeof import('../services/telemetry')>();
   return { ...actual, fetchWsTicket: vi.fn() };
 });
 
@@ -35,9 +34,7 @@ function Probe({
 }
 
 async function waitForSocketCount(count: number) {
-  await waitFor(() =>
-    expect(FakeWebSocket.instances).toHaveLength(count),
-  );
+  await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(count));
 }
 
 describe('useTelemetrySocket', () => {
@@ -90,9 +87,7 @@ describe('useTelemetrySocket', () => {
   });
 
   it('closes the socket on unmount', async () => {
-    const { unmount } = render(
-      <Probe appId="app-1" onMessage={vi.fn()} />,
-    );
+    const { unmount } = render(<Probe appId="app-1" onMessage={vi.fn()} />);
     await waitForSocketCount(1);
     const socket = FakeWebSocket.instances[0];
 
@@ -102,9 +97,7 @@ describe('useTelemetrySocket', () => {
   });
 
   it('reopens with a new ticket when appId changes', async () => {
-    const { rerender } = render(
-      <Probe appId="app-1" onMessage={vi.fn()} />,
-    );
+    const { rerender } = render(<Probe appId="app-1" onMessage={vi.fn()} />);
     await waitForSocketCount(1);
     const first = FakeWebSocket.instances[0];
 
@@ -197,6 +190,22 @@ describe('useTelemetrySocket status', () => {
     expect(screen.getByTestId('status')).toHaveTextContent('offline');
   });
 
+  it('falls back to offline when the ticket fetch never resolves', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchWsTicket).mockReturnValue(new Promise(() => {}));
+    const { unmount } = render(<Probe appId="app-1" onMessage={vi.fn()} />);
+
+    expect(screen.getByTestId('status')).toHaveTextContent('connecting');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    expect(screen.getByTestId('status')).toHaveTextContent('offline');
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    unmount();
+  });
+
   it('stays online when it opens before the timeout', async () => {
     vi.useFakeTimers();
     render(<Probe appId="app-1" onMessage={vi.fn()} />);
@@ -213,9 +222,7 @@ describe('useTelemetrySocket status', () => {
   });
 
   it('resets to connecting when appId changes', async () => {
-    const { rerender } = render(
-      <Probe appId="app-1" onMessage={vi.fn()} />,
-    );
+    const { rerender } = render(<Probe appId="app-1" onMessage={vi.fn()} />);
     await waitForSocketCount(1);
     act(() => FakeWebSocket.instances[0].onopen?.());
 
@@ -225,9 +232,7 @@ describe('useTelemetrySocket status', () => {
   });
 
   it('ignores events from a socket replaced by an appId change', async () => {
-    const { rerender } = render(
-      <Probe appId="app-1" onMessage={vi.fn()} />,
-    );
+    const { rerender } = render(<Probe appId="app-1" onMessage={vi.fn()} />);
     await waitForSocketCount(1);
     const stale = FakeWebSocket.instances[0];
 
@@ -239,5 +244,151 @@ describe('useTelemetrySocket status', () => {
     act(() => stale.onclose?.());
 
     expect(screen.getByTestId('status')).toHaveTextContent('online');
+  });
+});
+
+describe('useTelemetrySocket reconnect', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.stubGlobal('location', { protocol: 'http:', host: 'localhost' });
+    vi.mocked(fetchWsTicket).mockResolvedValue('ticket-1');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  async function openFirstSocket() {
+    render(<Probe appId="app-1" onMessage={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  it('computes exponential backoff capped at 30s', () => {
+    expect(reconnectDelayMs(0)).toBe(1000);
+    expect(reconnectDelayMs(1)).toBe(2000);
+    expect(reconnectDelayMs(2)).toBe(4000);
+    expect(reconnectDelayMs(3)).toBe(8000);
+    expect(reconnectDelayMs(5)).toBe(30000);
+    expect(reconnectDelayMs(10)).toBe(30000);
+  });
+
+  it('reconnects after 1s when the socket closes', async () => {
+    vi.useFakeTimers();
+    await openFirstSocket();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    act(() => FakeWebSocket.instances[0].onclose?.());
+    expect(screen.getByTestId('status')).toHaveTextContent('offline');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    act(() => FakeWebSocket.instances[1].onopen?.());
+    expect(screen.getByTestId('status')).toHaveTextContent('online');
+  });
+
+  it('backs off 1s then 2s when reconnections keep failing', async () => {
+    vi.useFakeTimers();
+    await openFirstSocket();
+
+    act(() => FakeWebSocket.instances[0].onclose?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    act(() => FakeWebSocket.instances[1].onclose?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1999);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it('resets the backoff after a successful open', async () => {
+    vi.useFakeTimers();
+    await openFirstSocket();
+
+    act(() => FakeWebSocket.instances[0].onclose?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    act(() => FakeWebSocket.instances[1].onopen?.());
+
+    act(() => FakeWebSocket.instances[1].onclose?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it('schedules only one reconnect when error and close fire together', async () => {
+    vi.useFakeTimers();
+    await openFirstSocket();
+    const socket = FakeWebSocket.instances[0];
+
+    act(() => {
+      socket.onerror?.();
+      socket.onclose?.();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('does not reconnect after unmount', async () => {
+    vi.useFakeTimers();
+    const { unmount } = render(<Probe appId="app-1" onMessage={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => FakeWebSocket.instances[0].onclose?.());
+
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('retries after a failed ticket request', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchWsTicket)
+      .mockRejectedValueOnce(new Error('unauthorized'))
+      .mockResolvedValueOnce('ticket-2');
+
+    render(<Probe appId="app-1" onMessage={vi.fn()} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(screen.getByTestId('status')).toHaveTextContent('offline');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebSocket.instances[0].url).toContain('ticket=ticket-2');
   });
 });

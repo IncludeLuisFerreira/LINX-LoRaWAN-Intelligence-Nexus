@@ -37,6 +37,13 @@ spec:
                 secretKeyRef:
                   name: linx-secrets
                   key: RABBITMQ_ADMIN_PASSWORD
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
           readinessProbe:
             exec:
               command: [rabbitmq-diagnostics, -q, ping]

@@ -10,3 +10,4 @@ resources:
   - identity-api.yaml
   - jobs-worker.yaml
   - jobs-status-worker.yaml
+  - fluent-bit.yaml

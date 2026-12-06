@@ -16,8 +16,8 @@ services:
       retries: 10
   telemetry_consumer:
     build:
-      context: ./services/telemetry_consumer
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: client/services/telemetry_consumer/Dockerfile
     restart: unless-stopped
     env_file: .env
     environment:

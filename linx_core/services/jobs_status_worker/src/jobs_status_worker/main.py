@@ -11,6 +11,7 @@ from linx_shared.jobs.broker import declare_status_topology
 from linx_shared.jobs.constants import PROVISIONING_STATUS_DEAD
 from linx_shared.jobs.consumer import InvalidMessageError, run_consumer
 from linx_shared.jobs.envelope import JobStatusEvent
+from linx_shared.logging import configure_logging
 from linx_shared.messaging.pika_adapter import open_channel
 from pydantic import ValidationError
 from sqlalchemy import text
@@ -101,10 +102,7 @@ def build_consumer_threads(
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging("jobs-status-worker", fallback_to_text=True)
     settings = StatusWorkerSettings()
     processor = StatusProcessor(SessionLocal)
     _wait_for_dependencies()

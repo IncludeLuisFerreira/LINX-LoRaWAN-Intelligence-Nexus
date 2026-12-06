@@ -23,7 +23,9 @@ from fastapi.security import (
 # Ao mudar a origem do token, ajuste as duas pontas.
 from linx_shared.core.config import settings
 from linx_shared.db.base import get_db
+from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
@@ -39,6 +41,16 @@ ACCESS_TOKEN_AUDIENCE = "linx-platform"
 REFRESH_TOKEN_AUDIENCE = "linx-identity-api"
 WS_TICKET_AUDIENCE = "linx-telemetry"
 REQUIRED_TOKEN_CLAIMS = ["exp", "sub", "type", "iss", "aud"]
+ADMIN_PERMISSIONS = [
+    "user:read",
+    "user:create",
+    "user:update",
+    "user:delete",
+    "device:read",
+    "device:create",
+    "device:update",
+    "device:delete",
+]
 WS_TICKET_TYPE = "ws"
 WS_TICKET_TTL = timedelta(minutes=1)
 MIN_SERVICE_TOKEN_LENGTH = 32
@@ -103,13 +115,45 @@ def _encode_token(claims: dict, ttl: timedelta, audience: str) -> str:
     )
 
 
-def create_access_token(user: User) -> str:
+def _permissions_for_user(user: User, db: Session | None) -> list[str]:
+    """Deriva as permissões da claim ``permissions`` do access token.
+
+    Admin global recebe o conjunto administrativo. Usuários comuns recebem
+    permissões por tenant a partir de ``tenant_user``; sem ``db`` (ex.: testes
+    unitários) não há como consultar vínculos e a lista fica vazia.
+    """
+    if user.is_admin:
+        return list(ADMIN_PERMISSIONS)
+    if db is None:
+        return []
+
+    memberships = db.scalars(
+        select(TenantUser).where(TenantUser.user_id == user.id)
+    ).all()
+    permissions: set[str] = set()
+    for membership in memberships:
+        tenant_id = membership.tenant_id
+        permissions.add(f"tenant:{tenant_id}:read")
+        if membership.is_admin:
+            permissions.add(f"tenant:{tenant_id}:admin")
+        if membership.is_device_admin:
+            permissions.add(f"device:{tenant_id}:create")
+    if memberships:
+        # Claim global usada pela UI para liberar a tela de devices. A
+        # autorização real continua sendo por tenant em ensure_tenant_access;
+        # não há vínculo implícito com devices de tenants sem membership.
+        permissions.add("device:read")
+    return sorted(permissions)
+
+
+def create_access_token(user: User, db: Session | None = None) -> str:
     return _encode_token(
         {
             "sub": str(user.id),
             "email": user.email,
             "is_admin": user.is_admin,
             "type": ACCESS_TOKEN_TYPE,
+            "permissions": _permissions_for_user(user, db),
         },
         ACCESS_TOKEN_TTL,
         ACCESS_TOKEN_AUDIENCE,

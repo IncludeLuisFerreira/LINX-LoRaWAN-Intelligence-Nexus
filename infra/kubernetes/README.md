@@ -152,6 +152,24 @@ template: `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`,
 `RABBITMQ_AMQP_URL` (usada pelo `jobs_worker` e pelo `jobs_status_worker`;
 aponte para um broker real).
 
+### Sincronizar do SSM (cluster AWS)
+
+No cluster provisionado por `infra/terraform`, o Secret pode ser sincronizado
+do parâmetro SSM `/linx/app-secrets` em vez de um arquivo local. Popule o
+parâmetro conforme o [README do Terraform](../terraform/README.md) e, **no
+master**, rode:
+
+```bash
+bash infra/scripts/sync-linx-secrets-from-ssm.sh
+```
+
+O script usa o instance profile do nó, exige o namespace `linx` e não imprime
+valores. Variáveis opcionais: `LINX_APP_SECRETS_PARAMETER` (default
+`/linx/app-secrets`), `AWS_REGION` (default `us-east-2`) e `LINX_NAMESPACE`
+(default `linx`). Depois de atualizar o parâmetro, reinicie os workloads que
+consomem o Secret (`kubectl -n linx rollout restart deployment/...`). O caminho
+manual acima continua válido para clusters locais/k3d.
+
 `JWT_PRIVATE_KEY` **não** pertence ao `linx-secrets`: ele é injetado em todos
 os workloads que usam esse Secret. A chave de assinatura fica em um Secret
 dedicado, referenciado apenas pelo container principal do `identity-api`.
@@ -357,6 +375,73 @@ kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern '*identity_api*'
 # as chaves reais começam com LIMITS:LIMITER/identity_api/...
 ```
 
+## Logs no CloudWatch
+
+O DaemonSet `fluent-bit` (`base/fluent-bit.yaml`) envia os logs de todos os
+containers para o Log Group `/linx/k3s/containers` no CloudWatch. Ele entra no
+`kubectl apply -k infra/kubernetes` junto com os demais workloads.
+
+- **Input:** tail de `/var/log/containers/*.log` (hostPath `/var/log` somente
+  leitura), parser CRI e tag `kube.*`.
+- **Parser JSON:** o filtro `parser` lê o campo `log` com o parser `json`, então
+  o `level` dos logs estruturados fica no topo do evento. Os serviços usam
+  `LOG_FORMAT=json`/`LOG_LEVEL=INFO` do ConfigMap `linx-config`.
+- **Output:** plugin `cloudwatch_logs`, região `us-east-2`, stream
+  `<nome-do-nó>-...`, `auto_create_group false` (o Log Group é criado pelo
+  Terraform).
+- **Credenciais:** instance profile `linx-k3s-node` via IMDSv2. O pod não monta
+  token de ServiceAccount (`automountServiceAccountToken: false`) e não acessa
+  a API do Kubernetes.
+- **Agendamento:** toleration `operator: Exists` faz o agente rodar também no
+  master. O DB local fica em `/var/lib/fluent-bit` (hostPath
+  `DirectoryOrCreate`).
+
+O Terraform (Fase 2) cria o Log Group com retenção de 7 dias, o filtro de
+métrica `{ $.level = "ERROR" || $.level = "CRITICAL" }`, a métrica
+`LINX/Logs/ErrorCount`, o SNS e os alarmes. O manifesto do Fluent Bit não cria
+nenhum desses recursos.
+
+Verificação:
+
+```bash
+kubectl -n linx get ds fluent-bit
+kubectl -n linx get pods -l app.kubernetes.io/name=fluent-bit -o wide
+kubectl -n linx logs ds/fluent-bit --tail=50
+
+aws logs describe-log-streams --region us-east-2 \
+  --log-group-name /linx/k3s/containers \
+  --order-by LastEventTime --descending --max-items 5
+
+aws logs tail /linx/k3s/containers --follow --region us-east-2
+```
+
+Teste rápido: rode um pod que emite um JSON `ERROR` e procure o `service` no
+Log Group (o alarme só dispara com 5 erros em 5 minutos):
+
+```bash
+kubectl -n linx run cloudwatch-log-test --rm -it --restart=Never \
+  --image=busybox:1.36 -- \
+  sh -c 'echo "{\"level\":\"ERROR\",\"service\":\"log-test\",\"message\":\"teste\"}"'
+
+aws logs filter-log-events --region us-east-2 \
+  --log-group-name /linx/k3s/containers \
+  --filter-pattern '{ $.service = "log-test" }' \
+  --query 'events[].message' --output text
+```
+
+Troubleshooting:
+
+| Sintoma | Causa provável |
+| --- | --- |
+| Log Group inexistente | `terraform apply` não rodou ou o nome não é `/linx/k3s/containers`. |
+| Sem streams | DaemonSet sem pods prontos, imagem não puxou ou ConfigMap não montou. |
+| `AccessDenied` no log do Fluent Bit | Instance profile/IMDSv2 ausente no nó; valide a role `linx-k3s-node`. |
+| `level` não aparece | App sem `LOG_FORMAT=json` ou parser `json` com problema; veja `parsers.conf`. |
+| `CrashLoopBackOff` | Erro de sintaxe no `fluent-bit.conf`/`parsers.conf` ou hostPath inacessível. |
+
+Detalhes de comandos, filtros, alarmes e SNS em
+[`docs/devops/cloudwatch.md`](../../docs/devops/cloudwatch.md).
+
 ## Apply e overlays
 
 Caminho padrão (Docker Hub):
@@ -405,6 +490,90 @@ Se tiver o binário `kustomize`, também pode usar
 `kustomize edit set image` no diretório do overlay. Para registry privado,
 descomente o patch de `imagePullSecrets` no `kustomization.yaml` e crie o Secret
 `regcred` no namespace `linx`.
+
+### Overlay `nodeport` e ALB do Terraform
+
+O overlay `infra/kubernetes/overlays/nodeport` expõe o `identity-api` na porta
+30080. Ele é pré-requisito para o ALB opt-in do Terraform (`enable_alb = true`),
+cujo target group aponta para essa porta:
+
+```bash
+kubectl apply -k infra/kubernetes/overlays/nodeport
+```
+
+Sem esse overlay, o ALB sobe mas os targets ficam unhealthy no health check
+`/health`.
+
+## mTLS gRPC opt-in (`agent-bridge`)
+
+Por padrão o `agent-bridge` sobe **sem TLS** (canal gRPC em texto claro). O
+overlay `infra/kubernetes/overlays/mtls` habilita mTLS no servidor e **não** é
+o default: ativá-lo quebra qualquer cliente que não apresente certificado
+assinado pela mesma CA.
+
+Pré-requisitos:
+
+```bash
+# 1. na raiz do repositório: gera CA + cert do servidor + par do cliente
+#    (artefatos em certs/grpc/, ignorados pelo git; a CA key nunca é montada)
+bash scripts/gen-grpc-certs.sh
+
+# 2. cria/atualiza o Secret linx-grpc-tls no namespace linx
+bash infra/scripts/create-grpc-tls-secret.sh
+```
+
+O script falha com mensagem clara se `certs/grpc/ca/ca.crt`,
+`certs/grpc/server/server.crt` ou `certs/grpc/server/server.key` estiverem
+ausentes, e não imprime chaves. O namespace `linx` precisa existir. O Secret
+guarda a chave privada do servidor; no cluster AWS, mantenha o
+`--secrets-encryption` habilitado (ver README do Terraform) para criptografá-lo
+em repouso no etcd.
+
+Aplique o overlay:
+
+```bash
+kubectl apply -k infra/kubernetes/overlays/mtls
+kubectl -n linx rollout status deployment/agent-bridge
+```
+
+O patch monta o Secret `linx-grpc-tls` em `/certs` (somente leitura) e define:
+
+| Variável | Valor |
+| --- | --- |
+| `GRPC_CERT_CHAIN_PATH` | `/certs/server.crt` |
+| `GRPC_PRIVATE_KEY_PATH` | `/certs/server.key` |
+| `GRPC_CA_CERT_PATH` | `/certs/ca.crt` |
+
+O SAN do certificado do servidor inclui `agent_bridge`, `agent-bridge`,
+`localhost` e `127.0.0.1`, então clientes dentro do cluster podem conectar em
+`agent-bridge.linx.svc.cluster.local:50051`.
+
+**Clientes:** cada `client_agent` precisa receber `certs/grpc/client/client.crt`,
+`certs/grpc/client/client.key` e `certs/grpc/ca/ca.crt` por um canal seguro e
+configurar `GRPC_CLIENT_CERT_PATH`, `GRPC_CLIENT_KEY_PATH` e
+`GRPC_CA_CERT_PATH`. Clientes sem certificado passam a falhar no handshake TLS.
+
+Rollback:
+
+```bash
+# remove volume/env do overlay e volta ao canal plaintext do base
+kubectl apply -k infra/kubernetes
+# alternativa: kubectl -n linx rollout undo deployment/agent-bridge
+```
+
+Rotação de certificados: regenere com `FORCE=1 bash scripts/gen-grpc-certs.sh`,
+rode novamente o script do Secret e reinicie o deployment (o servidor carrega
+o certificado no startup):
+
+```bash
+kubectl -n linx rollout restart deployment/agent-bridge
+```
+
+Valide a renderização sem aplicar:
+
+```bash
+kubectl kustomize infra/kubernetes/overlays/mtls >/dev/null
+```
 
 ## Publicação das imagens (GitHub Actions)
 

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "client/services/telemetry_consumer/**"
+      - "linx_core/shared/**"
       - ".github/workflows/telemetry-consumer-ci.yml"
   push:
     branches:
@@ -11,6 +12,7 @@ on:
       - develop
     paths:
       - "client/services/telemetry_consumer/**"
+      - "linx_core/shared/**"
       - ".github/workflows/telemetry-consumer-ci.yml"
 
 env:

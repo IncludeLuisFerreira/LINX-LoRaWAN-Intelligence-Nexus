@@ -13,6 +13,12 @@ class AgentSettings(BaseSettings):
     # Segredo de infraestrutura compartilhado com o SaaS (#84). Não é um JWT
     # de usuário e nunca deve ser enviado ao browser.
     service_token: str = ""
+    # Resiliência do cliente gRPC (#339): retry com backoff e circuit breaker.
+    grpc_retry_max_attempts: int = 3
+    grpc_retry_base_delay_seconds: float = 0.5
+    grpc_retry_max_delay_seconds: float = 8.0
+    grpc_circuit_breaker_failure_threshold: int = 5
+    grpc_circuit_breaker_recovery_seconds: float = 30.0
 
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"

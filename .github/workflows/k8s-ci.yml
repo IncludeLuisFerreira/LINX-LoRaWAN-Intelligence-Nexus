@@ -41,6 +41,9 @@ jobs:
           echo "$out" | grep -A6 "^  name: jobs-status-worker$" \
             | grep -q "^  replicas: 2$"
           ! echo "$out" | grep -q "jobs-status-worker-leader-election"
+          # Fluent Bit envia logs dos containers ao CloudWatch (#339).
+          echo "$out" | grep -q "^kind: DaemonSet$"
+          echo "$out" | grep -q "^  name: fluent-bit$"
 
       - name: Render dockerhub overlay
         run: |

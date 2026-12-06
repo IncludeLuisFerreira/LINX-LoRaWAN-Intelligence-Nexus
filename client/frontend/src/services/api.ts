@@ -1,9 +1,63 @@
-import axios from 'axios';
+import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 
 // O access token vive apenas em memória (nunca em localStorage/sessionStorage),
 // reduzindo a superfície de ataque de XSS. O refresh token fica em cookie
 // httpOnly controlado pelo backend.
 let accessToken: string | null = null;
+
+/** Métodos idempotentes que podem ser retentados sem risco de duplicar efeito. */
+const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options']);
+
+/** Quantidade de retries após a tentativa inicial (delays 1s e 2s). */
+export const API_RETRY_MAX_RETRIES = 2;
+export const API_RETRY_BASE_DELAY_MS = 1000;
+
+/**
+ * Política efetiva do retry. Testes podem zerar `maxRetries` para falhar
+ * rápido sem esperar o backoff real; a aplicação usa os defaults acima.
+ */
+export const apiRetryConfig = {
+  maxRetries: API_RETRY_MAX_RETRIES,
+  baseDelayMs: API_RETRY_BASE_DELAY_MS,
+};
+
+export function configureApiRetry(
+  overrides: Partial<typeof apiRetryConfig>,
+): void {
+  Object.assign(apiRetryConfig, overrides);
+}
+
+type RetryableRequestConfig = InternalAxiosRequestConfig & {
+  __retryCount?: number;
+};
+
+function isRetryableError(error: AxiosError): boolean {
+  const config = error.config as RetryableRequestConfig | undefined;
+  if (!config) return false;
+
+  const method = (config.method ?? 'get').toLowerCase();
+  if (!IDEMPOTENT_METHODS.has(method)) return false;
+  if ((config.__retryCount ?? 0) >= apiRetryConfig.maxRetries) return false;
+  // Cancelamento explícito não é falha transitória.
+  if (error.code === 'ERR_CANCELED') return false;
+
+  // Sem resposta: erro de rede/timeout. 4xx não é retentado.
+  if (!error.response) return true;
+  return error.response.status >= 500 && error.response.status <= 599;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function retryWithBackoff(error: AxiosError) {
+  const config = error.config as RetryableRequestConfig;
+  const retryCount = config.__retryCount ?? 0;
+  config.__retryCount = retryCount + 1;
+
+  await wait(apiRetryConfig.baseDelayMs * 2 ** retryCount);
+  return api.request(config);
+}
 
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
@@ -44,10 +98,11 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Interceptor de Resposta: Trata o erro 401 (Não Autorizado)
+// Interceptor de Resposta: trata 401 e retenta falhas transitórias de métodos
+// idempotentes com backoff exponencial (1s/2s).
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error: AxiosError) => {
     if (error.response?.status === 401) {
       const requestUrl = String(error.config?.url ?? '');
       const isLoginRequest = requestUrl.includes('/auth/login');
@@ -64,6 +119,11 @@ api.interceptors.response.use(
         }
       }
     }
+
+    if (isRetryableError(error)) {
+      return retryWithBackoff(error);
+    }
+
     return Promise.reject(error);
   },
 );

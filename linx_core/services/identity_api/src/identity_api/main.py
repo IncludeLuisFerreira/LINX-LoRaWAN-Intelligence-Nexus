@@ -3,6 +3,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
 from linx_shared.db.base import get_db
+from linx_shared.logging import (
+    configure_logging,
+    install_request_id_middleware,
+)
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import text
@@ -22,7 +26,8 @@ from identity_api.routes.device_profile import router as device_profile_router
 from identity_api.routes.devices import router as devices_router
 from identity_api.routes.invite import router as invite_router
 from identity_api.routes.jobs import router as jobs_router
-from identity_api.routes.tenant import router
+from identity_api.routes.membership import router as membership_router
+from identity_api.routes.tenant import router as tenant_router
 from identity_api.routes.user import router as user_router
 from identity_api.security import (
     ensure_service_token_configured,
@@ -52,6 +57,7 @@ def create_app() -> FastAPI:
     `/api/v1/user` exige admin. `/health` permanece público para os
     healthchecks internos.
     """
+    configure_logging("identity-api", fallback_to_text=True)
     expose_docs = identity_settings.environment != "production"
 
     application = FastAPI(
@@ -61,6 +67,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc" if expose_docs else None,
         openapi_url="/openapi.json" if expose_docs else None,
     )
+    install_request_id_middleware(application)
     application.state.limiter = limiter
     application.add_exception_handler(
         RateLimitExceeded,
@@ -91,7 +98,8 @@ def create_app() -> FastAPI:
 
     # Login é público: o usuário ainda não possui access JWT.
     application.include_router(auth_router)
-    application.include_router(router, dependencies=auth)
+    application.include_router(tenant_router, dependencies=auth)
+    application.include_router(membership_router, dependencies=admin)
     application.include_router(application_router, dependencies=auth)
     application.include_router(application_status_router, dependencies=auth)
     application.include_router(jobs_router, dependencies=auth)

@@ -392,7 +392,7 @@ def test_create_device_commit_integrity_error_returns_409_without_delete():
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        create_device(payload=payload, db=db, chirpstack=fake)
+        create_device(payload=payload, db=db, chirpstack=fake, principal=None)
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "Device already exists!"

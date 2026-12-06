@@ -137,20 +137,24 @@ def _authenticate(email: str, password: str, db: Session) -> User:
     return user
 
 
-def _token_response(user: User, response: Response) -> TokenResponse:
+def _token_response(
+    user: User, response: Response, db: Session
+) -> TokenResponse:
     """Monta o contrato de token e aplica os headers de cache."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     return TokenResponse(
-        access_token=create_access_token(user),
+        access_token=create_access_token(user, db),
         token_type="bearer",
         expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
     )
 
 
-def _issue_session(user: User, response: Response) -> TokenResponse:
+def _issue_session(
+    user: User, response: Response, db: Session
+) -> TokenResponse:
     """Emite access token e define o refresh token em cookie httpOnly."""
-    token_response = _token_response(user, response)
+    token_response = _token_response(user, response, db)
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
         value=create_refresh_token(user),
@@ -189,7 +193,7 @@ def login(
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     user = _authenticate(payload.email, payload.password, db)
-    return _issue_session(user, response)
+    return _issue_session(user, response, db)
 
 
 @router.post(
@@ -207,7 +211,7 @@ def token(
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     user = _authenticate(form.username, form.password, db)
-    return _issue_session(user, response)
+    return _issue_session(user, response, db)
 
 
 @router.post(
@@ -232,7 +236,7 @@ def refresh(
     if user is None or not user.is_active:
         _refresh_unauthorized()
 
-    token_response = _token_response(user, response)
+    token_response = _token_response(user, response, db)
     logger.info("auth.refresh_succeeded user_id=%s", user.id)
     return token_response
 

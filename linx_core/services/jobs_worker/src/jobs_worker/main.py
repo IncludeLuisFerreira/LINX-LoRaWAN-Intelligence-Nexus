@@ -22,6 +22,11 @@ from linx_shared.jobs.constants import (
 )
 from linx_shared.jobs.consumer import InvalidMessageError, run_consumer
 from linx_shared.jobs.envelope import JobEnvelope
+from linx_shared.logging import (
+    configure_logging,
+    reset_request_id,
+    set_request_id,
+)
 from linx_shared.messaging.pika_adapter import open_channel
 from pydantic import ValidationError
 from sqlalchemy import text
@@ -106,10 +111,7 @@ def _parse_envelope(body: bytes) -> JobEnvelope:
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging("jobs-worker", fallback_to_text=True)
     settings = WorkerSettings()
     queue = settings.worker_queue or PROVISIONING_QUEUE
 
@@ -132,7 +134,17 @@ def main() -> None:
     def job_callback(body: bytes) -> None:
         # Não consome/ack mensagem antes de banco, schema e broker prontos.
         ready_event.wait()
-        processor.process(_parse_envelope(body))
+        envelope = _parse_envelope(body)
+        request_id_token = (
+            set_request_id(str(envelope.trace_id))
+            if envelope.trace_id is not None
+            else None
+        )
+        try:
+            processor.process(envelope)
+        finally:
+            if request_id_token is not None:
+                reset_request_id(request_id_token)
 
     def declare(channel: Any) -> None:
         declare_topology(channel, queue)

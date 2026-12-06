@@ -1,0 +1,53 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+# AWS CLI v2 para buscar o token no SSM via instance profile.
+if [ ! -x /usr/local/bin/aws ]; then
+  apt-get update -y
+  apt-get install -y curl unzip ca-certificates
+  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+  unzip -q /tmp/awscliv2.zip -d /tmp
+  /tmp/aws/install
+  rm -rf /tmp/aws /tmp/awscliv2.zip
+fi
+
+K3S_TOKEN=""
+for i in $(seq 1 30); do
+  K3S_TOKEN="$(/usr/local/bin/aws ssm get-parameter \
+    --name "${k3s_token_parameter}" \
+    --with-decryption \
+    --region "${aws_region}" \
+    --query 'Parameter.Value' \
+    --output text 2>/dev/null || true)"
+  if [ -n "$K3S_TOKEN" ] && [ "$K3S_TOKEN" != "None" ]; then
+    break
+  fi
+  sleep 5
+done
+
+if [ -z "$K3S_TOKEN" ] || [ "$K3S_TOKEN" = "None" ]; then
+  echo "Falha ao obter o token K3s em ${k3s_token_parameter}" >&2
+  exit 1
+fi
+
+MASTER_URL="https://${master_private_ip}:6443"
+export K3S_URL="$MASTER_URL"
+export K3S_TOKEN
+
+# Espera a API do K3s server ficar saudável antes de registrar o agent.
+# 300 × 2s = 10min de tolerância para o first boot do master.
+for i in $(seq 1 300); do
+  if curl -ksf "$MASTER_URL/healthz" >/dev/null; then
+    break
+  fi
+  sleep 2
+done
+
+if ! curl -ksf "$MASTER_URL/healthz" >/dev/null; then
+  echo "K3s master não respondeu em $MASTER_URL após 600s" >&2
+  exit 1
+fi
+
+# Instala o K3s agent apontando para o master.
+curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="agent" sh -s -
