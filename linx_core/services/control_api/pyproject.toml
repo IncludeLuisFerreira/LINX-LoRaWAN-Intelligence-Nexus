@@ -1,5 +1,5 @@
 [project]
-name = "controle-api"
+name = "control-api"
 version = "0.1.0"
 description = "Serviço de plano de controle do SaaS (regras e provisionamento)."
 authors = [
@@ -13,7 +13,7 @@ requires = ["poetry-core>=2.0.0,<3.0.0"]
 build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
-packages = [{include="controle_api", from="src"}]
+packages = [{include="control_api", from="src"}]
 
 [tool.poetry.dependencies]
 linx-shared = { path = "../../shared", develop = true }
@@ -66,4 +66,4 @@ mypy = "mypy src/ tests/"
 flake8 = "flake8 src/ tests/"
 lint = "black . && isort . && mypy src/ tests/ && flake8 src/ tests/"
 test = "pytest -s -x --cov=src -vv"
-run = "poetry run uvicorn controle_api.main:app --reload"
+run = "poetry run uvicorn control_api.main:app --reload"

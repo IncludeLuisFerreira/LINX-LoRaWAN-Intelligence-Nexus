@@ -4,9 +4,9 @@ from uuid import uuid4
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 
-from controle_api.grpc_client import RuleSyncError
-from controle_api.models import Rule
-from controle_api.sync import RuleSyncService
+from control_api.grpc_client import RuleSyncError
+from control_api.models import Rule
+from control_api.sync import RuleSyncService
 
 
 class FakeClient:

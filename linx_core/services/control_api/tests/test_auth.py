@@ -4,7 +4,7 @@ import jwt
 import pytest
 from fastapi import HTTPException
 
-from controle_api.auth import require_access_token
+from control_api.auth import require_access_token
 
 
 def _request(token: str):

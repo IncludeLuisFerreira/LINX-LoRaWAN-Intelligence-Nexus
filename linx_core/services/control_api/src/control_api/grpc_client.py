@@ -7,8 +7,8 @@ from linx_shared.models.application_instance import ApplicationInstance
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from controle_api.config import settings
-from controle_api.models import Rule
+from control_api.config import settings
+from control_api.models import Rule
 
 logger = logging.getLogger(__name__)
 

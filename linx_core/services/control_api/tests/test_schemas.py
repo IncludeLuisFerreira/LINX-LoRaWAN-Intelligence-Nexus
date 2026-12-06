@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from controle_api.schemas import RuleCreate
+from control_api.schemas import RuleCreate
 
 
 def test_rule_create_accepts_valid_payload():

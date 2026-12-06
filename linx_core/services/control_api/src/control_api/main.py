@@ -11,10 +11,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from controle_api.auth import require_access_token
-from controle_api.config import settings
-from controle_api.dependencies import get_rule_sync_service
-from controle_api.routes.rules import router as rules_router
+from control_api.auth import require_access_token
+from control_api.config import settings
+from control_api.dependencies import get_rule_sync_service
+from control_api.routes.rules import router as rules_router
 
 
 @asynccontextmanager
@@ -33,7 +33,7 @@ async def lifespan(_app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    configure_logging("controle-api", fallback_to_text=True)
+    configure_logging("control-api", fallback_to_text=True)
     expose_docs = settings.environment != "production"
     application = FastAPI(
         title="LINX Control Plane API",

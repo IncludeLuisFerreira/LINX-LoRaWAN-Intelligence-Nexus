@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from controle_api.sync import RuleSyncService
+from control_api.sync import RuleSyncService
 
 
 @lru_cache

@@ -46,7 +46,7 @@ def _ensure_schema() -> None:
     from linx_shared.db.base import engine
     from linx_shared.db.base_class import Base
 
-    import controle_api.models  # noqa: F401
+    import control_api.models  # noqa: F401
 
     Base.metadata.create_all(engine)
 
@@ -56,7 +56,7 @@ def db_session() -> Generator[object, None, None]:
     from linx_shared.db.base import engine, get_db
     from sqlalchemy.orm import Session
 
-    from controle_api.main import app
+    from control_api.main import app
 
     connection = engine.connect()
     transaction = connection.begin()

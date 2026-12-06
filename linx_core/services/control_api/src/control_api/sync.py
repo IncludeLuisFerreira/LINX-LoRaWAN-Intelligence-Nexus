@@ -7,9 +7,9 @@ from linx_shared.db.base import SessionLocal
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from controle_api.config import settings
-from controle_api.grpc_client import RuleSyncClient
-from controle_api.models import Rule
+from control_api.config import settings
+from control_api.grpc_client import RuleSyncClient
+from control_api.models import Rule
 
 logger = logging.getLogger(__name__)
 

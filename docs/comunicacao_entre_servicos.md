@@ -20,7 +20,7 @@ Quatro protocolos sustentam a comunicação:
 | Protocolo     | Uso                                                                               |
 | :------------ | :-------------------------------------------------------------------------------- |
 | **gRPC**      | Contratos binários `AgentBridge` (config do tenant) e `DockerProvisioner` (provisionamento Docker). |
-| **HTTP/REST** | API do plano de controle (gateway → `identity_api`/`controle_api`) e leitura de telemetria (`GET /telemetry`). |
+| **HTTP/REST** | API do plano de controle (gateway → `identity_api`/`control_api`) e leitura de telemetria (`GET /telemetry`). |
 | **MQTT**      | Ingestão de uplinks LoRaWAN publicados pelo ChirpStack (ChirpStack → `routing`).  |
 | **AMQP**      | Ingestão de telemetria normalizada: exchange `topic` `linx.telemetry` do RabbitMQ → `telemetry_consumer`. |
 | **WebSocket** | Leitura em tempo real de telemetria (`WS /ws/telemetry/{app_id}`).                |
@@ -29,9 +29,9 @@ Quatro protocolos sustentam a comunicação:
 
 | Serviço (Compose) | Tecnologia            | Porta           | Papel                                                                              |
 | :---------------- | :-------------------- | :-------------- | :--------------------------------------------------------------------------------- |
-| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `controle_api`; resto → `identity_api`. |
+| `gateway`         | nginx                 | `8000` (host)   | Borda HTTP: `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `control_api`; resto → `identity_api`. |
 | `identity_api`    | FastAPI (REST)        | `8000` (interna) | API do plano de controle: auth/JWT e CRUD de tenants/aplicações. Acessível pelo gateway. |
-| `controle_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle novo: `POST /api/v1/rules` e replicação gRPC `SyncRule`. |
+| `control_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle novo: `POST /api/v1/rules` e replicação gRPC `SyncRule`. |
 | `agent_bridge`    | gRPC (`grpcio`)       | `50051`         | **Servidor** do contrato `AgentBridge` — responde `GetAppConfig`.                   |
 | `docker_provisioner` | gRPC (`grpcio`)    | `50052` (interna) | **Servidor** do contrato `DockerProvisioner` — cria/reaproveita containers por aplicação. Único com acesso ao socket Docker. |
 | `client_agent`    | FastAPI               | `8001`          | Agente por tenant: cliente gRPC (`GetAppConfig`) e `GET /health`.                  |
@@ -42,7 +42,7 @@ Quatro protocolos sustentam a comunicação:
 | `timescaledb`     | TimescaleDB (pg14)    | `5432` (interna) | Série temporal isolada do tenant (hypertable `telemetry`).                          |
 
 > O `gateway` é o único serviço do plano de controle com mapeamento no host
-> (`ports: "8000:8000"`). `identity_api`, `controle_api` e
+> (`ports: "8000:8000"`). `identity_api`, `control_api` e
 > `telemetry_consumer` escutam em `8000` **apenas dentro das redes do Compose**
 > (sem `ports:`). Portanto, de fora do host, `localhost:8000` é o gateway; a
 > URL externa `/api/v1/...` não muda.
@@ -95,8 +95,8 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 | `telemetry_consumer`            | `timescaledb`                    | PostgreSQL (`asyncpg`)| `5432`  | `INSERT` idempotente e `SELECT` na hypertable `telemetry` | por evento / leitura |
 | `agent_bridge` / `identity_api` | `db`                             | PostgreSQL            | `5432`  | Ler/escrever o plano de controle                       | contínuo      |
 | Clientes na rede do Compose     | `telemetry_consumer`             | HTTP/REST + WebSocket | `8000` (interna) | Histórico (`GET /telemetry`) e stream (`WS /ws/telemetry/{app_id}`) | sob demanda / contínuo |
-| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `controle_api`; resto → `identity_api` | sob demanda   |
-| `controle_api`                  | tenant (agent gRPC)              | gRPC                  | configurável | `SyncRule` (emissor; receptor é a issue #98)            | ao criar regra / retry |
+| Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` → `identity_api`; `/api/v1/rules` → `control_api`; resto → `identity_api` | sob demanda   |
+| `control_api`                  | tenant (agent gRPC)              | gRPC                  | configurável | `SyncRule` (emissor; receptor é a issue #98)            | ao criar regra / retry |
 
 > **Direção do gRPC:** o contrato é único (`AgentBridge`), mas cada lado hospeda o RPC
 > que lhe cabe. O **SaaS** hospeda `GetAppConfig` (em `agent_bridge`) e o `client_agent`
@@ -127,7 +127,7 @@ o Client Agent consome esse pacote via path dependency (#215).
 | :---------------- | :--------------- | :---------- | :------------------------- | :---------------------------------- |
 | `GetAppConfig`    | `AppId`          | `AppConfig` | Cliente → SaaS             | **Implementado e em uso**           |
 | `IngestTelemetry` | `TelemetryEvent` | `Ack`       | SaaS → Cliente             | Não implementado                    |
-| `SyncRule`        | `Rule`           | `Ack`       | SaaS → Cliente             | Emissor no `controle_api` (#90); receptor no tenant (#98) |
+| `SyncRule`        | `Rule`           | `Ack`       | SaaS → Cliente             | Emissor no `control_api` (#90); receptor no tenant (#98) |
 | `ReportViolation` | `Violation`      | `Ack`       | Cliente → SaaS             | Placeholder (retorna `ok=false`)    |
 
 ### 3.2 Mensagens do fluxo de configuração

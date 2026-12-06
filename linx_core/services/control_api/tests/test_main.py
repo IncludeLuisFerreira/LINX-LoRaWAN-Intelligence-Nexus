@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from controle_api.main import app
+from control_api.main import app
 
 
 def test_openapi_lists_rules_route(db_session):

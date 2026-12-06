@@ -8,8 +8,8 @@ from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.tenant import Tenant
 
-from controle_api.config import settings
-from controle_api.grpc_client import (
+from control_api.config import settings
+from control_api.grpc_client import (
     RuleSyncClient,
     RuleSyncError,
     TenantAgentTargetResolver,

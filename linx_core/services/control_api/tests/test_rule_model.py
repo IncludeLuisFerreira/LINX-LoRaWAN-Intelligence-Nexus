@@ -3,7 +3,7 @@ from uuid import uuid4
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 
-from controle_api.models import Rule
+from control_api.models import Rule
 
 
 def test_rule_defaults(db_session):

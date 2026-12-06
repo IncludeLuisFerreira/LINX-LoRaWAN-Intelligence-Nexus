@@ -78,14 +78,14 @@ services:
       retries: 3
       start_period: 20s
 
-  controle_api:
+  control_api:
     build:
       context: .
-      dockerfile: services/controle_api/Dockerfile
+      dockerfile: services/control_api/Dockerfile
     restart: unless-stopped
     env_file:
       - .env
-      - controle_api.env
+      - control_api.env
     environment:
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
       - TENANT_AGENT_GRPC_TARGET=${TENANT_AGENT_GRPC_TARGET:-}
@@ -129,7 +129,7 @@ services:
     depends_on:
       identity_api:
         condition: service_healthy
-      controle_api:
+      control_api:
         condition: service_healthy
     networks:
       - default

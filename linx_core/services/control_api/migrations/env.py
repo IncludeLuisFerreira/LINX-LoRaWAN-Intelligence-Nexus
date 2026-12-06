@@ -10,7 +10,8 @@ from linx_shared.db.migration_lock import (
 )
 from sqlalchemy import engine_from_config, pool
 
-import controle_api.models  # noqa: F401
+import control_api.models  # noqa: F401
+from control_api.alembic_support import ensure_version_table
 
 config = context.config
 
@@ -18,7 +19,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
-VERSION_TABLE = "alembic_version_controle_api"
+VERSION_TABLE = "alembic_version_control_api"
 
 config.set_main_option("sqlalchemy.url", settings.database_url)
 
@@ -47,6 +48,7 @@ def run_migrations_online() -> None:
     with connectable.connect() as lock_connection:
         acquire_migration_lock(lock_connection)
         try:
+            ensure_version_table(lock_connection)
             with connectable.connect() as connection:
                 context.configure(
                     connection=connection,

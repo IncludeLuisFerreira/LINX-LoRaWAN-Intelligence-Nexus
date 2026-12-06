@@ -7,11 +7,11 @@ from linx_shared.models.application import Application
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from controle_api.auth import require_access_token
-from controle_api.dependencies import get_rule_sync_service
-from controle_api.models import Rule
-from controle_api.schemas import RuleCreate, RuleResponse
-from controle_api.sync import RuleSyncService
+from control_api.auth import require_access_token
+from control_api.dependencies import get_rule_sync_service
+from control_api.models import Rule
+from control_api.schemas import RuleCreate, RuleResponse
+from control_api.sync import RuleSyncService
 
 router = APIRouter(prefix="/api/v1/rules", tags=["Rule"])
 logger = logging.getLogger(__name__)

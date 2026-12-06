@@ -7,7 +7,7 @@ from fastapi.security import (
 )
 from linx_shared.auth import InvalidAccessToken, decode_access_token
 
-from controle_api.config import settings
+from control_api.config import settings
 
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
 bearer_scheme = HTTPBearer(auto_error=False)

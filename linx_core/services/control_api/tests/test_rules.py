@@ -5,11 +5,11 @@ from fastapi.testclient import TestClient
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 
-from controle_api.dependencies import get_rule_sync_service
-from controle_api.grpc_client import RuleSyncError
-from controle_api.main import app
-from controle_api.models import Rule
-from controle_api.sync import RuleSyncService
+from control_api.dependencies import get_rule_sync_service
+from control_api.grpc_client import RuleSyncError
+from control_api.main import app
+from control_api.models import Rule
+from control_api.sync import RuleSyncService
 
 
 class FakeSyncClient:
