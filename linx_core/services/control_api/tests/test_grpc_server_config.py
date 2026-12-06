@@ -177,3 +177,71 @@ def test_lifespan_starts_grpc_server(monkeypatch):
     _run_lifespan(app)
 
     assert bound == ["127.0.0.1:50051"]
+
+
+def test_lifespan_fails_when_grpc_port_taken(monkeypatch):
+    """Bind falhado (porta ocupada) não deve iniciar "silenciosamente"."""
+    import asyncio
+    import socket
+
+    from control_api.config import settings
+    from control_api.main import app
+
+    occupant = socket.socket()
+    occupant.bind(("127.0.0.1", 51515))
+    occupant.listen(1)
+
+    monkeypatch.setattr(settings, "grpc_enabled", True)
+    monkeypatch.setattr(settings, "agent_report_token", "a" * 32)
+    monkeypatch.setattr(settings, "grpc_host", "127.0.0.1")
+    monkeypatch.setattr(settings, "grpc_port", 51515)
+
+    async def run() -> None:
+        async with app.router.lifespan_context(app):
+            pass
+
+    try:
+        with pytest.raises(RuntimeError):
+            asyncio.run(run())
+    finally:
+        occupant.close()
+
+
+def test_servicer_accepts_token_with_surrounding_whitespace(monkeypatch):
+    """Token com espaços/quebra no env passa no startup e no RPC."""
+    from linx_shared.db.base import SessionLocal
+
+    from control_api.config import settings
+
+    monkeypatch.setattr(settings, "agent_report_token", "  " + "a" * 32 + "\n")
+    servicer = ControlAgentServicer(session_factory=SessionLocal)
+
+    class FakeContext:
+        def __init__(self):
+            self.aborted = False
+
+        def abort(self, code, detail):
+            self.aborted = True
+            raise _FakeAbort()
+
+        def invocation_metadata(self):
+            return [("authorization", f"Bearer {'a' * 32}")]
+
+    context = FakeContext()
+    ack = servicer.ReportViolation(
+        type(
+            "R",
+            (),
+            {
+                "rule_id": "x",
+                "dev_eui": "y",
+                "message": "z",
+                "violation_id": "w",
+            },
+        )(),
+        context,
+    )
+
+    # Não foi UNAUTHENTICATED (falhou depois, no UUID inválido).
+    assert not context.aborted
+    assert ack.ok is False

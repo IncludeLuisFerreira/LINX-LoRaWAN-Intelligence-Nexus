@@ -15,7 +15,7 @@ from uuid import UUID
 import grpc
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from control_api.config import ControleSettings, settings
 from control_api.models import Alert, Rule
@@ -142,7 +142,7 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
 
     def __init__(self, session_factory) -> None:
         self._session_factory = session_factory
-        self._expected_token = settings.agent_report_token
+        self._expected_token = (settings.agent_report_token or "").strip()
 
     def _unimplemented(self, context) -> None:
         context.abort(grpc.StatusCode.UNIMPLEMENTED, UNIMPLEMENTED_DETAILS)
@@ -190,6 +190,10 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
                     )
                 )
                 session.commit()
+        except IntegrityError:
+            # Race de retry: outro worker persistiu o mesmo violation_id entre
+            # o check e o commit. Trata como deduplicação (idempotência).
+            return linx_agent_pb2.Ack(ok=True)
         except SQLAlchemyError:
             logger.exception("Falha de banco ao persistir violação.")
             context.abort(

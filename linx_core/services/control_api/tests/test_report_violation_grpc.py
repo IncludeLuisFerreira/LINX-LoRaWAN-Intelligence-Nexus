@@ -251,3 +251,37 @@ def test_database_error_is_unavailable(grpc_target, monkeypatch):
 
     assert excinfo.value.code() == grpc.StatusCode.UNAVAILABLE
     assert "boom" not in str(excinfo.value)
+
+
+def test_integrity_error_on_commit_is_treated_as_dedup(db_session):
+    """Race de retry: dois servicers passam o check e o segundo commit falha
+    com IntegrityError — deve retornar Ack(ok=True), não UNAVAILABLE."""
+    from sqlalchemy.exc import IntegrityError
+
+    rule = _make_rule(db_session)
+    violation = _violation(rule, message="x")
+
+    class _FakeAbort(Exception):
+        pass
+
+    class FakeContext:
+        def abort(self, code, detail):
+            self.code = code
+            raise _FakeAbort()
+
+        def invocation_metadata(self):
+            return _metadata()
+
+    servicer = ControlAgentServicer(session_factory=lambda: db_session)
+    servicer._expected_token = VALID_TOKEN
+    original_commit = db_session.commit
+
+    def broken_commit():
+        raise IntegrityError("dup", None, None)
+
+    db_session.commit = broken_commit
+
+    ack = servicer.ReportViolation(violation, FakeContext())
+
+    db_session.commit = original_commit
+    assert ack.ok is True

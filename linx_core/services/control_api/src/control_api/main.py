@@ -60,9 +60,14 @@ async def lifespan(_app: FastAPI):
                 settings.grpc_cert_chain_path,
                 settings.grpc_private_key_path,
             )
-            grpc_server.add_secure_port(bind, credentials)
+            bound = grpc_server.add_secure_port(bind, credentials)
         else:
-            grpc_server.add_insecure_port(bind)
+            bound = grpc_server.add_insecure_port(bind)
+        if bound == 0:
+            raise RuntimeError(
+                f"Não foi possível fazer bind do servidor gRPC em {bind}; "
+                "a porta está ocupada ou indisponível."
+            )
         grpc_server.start()
     try:
         yield
