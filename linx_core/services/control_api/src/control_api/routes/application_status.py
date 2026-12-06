@@ -5,15 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
-from linx_shared.models.user import User
 from linx_shared.schemas.application import (
     ApplicationStatusResponse,
     ApplicationStatusValue,
 )
 from sqlalchemy.orm import Session
 
-from identity_api.authorization import ensure_tenant_access
-from identity_api.security import get_current_principal
+from control_api.auth import get_current_principal
+from control_api.authorization import ensure_tenant_access
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Application"])
 
@@ -32,7 +31,7 @@ def get_application_status(
     tenant_id: UUID,
     application_id: UUID,
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict | None = Depends(get_current_principal),
 ):
     """Retorna o status do container da aplicação, escopado pelo tenant.
 
@@ -45,7 +44,7 @@ def get_application_status(
     tenant retorna 404 (nunca 403), para não revelar a existência de
     aplicações de outros tenants.
     """
-    ensure_tenant_access(db, principal, tenant_id)
+    ensure_tenant_access(principal, tenant_id)
 
     application = db.get(Application, application_id)
     if application is None or application.tenant_id != tenant_id:

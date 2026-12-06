@@ -3,7 +3,15 @@ from datetime import datetime
 from typing import Literal
 
 from linx_shared.core.uuid4 import UUID4
+from linx_shared.jobs.constants import JobStatus
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class JobAcceptedResponse(BaseModel):
+    job_id: UUID4
+    application_id: UUID4
+    status: JobStatus
+    created_at: datetime
 
 
 class RuleCreate(BaseModel):

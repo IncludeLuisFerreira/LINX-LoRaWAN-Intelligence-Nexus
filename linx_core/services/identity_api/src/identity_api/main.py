@@ -18,10 +18,6 @@ from identity_api.config import settings as identity_settings
 from identity_api.dependencies import close_chirpstack_client
 from identity_api.rate_limit import IdentityRateLimitMiddleware, limiter
 from identity_api.redis_client import close_redis
-from identity_api.routes.application import router as application_router
-from identity_api.routes.application_status import (
-    router as application_status_router,
-)
 from identity_api.routes.auth import router as auth_router
 from identity_api.routes.cognito_auth import (
     exchange_router as cognito_exchange_router,
@@ -116,8 +112,6 @@ def create_app() -> FastAPI:
     application.include_router(cognito_exchange_router)
     application.include_router(tenant_router, dependencies=auth)
     application.include_router(membership_router, dependencies=admin)
-    application.include_router(application_router, dependencies=auth)
-    application.include_router(application_status_router, dependencies=auth)
     application.include_router(jobs_router, dependencies=auth)
     application.include_router(user_router, dependencies=admin)
     application.include_router(invite_router, dependencies=admin)

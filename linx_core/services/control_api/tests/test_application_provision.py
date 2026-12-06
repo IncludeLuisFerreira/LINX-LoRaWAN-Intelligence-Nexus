@@ -10,12 +10,12 @@ from linx_shared.models.job_outbox import JobOutbox
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from identity_api.dependencies import get_chirpstack_client
-from identity_api.main import app
-from tests.auth import AUTH
+from control_api.dependencies import get_chirpstack_client
+from control_api.main import app
 from tests.fakes import FakeChirpStackClient
 
-client = TestClient(app, headers=AUTH)
+SERVICE_TOKEN = "test-service-token-0123456789abcdef"
+client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
 
 
 @pytest.fixture(autouse=True)
@@ -36,13 +36,26 @@ def chirpstack() -> Generator[FakeChirpStackClient, None, None]:
     app.dependency_overrides.pop(get_chirpstack_client, None)
 
 
+_test_db = None
+
+
+@pytest.fixture(autouse=True)
+def _db_context(db_session):
+    global _test_db
+    _test_db = db_session
+    yield
+    _test_db = None
+
+
 def _create_tenant(name: str = "Tenant Provision") -> str:
-    response = client.post(
-        "/api/v1/tenant/",
-        json={"name": name, "description": "Descrição do teste"},
-    )
-    assert response.status_code == 201
-    return response.json()["id"]
+    from linx_shared.models.tenant import Tenant
+
+    assert _test_db is not None
+    tenant = Tenant(name=name, description="")
+    _test_db.add(tenant)
+    _test_db.commit()
+    _test_db.refresh(tenant)
+    return str(tenant.id)
 
 
 def _create_application(tenant_id: str, name: str = "App Provision") -> str:
@@ -56,10 +69,6 @@ def _create_application(tenant_id: str, name: str = "App Provision") -> str:
 
 def _provision_url(tenant_id: str, app_id: str) -> str:
     return f"/api/v1/tenant/{tenant_id}/applications/{app_id}/provision"
-
-
-def _job_url(tenant_id: str, job_id: str) -> str:
-    return f"/api/v1/tenant/{tenant_id}/jobs/{job_id}"
 
 
 def test_create_application_enqueues_provisioning_job(db_session):
@@ -113,7 +122,7 @@ def test_auto_provisioning_job_is_reused_by_provision_endpoint(db_session):
 def test_create_application_rolls_back_all_rows_when_enqueue_fails(
     db_session, monkeypatch
 ):
-    from identity_api.routes import application as application_routes
+    from control_api.routes import application as application_routes
 
     original = application_routes.create_provisioning_job
 
@@ -243,34 +252,8 @@ def test_provision_requires_service_token():
     assert response.status_code == 401
 
 
-def test_job_status_route_returns_pending_job():
-    tenant_id = _create_tenant()
-    app_id = _create_application(tenant_id)
-
-    provision = client.post(_provision_url(tenant_id, app_id))
-    job_id = provision.json()["job_id"]
-
-    response = client.get(_job_url(tenant_id, job_id))
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["job_id"] == job_id
-    assert body["status"] == "pending"
-    assert body["type"] == "provisioning.application"
-    assert body["subject_id"] == app_id
-
-
-def test_job_status_route_unknown_job_returns_404():
-    tenant_id = _create_tenant()
-
-    response = client.get(_job_url(tenant_id, str(uuid4())))
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Job not found!"}
-
-
 def test_provision_uses_configured_max_attempts(db_session, monkeypatch):
-    from identity_api.config import settings
+    from control_api.config import settings
 
     monkeypatch.setattr(settings, "job_max_attempts", 7)
     tenant_id = _create_tenant()
