@@ -1,4 +1,6 @@
 import logging
+from typing import Any
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -23,14 +25,33 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from identity_api.authorization import ensure_tenant_access
-from identity_api.chirpstack_client import ChirpStackClient
-from identity_api.dependencies import get_chirpstack_client
-from identity_api.security import get_current_principal
+from control_api.auth import AUTH_HEADERS, get_current_principal
+from control_api.authorization import ensure_tenant_access
+from control_api.chirpstack import ChirpStackClient
+from control_api.dependencies import get_chirpstack_client
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant"])
 
 logger = logging.getLogger(__name__)
+
+
+def _unauthorized() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers=AUTH_HEADERS,
+    )
+
+
+def _subject_id(principal: dict[str, Any] | None) -> UUID | None:
+    """Extrai o ``sub`` do JWT; ``None`` para token de serviço."""
+    if principal is None:
+        return None
+    raw_sub = principal.get("sub")
+    try:
+        return UUID(str(raw_sub))
+    except (TypeError, ValueError) as exc:
+        raise _unauthorized() from exc
 
 
 def _delete_tenant_best_effort(
@@ -44,11 +65,10 @@ def _delete_tenant_best_effort(
         )
 
 
-# --- Dependência Reutilizável ---
 def get_tenant_or_404(
     tenant_id: UUID4,
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict[str, Any] | None = Depends(get_current_principal),
 ) -> Tenant:
     """Busca um tenant e valida o acesso de leitura do principal."""
     tenant = db.get(Tenant, tenant_id)
@@ -56,7 +76,7 @@ def get_tenant_or_404(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found!"
         )
-    ensure_tenant_access(db, principal, tenant.id)
+    ensure_tenant_access(principal, tenant.id)
     return tenant
 
 
@@ -69,8 +89,12 @@ def create_tenant(
     response: Response,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict[str, Any] | None = Depends(get_current_principal),
 ):
+    # Valida o ``sub`` antes de criar no ChirpStack para não deixar tenant
+    # órfão no serviço externo se o token for inválido.
+    user_id = _subject_id(principal) if principal is not None else None
+
     try:
         chirpstack_tenant_id = chirpstack.create_tenant(
             payload.name, payload.description
@@ -98,16 +122,17 @@ def create_tenant(
         description=payload.description,
     )
     db.add(new_tenant)
-    if isinstance(principal, User):
+    if principal is not None:
         # Quem cria o tenant via JWT passa a ser admin dele na mesma
         # transação; chamadas com token de serviço não têm usuário associado.
-        db.add(
-            TenantUser(
-                tenant_id=new_tenant.id,
-                user_id=principal.id,
-                is_admin=True,
+        if user_id is not None and db.get(User, user_id) is not None:
+            db.add(
+                TenantUser(
+                    tenant_id=new_tenant.id,
+                    user_id=user_id,
+                    is_admin=True,
+                )
             )
-        )
     try:
         db.commit()
     except SQLAlchemyError:
@@ -132,15 +157,16 @@ def list_tenants(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict[str, Any] | None = Depends(get_current_principal),
 ):
     query = select(Tenant).order_by(Tenant.created_at, Tenant.id)
-    if isinstance(principal, User) and not principal.is_admin:
+    if principal is not None and principal.get("is_admin") is not True:
         # Não-admin só enxerga tenants em que possui vínculo; admin global e
         # token de serviço continuam vendo todos.
+        user_id = _subject_id(principal)
         query = query.join(
             TenantUser, TenantUser.tenant_id == Tenant.id
-        ).where(TenantUser.user_id == principal.id)
+        ).where(TenantUser.user_id == user_id)
     tenants = db.scalars(query.offset(skip).limit(limit)).all()
     return tenants
 
@@ -164,9 +190,9 @@ def update_tenant(
     tenant: Tenant = Depends(get_tenant_or_404),
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict[str, Any] | None = Depends(get_current_principal),
 ):
-    ensure_tenant_access(db, principal, tenant.id, write=True)
+    ensure_tenant_access(principal, tenant.id, write=True)
     update_data = payload.model_dump(exclude_unset=True)
     name = update_data.get("name", tenant.name)
     description = update_data.get("description", tenant.description)
@@ -192,9 +218,9 @@ def delete_tenant(
     tenant: Tenant = Depends(get_tenant_or_404),
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
-    principal: User | None = Depends(get_current_principal),
+    principal: dict[str, Any] | None = Depends(get_current_principal),
 ):
-    ensure_tenant_access(db, principal, tenant.id, write=True)
+    ensure_tenant_access(principal, tenant.id, write=True)
     try:
         chirpstack.delete_tenant(str(tenant.id))
     except ExternalServiceError as exc:

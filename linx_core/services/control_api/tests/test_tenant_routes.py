@@ -7,48 +7,34 @@ import pytest
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from linx_shared.core.exceptions import ExternalServiceError
-from linx_shared.db.base import engine, get_db
 from linx_shared.schemas.tenant import TenantCreate
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
-from identity_api.dependencies import get_chirpstack_client
-from identity_api.main import app
-from identity_api.routes.tenant import create_tenant
-from tests.auth import AUTH
+from control_api.dependencies import get_chirpstack_client
+from control_api.main import app
+from control_api.routes.tenant import create_tenant
 from tests.fakes import FakeChirpStackClient
 
-client = TestClient(app, headers=AUTH)
+SERVICE_TOKEN = "test-service-token-0123456789abcdef"
+client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
 
 
 @pytest.fixture(autouse=True)
 def chirpstack() -> Generator[FakeChirpStackClient, None, None]:
-    """Isola cada teste em uma transação revertida e mocka o ChirpStack."""
-    connection = engine.connect()
-    transaction = connection.begin()
-
-    def override_get_db() -> Generator[Session, None, None]:
-        session = Session(
-            bind=connection,
-            join_transaction_mode="create_savepoint",
-        )
-        try:
-            yield session
-        finally:
-            session.close()
-
+    """Mocka o ChirpStack; o banco vem do db_session do conftest."""
     fake = FakeChirpStackClient()
 
     def override_chirpstack() -> FakeChirpStackClient:
         return fake
 
-    app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_chirpstack_client] = override_chirpstack
     yield fake
-    app.dependency_overrides.pop(get_db, None)
     app.dependency_overrides.pop(get_chirpstack_client, None)
-    transaction.rollback()
-    connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _db_context(db_session):
+    yield
 
 
 def test_create_tenant_returns_created_with_full_body():
@@ -304,6 +290,9 @@ def test_delete_tenant_chirpstack_failure_returns_502(chirpstack):
 
 def test_create_tenant_persist_failure_compensates_in_chirpstack(chirpstack):
     class _StubDb:
+        def get(self, *args) -> None:
+            return None
+
         def add(self, obj) -> None:
             return None
 

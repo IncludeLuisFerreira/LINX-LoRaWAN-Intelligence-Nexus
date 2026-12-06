@@ -84,3 +84,21 @@ def get_current_principal(
         return None
 
     raise _unauthorized()
+
+
+def require_admin(
+    principal: dict[str, Any] | None = Depends(get_current_principal),
+) -> dict[str, Any] | None:
+    """Exige admin global para JWT de usuário; token de serviço passa.
+
+    O control_api não consulta a tabela de usuários: a decisão usa apenas a
+    claim ``is_admin`` emitida pelo identity_api.
+    """
+    if principal is None:
+        return None
+    if principal.get("is_admin") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required",
+        )
+    return principal

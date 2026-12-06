@@ -44,3 +44,26 @@ def test_applications_path_rejects_non_v4_tenant(value: UUID) -> None:
 
     assert response.status_code == 422
     assert "version 4" in response.text.lower()
+
+
+@pytest.mark.parametrize("value", NON_V4)
+def test_tenant_path_rejects_non_v4_tenant(value: UUID) -> None:
+    response = client.get(f"/api/v1/tenant/{value}")
+
+    assert response.status_code == 422
+    assert "version 4" in response.text.lower()
+
+
+@pytest.mark.parametrize("value", ["not-a-uuid", "3f3b3", "12345"])
+def test_tenant_path_rejects_invalid_uuid(value: str) -> None:
+    response = client.get(f"/api/v1/tenant/{value}")
+
+    assert response.status_code == 422
+    assert "uuid" in response.text.lower()
+
+
+def test_valid_v4_tenant_id_reaches_handler(db_session) -> None:
+    response = client.get(f"/api/v1/tenant/{uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Tenant not found!"}

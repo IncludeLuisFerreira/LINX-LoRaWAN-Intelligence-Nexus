@@ -4,13 +4,18 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from linx_shared.core.uuid4 import UUID4
+from linx_shared.db.base import get_db
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.user import User
 from linx_shared.schemas.user import InviteCreate, InviteResponse
 from redis import Redis
 from redis.exceptions import RedisError
+from sqlalchemy.orm import Session
 
+from identity_api.authorization import ensure_tenant_access
 from identity_api.redis_client import get_redis
-from identity_api.routes.tenant import get_tenant_or_404
+from identity_api.security import get_current_principal
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +23,25 @@ router = APIRouter(prefix="/api/v1/tenant", tags=["Invites"])
 
 INVITE_TOKEN_TTL = timedelta(hours=48)
 INVITE_TOKEN_TTL_SECONDS = int(INVITE_TOKEN_TTL.total_seconds())
+
+
+def get_tenant_or_404(
+    tenant_id: UUID4,
+    db: Session = Depends(get_db),
+    principal: User | None = Depends(get_current_principal),
+) -> Tenant:
+    """Busca o tenant do convite e valida o acesso de leitura.
+
+    O lookup vive aqui porque, após a Fase E do #334, o CRUD de tenant
+    pertence ao control_api; o identity_api mantém apenas o convite.
+    """
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found!"
+        )
+    ensure_tenant_access(db, principal, tenant.id)
+    return tenant
 
 
 @router.post(

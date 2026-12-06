@@ -68,3 +68,25 @@ def test_service_token_startup_rejects_short(monkeypatch):
 def test_service_token_startup_accepts_valid(monkeypatch):
     monkeypatch.setattr(settings, "service_token", "a" * 32)
     ensure_service_token_configured()
+
+
+def test_require_admin_allows_service_token():
+    from control_api.auth import require_admin
+
+    assert require_admin(None) is None
+
+
+def test_require_admin_allows_global_admin_claim():
+    from control_api.auth import require_admin
+
+    claims = {"sub": "user-1", "is_admin": True}
+    assert require_admin(claims) == claims
+
+
+def test_require_admin_rejects_non_admin_claim():
+    from control_api.auth import require_admin
+
+    with pytest.raises(HTTPException) as exc:
+        require_admin({"sub": "user-1", "is_admin": False})
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "Admin privileges required"

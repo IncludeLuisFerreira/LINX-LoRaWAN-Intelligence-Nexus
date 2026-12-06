@@ -24,12 +24,9 @@ from identity_api.routes.cognito_auth import (
 )
 from identity_api.routes.cognito_auth import router as cognito_auth_router
 from identity_api.routes.invite import router as invite_router
-from identity_api.routes.membership import router as membership_router
-from identity_api.routes.tenant import router as tenant_router
 from identity_api.routes.user import router as user_router
 from identity_api.security import (
     ensure_service_token_configured,
-    get_current_principal,
     require_admin,
 )
 
@@ -82,7 +79,6 @@ def create_app() -> FastAPI:
             allow_headers=["Authorization", "Content-Type", "Accept"],
         )
 
-    auth = [Depends(get_current_principal)]
     admin = [Depends(require_admin)]
 
     @application.get("/health")
@@ -109,8 +105,6 @@ def create_app() -> FastAPI:
     # pelo cookie de sessão próprio.
     application.include_router(cognito_auth_router)
     application.include_router(cognito_exchange_router)
-    application.include_router(tenant_router, dependencies=auth)
-    application.include_router(membership_router, dependencies=admin)
     application.include_router(user_router, dependencies=admin)
     application.include_router(invite_router, dependencies=admin)
 

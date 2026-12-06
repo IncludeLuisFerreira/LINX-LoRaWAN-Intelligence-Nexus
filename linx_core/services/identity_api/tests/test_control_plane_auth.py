@@ -25,7 +25,6 @@ from tests.auth import AUTH
 client = TestClient(app)
 auth_client = TestClient(app, headers=AUTH)
 
-TENANT_URL = "/api/v1/tenant"
 USER_URL = "/api/v1/user"
 LOGIN_URL = "/api/v1/auth/login"
 WS_TICKET_URL = "/api/v1/auth/ws-ticket"
@@ -107,15 +106,16 @@ def _access_token(
 
 def test_access_token_authenticates_protected_route():
     user = _create_user(email="auth-route@example.com")
+    _promote(user["id"])
     token = _login(user["email"])
 
-    response = client.get(TENANT_URL, headers=_auth_header(token))
+    response = client.get(USER_URL, headers=_auth_header(token))
 
     assert response.status_code == 200
 
 
 def test_service_token_still_authenticates_protected_route():
-    response = auth_client.get(TENANT_URL)
+    response = auth_client.get(USER_URL)
 
     assert response.status_code == 200
 
@@ -134,7 +134,7 @@ def test_user_jwt_takes_precedence_over_service_token():
 def test_non_control_plane_service_token_returns_401():
     # Token de tenant/telemetria não é aceito pelo plano de controle.
     response = client.get(
-        TENANT_URL,
+        USER_URL,
         headers={"X-Service-Token": "tenant-token-0123456789abcdef"},
     )
 
@@ -142,7 +142,7 @@ def test_non_control_plane_service_token_returns_401():
 
 
 def test_missing_credentials_returns_401():
-    response = client.get(TENANT_URL)
+    response = client.get(USER_URL)
 
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
@@ -177,7 +177,7 @@ def test_refresh_token_is_rejected_as_bearer():
     assert login_response.status_code == 200
     refresh = login_response.cookies["refresh_token"]
 
-    response = client.get(TENANT_URL, headers=_auth_header(refresh))
+    response = client.get(USER_URL, headers=_auth_header(refresh))
 
     assert response.status_code == 401
 
@@ -274,13 +274,13 @@ def test_access_token_requires_valid_issuer_audience_and_exp(claims, omit):
     user = _create_user(email=f"claims-{uuid4()}@example.com")
     token = _access_token({"sub": user["id"], **claims}, omit=omit)
 
-    response = client.get(TENANT_URL, headers=_auth_header(token))
+    response = client.get(USER_URL, headers=_auth_header(token))
 
     assert response.status_code == 401
 
 
 def test_invalid_access_token_returns_401():
-    response = client.get(TENANT_URL, headers=_auth_header("not-a-jwt"))
+    response = client.get(USER_URL, headers=_auth_header("not-a-jwt"))
 
     assert response.status_code == 401
 
@@ -295,7 +295,7 @@ def test_expired_access_token_returns_401():
         }
     )
 
-    response = client.get(TENANT_URL, headers=_auth_header(token))
+    response = client.get(USER_URL, headers=_auth_header(token))
 
     assert response.status_code == 401
 
@@ -307,7 +307,7 @@ def test_token_with_wrong_algorithm_returns_401():
         algorithm="HS256",
     )
 
-    response = client.get(TENANT_URL, headers=_auth_header(token))
+    response = client.get(USER_URL, headers=_auth_header(token))
 
     assert response.status_code == 401
 
@@ -325,7 +325,7 @@ def test_token_with_wrong_algorithm_returns_401():
 def test_invalid_access_token_claims_return_401(claims):
     token = _access_token(claims)
 
-    response = client.get(TENANT_URL, headers=_auth_header(token))
+    response = client.get(USER_URL, headers=_auth_header(token))
 
     assert response.status_code == 401
 
@@ -337,6 +337,6 @@ def test_inactive_user_access_token_returns_401():
     deleted = auth_client.delete(f"{USER_URL}/{user['id']}")
     assert deleted.status_code == 204
 
-    response = client.get(TENANT_URL, headers=_auth_header(token))
+    response = client.get(USER_URL, headers=_auth_header(token))
 
     assert response.status_code == 401

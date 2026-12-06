@@ -102,16 +102,12 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 |  `GET`  | `/health`                  | Health check do banco (`200`/`503`).               |
 |  `GET`  | `/docs`                    | Swagger UI.                                        |
 |  `GET`  | `/redoc`                   | ReDoc.                                             |
-| `POST`  | `/api/v1/tenant/`          | Cria um tenant (`201` + `id` UUID v4).             |
-|  `GET`  | `/api/v1/tenant/`          | Lista todos os tenants.                            |
-|  `GET`  | `/api/v1/tenant/{id}`      | Busca um tenant pelo `id` (`404` se não existir).  |
-| `PATCH` | `/api/v1/tenant/{id}`      | Atualiza parcialmente um tenant.                   |
-| `DELETE`| `/api/v1/tenant/{id}`      | Remove um tenant (`204`).                          |
 | `POST`  | `/api/v1/tenant/{tenant_id}/invite`         | Gera convite admin-only (TTL 48h).    |
 
 > **Migração #334:** `device-profile` (Fase A), `/api/v1/devices` (Fase B),
-> applications/status (Fase C) e jobs (Fase D) já foram movidos para o
-> `control_api`. Tenant e invite seguem no `identity_api` até a Fase E.
+> applications/status (Fase C), jobs (Fase D) e tenant/members (Fase E) já
+> foram movidos para o `control_api`. O `identity_api` mantém apenas
+> identidade (auth/JWT/RBAC, users) e o convite.
 
 ### Rate limiting (#79)
 
@@ -154,12 +150,21 @@ o frontend monta o link de convite.
 
 Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
 host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
-`/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` para cá;
-`/api/v1/auth` continua no `identity_api`.
+`/api/v1/tenant` (CRUD e members), `/api/v1/tenant/{id}/applications` e
+`/api/v1/tenant/{id}/jobs` para cá; `/api/v1/auth` e
+`/api/v1/tenant/{id}/invite` continuam no `identity_api`.
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
 | `POST` | `/api/v1/rules` | Persiste a regra no PostgreSQL global e replica ao tenant via gRPC `SyncRule`. |
+| `POST` | `/api/v1/tenant/` | Cria o tenant no ChirpStack e no banco (#334 Fase E). |
+| `GET`  | `/api/v1/tenant` | Lista os tenants visíveis ao principal. |
+| `GET`  | `/api/v1/tenant/{tenant_id}` | Busca um tenant (`404` se não existir). |
+| `PATCH` | `/api/v1/tenant/{tenant_id}` | Atualiza parcialmente o tenant. |
+| `DELETE` | `/api/v1/tenant/{tenant_id}` | Remove o tenant e o apaga no ChirpStack. |
+| `POST` | `/api/v1/tenant/{tenant_id}/members` | Cria/atualiza o vínculo usuário/tenant (admin-only). |
+| `GET` | `/api/v1/tenant/{tenant_id}/members` | Lista os vínculos do tenant (admin-only). |
+| `DELETE` | `/api/v1/tenant/{tenant_id}/members/{user_id}` | Remove o vínculo (admin-only). |
 | `GET`  | `/api/v1/device-profile/` | Lista os device profiles do tenant no ChirpStack (#334 Fase A). |
 | `GET`  | `/api/v1/devices?app_id={id}` | Lista os devices de uma application. |
 | `POST` | `/api/v1/devices` | Cria um device, criptografa o `app_key` e provisiona no ChirpStack (#334 Fase B). |
