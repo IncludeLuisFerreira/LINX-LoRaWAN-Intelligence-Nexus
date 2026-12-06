@@ -89,6 +89,11 @@ def jwt_private_key() -> str:
 
 
 @pytest.fixture
+def jwt_public_key() -> str:
+    return JWT_PUBLIC_KEY
+
+
+@pytest.fixture
 def access_token(jwt_private_key: str) -> str:
     from datetime import datetime, timedelta, timezone
 

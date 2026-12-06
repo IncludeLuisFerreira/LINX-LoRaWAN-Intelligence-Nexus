@@ -38,6 +38,9 @@ class ControleSettings(Settings):
     grpc_cert_chain_path: str = ""
     grpc_private_key_path: str = ""
     agent_report_token: str = Field(default="", repr=False)
+    notifications_api_url: str = ""
+    notifications_service_token: str = Field(default="", repr=False)
+    notifications_timeout_seconds: float = 10.0
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -95,12 +98,18 @@ class ControleSettings(Settings):
         "rule_sync_backoff_seconds",
         "rule_sync_backoff_max_seconds",
         "rule_sync_claim_ttl_seconds",
+        "notifications_timeout_seconds",
     )
     @classmethod
     def _validate_positive_float(cls, value: float) -> float:
         if value <= 0:
             raise ValueError("value must be greater than zero")
         return value
+
+    @field_validator("notifications_api_url")
+    @classmethod
+    def _normalize_notifications_api_url(cls, value: str) -> str:
+        return (value or "").strip().rstrip("/")
 
     @field_validator("rule_sync_max_attempts", "tenant_agent_grpc_port")
     @classmethod
