@@ -158,6 +158,9 @@ def create_device(
         db.commit()
     except IntegrityError:
         db.rollback()
+        # Não compensar o ChirpStack aqui: numa corrida de dev_eui, o registro
+        # vencedor pode pertencer a outra request; deletar removeria o device
+        # correto. A UNIQUE do banco resolve o conflito local.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device already exists!",

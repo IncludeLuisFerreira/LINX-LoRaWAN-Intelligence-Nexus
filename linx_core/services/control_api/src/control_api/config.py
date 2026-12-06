@@ -30,7 +30,6 @@ class ControleSettings(Settings):
     chirpstack_api_token: str = Field(default="", repr=False)
     chirpstack_use_tls: bool = True
     chirpstack_ca_cert: str | None = None
-    encryption_key: str = Field(default="", repr=False)
     app_key_encryption_key: str = Field(default="", repr=False)
     rule_sync_worker_enabled: bool = True
     rule_sync_interval_seconds: float = 30.0
@@ -85,13 +84,8 @@ class ControleSettings(Settings):
 
     @field_validator("app_key_encryption_key", mode="before")
     @classmethod
-    def _validate_app_key_encryption_key(
-        cls, value: object, info: ValidationInfo
-    ) -> str:
+    def _validate_app_key_encryption_key(cls, value: object) -> str:
         raw = value if isinstance(value, str) else ""
-        if not raw.strip():
-            legacy = info.data.get("encryption_key", "")
-            raw = legacy if isinstance(legacy, str) else ""
         normalized = require_secret(APP_KEY_ENCRYPTION_KEY_ENV, raw)
         try:
             load_app_key_encryption_key(normalized)

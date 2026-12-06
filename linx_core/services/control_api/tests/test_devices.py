@@ -785,3 +785,114 @@ def test_member_cannot_list_devices_of_other_tenant(
 
     assert response.status_code == 403
     assert response.json() == {"detail": "Tenant access denied"}
+
+
+def test_member_cannot_create_device_in_other_tenant(
+    chirpstack, jwt_private_key
+):
+    tenant_a = chirpstack.create_tenant("Tenant A")
+    tenant_b = chirpstack.create_tenant("Tenant B")
+    application_b = chirpstack.create_application(tenant_b, "App B")
+
+    response = client.post(
+        "/api/v1/devices",
+        headers=_jwt_headers(jwt_private_key, tenant_a),
+        json=_payload(application_b),
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant access denied"}
+    assert chirpstack.created == []
+
+
+def test_member_cannot_delete_device_in_other_tenant(
+    chirpstack, jwt_private_key
+):
+    tenant_a = chirpstack.create_tenant("Tenant A")
+    tenant_b = chirpstack.create_tenant("Tenant B")
+    application_b = chirpstack.create_application(tenant_b, "App B")
+    created = client.post(
+        "/api/v1/devices", json=_payload(application_b)
+    ).json()
+
+    response = client.delete(
+        f"/api/v1/devices/{created['id']}",
+        headers=_jwt_headers(jwt_private_key, tenant_a),
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant access denied"}
+    assert chirpstack.count_devices(UUID(application_b)) == 1
+
+
+def test_device_write_claim_without_tenant_read_cannot_list_devices(
+    chirpstack, jwt_private_key
+):
+    tenant_id = chirpstack.create_tenant()
+    application_id = chirpstack.create_application(tenant_id)
+
+    response = client.get(
+        "/api/v1/devices",
+        params={"app_id": application_id},
+        headers=_jwt_headers(
+            jwt_private_key,
+            tenant_id,
+            permissions=[f"device:{tenant_id}:create"],
+        ),
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant access denied"}
+
+
+def test_device_admin_claim_alone_can_create_device(
+    chirpstack, jwt_private_key
+):
+    tenant_id = chirpstack.create_tenant()
+    application_id = chirpstack.create_application(tenant_id)
+
+    response = client.post(
+        "/api/v1/devices",
+        headers=_jwt_headers(
+            jwt_private_key,
+            tenant_id,
+            permissions=[f"device:{tenant_id}:create"],
+        ),
+        json=_payload(application_id),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["app_id"] == application_id
+
+
+def test_devices_without_credentials_returns_401(chirpstack):
+    tenant_id = chirpstack.create_tenant()
+    application_id = chirpstack.create_application(tenant_id)
+
+    response = client.get(
+        "/api/v1/devices",
+        params={"app_id": application_id},
+        headers={"X-Service-Token": ""},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Could not validate credentials"}
+
+
+def test_devices_invalid_jwt_does_not_fall_back_to_service_token(
+    chirpstack,
+):
+    tenant_id = chirpstack.create_tenant()
+    application_id = chirpstack.create_application(tenant_id)
+
+    response = client.get(
+        "/api/v1/devices",
+        params={"app_id": application_id},
+        headers={
+            "Authorization": "Bearer not-a-jwt",
+            "X-Service-Token": SERVICE_TOKEN,
+        },
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Could not validate credentials"}
