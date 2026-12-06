@@ -1,0 +1,146 @@
+import threading
+
+from notifications_api.config import NotificationSettings
+from notifications_api.dispatch import (
+    ChannelResult,
+    notify_application,
+    resolve_notification_target,
+)
+from notifications_api.exceptions import NotificationDeliveryError
+
+
+def _settings(**overrides):
+    base = dict(notifications_service_token="t" * 32)
+    base.update(overrides)
+    return NotificationSettings(_env_file=None, **base)
+
+
+def test_action_type_selects_single_channel_and_app_destination():
+    settings = _settings(
+        notification_apps={
+            "app-1": {
+                "channels": ["telegram", "email"],
+                "telegram_chat_id": "42",
+                "email_to": ["a@test"],
+            }
+        }
+    )
+    target = resolve_notification_target("app-1", "telegram", settings)
+    assert target.channels == ("telegram",)
+    assert target.telegram_chat_id == "42"
+    assert target.blocked_reason is None
+
+
+def test_missing_app_falls_back_to_global_destinations():
+    settings = _settings(
+        telegram_default_chat_id="99",
+        notification_default_email_to=["ops@test"],
+    )
+    target = resolve_notification_target("missing", "email", settings)
+    assert target.channels == ("email",)
+    assert target.email_to == ("ops@test",)
+
+
+def test_app_allow_list_blocks_channel():
+    settings = _settings(
+        notification_apps={
+            "app-1": {"channels": ["telegram"], "telegram_chat_id": "42"}
+        }
+    )
+    target = resolve_notification_target("app-1", "email", settings)
+    assert target.channels == ("email",)
+    assert target.blocked_reason is not None
+
+
+def test_blocked_channel_returns_error_without_sending():
+    calls = []
+
+    settings = _settings(
+        notification_apps={
+            "app-1": {"channels": ["telegram"], "telegram_chat_id": "42"}
+        }
+    )
+    result = notify_application(
+        "app-1",
+        "alerta",
+        action_type="email",
+        settings=settings,
+        telegram_sender=lambda **kwargs: calls.append("telegram"),
+        email_sender=lambda **kwargs: calls.append("email"),
+    )
+    assert calls == []
+    assert result.delivered is False
+    assert result.results[0].channel == "email"
+    assert result.results[0].ok is False
+
+
+def test_dispatch_keeps_going_when_one_channel_fails():
+    calls = []
+
+    def telegram_ok(**kwargs):
+        calls.append("telegram")
+
+    def email_fail(**kwargs):
+        calls.append("email")
+        raise NotificationDeliveryError("email", "smtp down")
+
+    settings = _settings(
+        notification_default_channels=["telegram", "email"],
+        telegram_default_chat_id="42",
+        notification_default_email_to=["a@test"],
+    )
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_sender=telegram_ok,
+        email_sender=email_fail,
+    )
+    assert result.delivered is True
+    assert sorted(calls) == ["email", "telegram"]
+    assert {r.channel: r.ok for r in result.results} == {
+        "telegram": True,
+        "email": False,
+    }
+
+
+def test_dispatch_runs_channels_in_parallel():
+    barrier = threading.Barrier(2, timeout=2)
+
+    def telegram_ok(**kwargs):
+        barrier.wait()
+
+    def email_ok(**kwargs):
+        barrier.wait()
+
+    settings = _settings(
+        notification_default_channels=["telegram", "email"],
+        telegram_default_chat_id="42",
+        notification_default_email_to=["a@test"],
+    )
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_sender=telegram_ok,
+        email_sender=email_ok,
+    )
+    assert result.delivered is True
+    assert all(item.ok for item in result.results)
+
+
+def test_dispatch_without_channels_returns_empty_result():
+    settings = _settings()
+    result = notify_application(
+        "app-1", "alerta", settings=settings
+    )
+    assert result.delivered is False
+    assert result.results == []
+    assert isinstance(result.results, list)
+
+
+def test_channel_result_is_serializable():
+    result = ChannelResult("telegram", True)
+    assert result.channel == "telegram"
+    assert result.ok is True
+    assert result.error is None
