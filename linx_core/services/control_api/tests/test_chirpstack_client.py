@@ -103,3 +103,109 @@ def test_tls_with_ca_cert_reads_file(tmp_path, monkeypatch):
     grpc.ssl_channel_credentials.assert_called_once_with(
         root_certificates=b"test-ca"
     )
+
+
+def test_create_device_propagates_token_and_device(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+    device = api.Device(dev_eui="1122334455667788", name="sensor-01")
+
+    client.create_device(device)
+
+    fake_stub.Create.assert_called_once()
+    args, kwargs = fake_stub.Create.call_args
+    assert args[0].device.dev_eui == "1122334455667788"
+    assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+
+
+def test_create_device_wraps_rpc_error(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.Create.side_effect = _FakeRpcError()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    with pytest.raises(ExternalServiceError) as exc_info:
+        client.create_device(api.Device(dev_eui="1122334455667788"))
+
+    error = exc_info.value
+    assert error.service == "chirpstack"
+    assert error.operation == "create_device"
+    assert error.message == "grpc down"
+    assert isinstance(error.original_error, grpc.RpcError)
+
+
+def test_delete_device_propagates_dev_eui_and_token(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    client.delete_device("1122334455667788")
+
+    fake_stub.Delete.assert_called_once()
+    args, kwargs = fake_stub.Delete.call_args
+    assert args[0].dev_eui == "1122334455667788"
+    assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+
+
+def test_delete_device_wraps_rpc_error(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.Delete.side_effect = _FakeRpcError()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    with pytest.raises(ExternalServiceError) as exc_info:
+        client.delete_device("1122334455667788")
+
+    error = exc_info.value
+    assert error.service == "chirpstack"
+    assert error.operation == "delete_device"
+    assert error.message == "grpc down"
+    assert isinstance(error.original_error, grpc.RpcError)
+
+
+def test_create_device_keys_propagates_dev_eui_app_key_and_token(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    client.create_device_keys(
+        "1122334455667788", "00112233445566778899aabbccddeeff"
+    )
+
+    fake_stub.CreateKeys.assert_called_once()
+    args, kwargs = fake_stub.CreateKeys.call_args
+    assert args[0].device_keys.dev_eui == "1122334455667788"
+    assert args[0].device_keys.nwk_key == "00112233445566778899aabbccddeeff"
+    assert args[0].device_keys.app_key == "00112233445566778899aabbccddeeff"
+    assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+
+
+def test_create_device_keys_wraps_rpc_error(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.CreateKeys.side_effect = _FakeRpcError()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    with pytest.raises(ExternalServiceError) as exc_info:
+        client.create_device_keys(
+            "1122334455667788", "00112233445566778899aabbccddeeff"
+        )
+
+    error = exc_info.value
+    assert error.service == "chirpstack"
+    assert error.operation == "create_device_keys"
+    assert error.message == "grpc down"
+    assert isinstance(error.original_error, grpc.RpcError)

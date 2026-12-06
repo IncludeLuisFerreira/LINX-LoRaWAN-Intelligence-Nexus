@@ -1,8 +1,8 @@
 """Cliente gRPC do ChirpStack usado pelo control_api.
 
-Nesta fase o control_api só precisa listar device profiles. O cliente completo
-continua no identity_api até as próximas fases do #334 migrarem os demais
-routers; a duplicação é transitória e fica restrita ao método usado aqui.
+Nesta fase o control_api precisa listar device profiles e criar/deletar
+devices. O cliente completo continua no identity_api até as próximas fases do
+#334 migrarem os demais routers; a duplicação é transitória.
 """
 
 import grpc
@@ -37,6 +37,49 @@ class ChirpStackClient:
 
     def _metadata(self) -> list[tuple[str, str]]:
         return [("authorization", f"Bearer {self._token}")]
+
+    def create_device(self, device: api.Device) -> None:
+        stub = api.DeviceServiceStub(self._channel)
+        request = api.CreateDeviceRequest(device=device)
+        try:
+            stub.Create(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="create_device",
+                message=str(exc.details()),
+                original_error=exc,
+            ) from exc
+
+    def delete_device(self, dev_eui: str) -> None:
+        stub = api.DeviceServiceStub(self._channel)
+        request = api.DeleteDeviceRequest(dev_eui=dev_eui)
+        try:
+            stub.Delete(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="delete_device",
+                message=str(exc.details()),
+                original_error=exc,
+            ) from exc
+
+    def create_device_keys(self, dev_eui: str, app_key: str) -> None:
+        stub = api.DeviceServiceStub(self._channel)
+        request = api.CreateDeviceKeysRequest(
+            device_keys=api.DeviceKeys(
+                dev_eui=dev_eui, nwk_key=app_key, app_key=app_key
+            )
+        )
+        try:
+            stub.CreateKeys(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="create_device_keys",
+                message=str(exc.details()),
+                original_error=exc,
+            ) from exc
 
     def list_device_profiles(
         self, tenant_id: str

@@ -38,6 +38,13 @@ def test_settings_require_chirpstack_token():
         ControleSettings(chirpstack_api_token="")
 
 
+def test_settings_require_app_key_encryption_key():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="APP_KEY_ENCRYPTION_KEY"):
+        ControleSettings(app_key_encryption_key="")
+
+
 def test_startup_fails_without_token():
     with pytest.raises(RuntimeError):
         ensure_agent_report_token(_settings(agent_report_token=""))

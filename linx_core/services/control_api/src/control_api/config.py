@@ -7,6 +7,11 @@ from linx_shared.core.config import (
     require_connection_string,
     require_secret,
 )
+from linx_shared.crypto import (
+    APP_KEY_ENCRYPTION_KEY_ENV,
+    AppKeyCryptoError,
+    load_app_key_encryption_key,
+)
 from pydantic import Field, ValidationInfo, field_validator
 
 
@@ -25,6 +30,7 @@ class ControleSettings(Settings):
     chirpstack_api_token: str = Field(default="", repr=False)
     chirpstack_use_tls: bool = True
     chirpstack_ca_cert: str | None = None
+    app_key_encryption_key: str = Field(default="", repr=False)
     rule_sync_worker_enabled: bool = True
     rule_sync_interval_seconds: float = 30.0
     rule_sync_max_attempts: int = 5
@@ -75,6 +81,23 @@ class ControleSettings(Settings):
     @classmethod
     def _validate_chirpstack_api_token(cls, value: str) -> str:
         return require_secret("CHIRPSTACK_API_TOKEN", value)
+
+    @field_validator("app_key_encryption_key", mode="before")
+    @classmethod
+    def _validate_app_key_encryption_key(cls, value: object) -> str:
+        raw = value if isinstance(value, str) else ""
+        normalized = require_secret(APP_KEY_ENCRYPTION_KEY_ENV, raw)
+        try:
+            load_app_key_encryption_key(normalized)
+        except AppKeyCryptoError as exc:
+            raise ValueError(
+                f"{APP_KEY_ENCRYPTION_KEY_ENV} is invalid: {exc}"
+            ) from exc
+        return normalized
+
+    @property
+    def app_key_encryption_key_bytes(self) -> bytes:
+        return load_app_key_encryption_key(self.app_key_encryption_key)
 
     @field_validator("chirpstack_use_tls")
     @classmethod

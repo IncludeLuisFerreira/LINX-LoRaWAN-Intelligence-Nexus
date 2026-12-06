@@ -27,7 +27,6 @@ from identity_api.routes.cognito_auth import (
     exchange_router as cognito_exchange_router,
 )
 from identity_api.routes.cognito_auth import router as cognito_auth_router
-from identity_api.routes.devices import router as devices_router
 from identity_api.routes.invite import router as invite_router
 from identity_api.routes.jobs import router as jobs_router
 from identity_api.routes.membership import router as membership_router
@@ -120,7 +119,6 @@ def create_app() -> FastAPI:
     application.include_router(application_router, dependencies=auth)
     application.include_router(application_status_router, dependencies=auth)
     application.include_router(jobs_router, dependencies=auth)
-    application.include_router(devices_router, dependencies=auth)
     application.include_router(user_router, dependencies=admin)
     application.include_router(invite_router, dependencies=admin)
 

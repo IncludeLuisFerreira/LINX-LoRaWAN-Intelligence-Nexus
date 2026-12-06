@@ -10,13 +10,12 @@ from linx_shared.core.config import (
     require_connection_string,
     require_secret,
 )
-from pydantic import Field, ValidationInfo, field_validator, model_validator
-
-from identity_api.crypto import (
+from linx_shared.crypto import (
     APP_KEY_ENCRYPTION_KEY_ENV,
     AppKeyCryptoError,
     load_app_key_encryption_key,
 )
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
 
 class IdentitySettings(Settings):
