@@ -209,3 +209,104 @@ def test_create_device_keys_wraps_rpc_error(monkeypatch):
     assert error.operation == "create_device_keys"
     assert error.message == "grpc down"
     assert isinstance(error.original_error, grpc.RpcError)
+
+
+def test_create_tenant_propagates_name_and_token(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.Create.return_value = api.CreateTenantResponse(id="tenant-1")
+    monkeypatch.setattr(api, "TenantServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    created = client.create_tenant("Tenant A", "desc")
+
+    assert created == "tenant-1"
+    fake_stub.Create.assert_called_once()
+    args, kwargs = fake_stub.Create.call_args
+    assert args[0].tenant.name == "Tenant A"
+    assert args[0].tenant.description == "desc"
+    assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+
+
+def test_create_tenant_wraps_rpc_error(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.Create.side_effect = _FakeRpcError()
+    monkeypatch.setattr(api, "TenantServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    with pytest.raises(ExternalServiceError) as exc_info:
+        client.create_tenant("Tenant A", "desc")
+
+    error = exc_info.value
+    assert error.service == "chirpstack"
+    assert error.operation == "create_tenant"
+    assert error.message == "grpc down"
+
+
+def test_update_tenant_propagates_fields_and_token(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    monkeypatch.setattr(api, "TenantServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    client.update_tenant("tenant-1", "Tenant Novo", "desc")
+
+    fake_stub.Update.assert_called_once()
+    args, kwargs = fake_stub.Update.call_args
+    assert args[0].tenant.id == "tenant-1"
+    assert args[0].tenant.name == "Tenant Novo"
+    assert args[0].tenant.description == "desc"
+    assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+
+
+def test_update_tenant_wraps_rpc_error(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.Update.side_effect = _FakeRpcError()
+    monkeypatch.setattr(api, "TenantServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    with pytest.raises(ExternalServiceError) as exc_info:
+        client.update_tenant("tenant-1", "Tenant Novo", "desc")
+
+    error = exc_info.value
+    assert error.service == "chirpstack"
+    assert error.operation == "update_tenant"
+    assert error.message == "grpc down"
+
+
+def test_delete_tenant_propagates_id_and_token(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    monkeypatch.setattr(api, "TenantServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    client.delete_tenant("tenant-1")
+
+    fake_stub.Delete.assert_called_once()
+    args, kwargs = fake_stub.Delete.call_args
+    assert args[0].id == "tenant-1"
+    assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+
+
+def test_delete_tenant_wraps_rpc_error(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.Delete.side_effect = _FakeRpcError()
+    monkeypatch.setattr(api, "TenantServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    with pytest.raises(ExternalServiceError) as exc_info:
+        client.delete_tenant("tenant-1")
+
+    error = exc_info.value
+    assert error.service == "chirpstack"
+    assert error.operation == "delete_tenant"
+    assert error.message == "grpc down"

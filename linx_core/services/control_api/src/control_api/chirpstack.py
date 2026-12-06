@@ -1,8 +1,8 @@
 """Cliente gRPC do ChirpStack usado pelo control_api.
 
-Nesta fase o control_api precisa listar device profiles e criar/deletar
-devices. O cliente completo continua no identity_api até as próximas fases do
-#334 migrarem os demais routers; a duplicação é transitória.
+O control_api concentra tenants, device profiles, devices e applications. O
+identity_api mantém uma cópia menor para o fluxo Cognito; a consolidação
+completa fica para as próximas fases do #334.
 """
 
 import grpc
@@ -78,6 +78,52 @@ class ChirpStackClient:
                 service="chirpstack",
                 operation="create_device_keys",
                 message=str(exc.details()),
+                original_error=exc,
+            ) from exc
+
+    def create_tenant(self, name: str, description: str) -> str:
+        stub = api.TenantServiceStub(self._channel)
+        request = api.CreateTenantRequest(
+            tenant=api.Tenant(name=name, description=description)
+        )
+        try:
+            response = stub.Create(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="create_tenant",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+        return response.id
+
+    def update_tenant(
+        self, tenant_id: str, name: str, description: str
+    ) -> None:
+        stub = api.TenantServiceStub(self._channel)
+        request = api.UpdateTenantRequest(
+            tenant=api.Tenant(id=tenant_id, name=name, description=description)
+        )
+        try:
+            stub.Update(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="update_tenant",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+
+    def delete_tenant(self, tenant_id: str) -> None:
+        stub = api.TenantServiceStub(self._channel)
+        request = api.DeleteTenantRequest(id=tenant_id)
+        try:
+            stub.Delete(request, metadata=self._metadata())
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="delete_tenant",
+                message=str(exc.details() or exc),
                 original_error=exc,
             ) from exc
 
