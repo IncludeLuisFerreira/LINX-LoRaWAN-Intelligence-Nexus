@@ -497,6 +497,13 @@ duas origens:
 - `alb-identity` (`/api/*`) — apenas quando `enable_alb = true`; encaminha
   cookies/query/headers sem cache para o `identity_api`.
 
+O CloudFront acessa o ALB por **HTTP 80** na rede origin-facing. Com
+`alb_certificate_arn`, o listener HTTP 80 tem uma regra `priority=10` que
+encaminha `/api/*` sem redirect; o restante continua com 301 para HTTPS.
+
+A distribuição tem uma `precondition` que exige `enable_alb = true` — sem ALB
+não existe origem para `/api/*` e o login Cognito não funcionaria.
+
 O Cognito (`cognito.tf`) cria o user pool, o domínio da Hosted UI e o app client
 com callbacks em `http://localhost:4321/api/auth/callback` e
 `https://<cloudfront>/api/auth/callback`.

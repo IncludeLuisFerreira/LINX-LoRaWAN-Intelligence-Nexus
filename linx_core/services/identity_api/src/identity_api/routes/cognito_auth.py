@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from uuid import UUID
 
 from fastapi import (
@@ -23,6 +23,8 @@ from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 from pydantic import BaseModel
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -31,8 +33,14 @@ from identity_api import cognito
 from identity_api.chirpstack_client import ChirpStackClient
 from identity_api.config import settings
 from identity_api.dependencies import get_chirpstack_client
-from identity_api.routes.auth import TokenResponse, _issue_session
+from identity_api.redis_client import get_redis
+from identity_api.routes.auth import (
+    TokenResponse,
+    _issue_session,
+    login_rate_limit,
+)
 from identity_api.security import (
+    COGNITO_EXCHANGE_TTL,
     WEBSITE_SESSION_TTL,
     create_cognito_exchange_token,
     create_website_session,
@@ -97,9 +105,15 @@ def _clear_transient(response: Response) -> None:
         response.delete_cookie(name, path=COOKIE_PATH)
 
 
+def _has_unsafe_chars(value: str) -> bool:
+    return "\\" in value or any(
+        ord(char) < 0x20 or ord(char) == 0x7F for char in value
+    )
+
+
 def _allowed_redirect(value: str | None, default: str) -> str:
     target = (value or "").strip()
-    if not target:
+    if not target or _has_unsafe_chars(target):
         return default
     if target.startswith("/") and not target.startswith("//"):
         return target
@@ -112,6 +126,16 @@ def _allowed_redirect(value: str | None, default: str) -> str:
     ):
         return target
     return default
+
+
+def _auth_error_redirect(reason: str) -> RedirectResponse:
+    query = urlencode({"auth_error": reason})
+    response = RedirectResponse(
+        f"{settings.site_url}/?{query}",
+        status_code=status.HTTP_302_FOUND,
+    )
+    _clear_transient(response)
+    return response
 
 
 def _find_user(db: Session, email: str) -> User | None:
@@ -139,6 +163,12 @@ def _resolve_identity(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cognito não retornou um e-mail válido.",
+        )
+    email_verified = claims.get("email_verified")
+    if email_verified not in (True, "true"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="O e-mail do Cognito não está verificado.",
         )
 
     user = _find_user(db, email)
@@ -215,6 +245,22 @@ def login(
         )
 
     pkce = cognito.new_pkce()
+    validated_redirect: str | None = None
+    if redirect_to:
+        validated_redirect = _allowed_redirect(redirect_to, "")
+        if not validated_redirect:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="redirect_to inválido.",
+            )
+        if mode == "platform":
+            parsed = urlparse(validated_redirect)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="redirect_to inválido para a plataforma.",
+                )
+
     response = RedirectResponse(
         cognito.authorize_url(
             state=pkce.state,
@@ -228,8 +274,8 @@ def login(
     _set_transient(response, NONCE_COOKIE, pkce.nonce)
     _set_transient(response, VERIFIER_COOKIE, pkce.verifier)
     _set_transient(response, MODE_COOKIE, mode)
-    if redirect_to:
-        _set_transient(response, REDIRECT_COOKIE, redirect_to)
+    if validated_redirect:
+        _set_transient(response, REDIRECT_COOKIE, validated_redirect)
     return response
 
 
@@ -251,10 +297,7 @@ def callback(
 
     if error:
         logger.warning("cognito.callback_error error=%s", error)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=error_description or "Login cancelado no Cognito.",
-        )
+        return _auth_error_redirect("cognito_error")
     if (
         not code
         or not state
@@ -263,10 +306,7 @@ def callback(
         or not nonce
         or not verifier
     ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Requisição de callback inválida.",
-        )
+        return _auth_error_redirect("invalid_state")
 
     try:
         tokens = cognito.exchange_code(code, verifier)
@@ -403,19 +443,42 @@ def logout():
     return response
 
 
-@exchange_router.post("/cognito/exchange", response_model=TokenResponse)
+@exchange_router.post(
+    "/cognito/exchange",
+    response_model=TokenResponse,
+    dependencies=[Depends(login_rate_limit)],
+)
 def exchange_cognito_code(
     payload: CognitoExchangeRequest,
     response: Response,
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ):
     try:
-        user_id = decode_cognito_exchange_token(payload.code)
+        user_id, jti = decode_cognito_exchange_token(payload.code)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Código de login inválido ou expirado.",
         ) from exc
+
+    try:
+        first_use = redis.set(
+            f"cognito:exchange:{jti}",
+            "1",
+            nx=True,
+            ex=int(COGNITO_EXCHANGE_TTL.total_seconds()),
+        )
+    except RedisError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Não foi possível validar o código de login.",
+        ) from exc
+    if not first_use:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Código de login já utilizado.",
+        )
 
     user = db.get(User, user_id)
     if user is None or not user.is_active:

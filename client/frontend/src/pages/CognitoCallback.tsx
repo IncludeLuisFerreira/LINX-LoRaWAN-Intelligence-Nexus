@@ -18,6 +18,9 @@ export default function CognitoCallback() {
     if (started.current || !code) return;
     started.current = true;
 
+    // Remove o code da URL antes da troca para não deixá-lo no histórico.
+    window.history.replaceState({}, '', window.location.pathname);
+
     exchangeCognitoCode(code)
       .then((session) => {
         loginWithToken(session.access_token);

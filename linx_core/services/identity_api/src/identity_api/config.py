@@ -103,15 +103,9 @@ class IdentitySettings(Settings):
     @property
     def cognito_hosted_ui_base(self) -> str:
         domain = self.cognito_domain.rstrip("/")
-        if not domain.startswith(("http://", "https://")):
-            domain = f"https://{domain}"
-        parsed = urlparse(domain)
-        if parsed.netloc and "." not in parsed.netloc:
-            domain = (
-                f"{parsed.scheme}://{parsed.netloc}.auth."
-                f"{self.cognito_region}.amazoncognito.com"
-            )
-        return domain
+        if "." not in domain:
+            domain = f"{domain}.auth.{self.cognito_region}.amazoncognito.com"
+        return f"https://{domain}"
 
     @property
     def cookie_secure(self) -> bool:
@@ -119,7 +113,7 @@ class IdentitySettings(Settings):
 
     @property
     def allowed_origins_list(self) -> list[str]:
-        values = [self.site_url, self.platform_app_url]
+        values = [self.platform_app_url]
         values.extend(self.allowed_origins.split(","))
         origins: list[str] = []
         for value in values:

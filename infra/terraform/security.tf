@@ -94,18 +94,6 @@ resource "aws_security_group_rule" "cloudfront_to_alb_http" {
   prefix_list_ids   = [data.aws_ec2_managed_prefix_list.cloudfront[0].id]
 }
 
-resource "aws_security_group_rule" "cloudfront_to_alb_https" {
-  count = (var.enable_alb && var.alb_certificate_arn != "") ? 1 : 0
-
-  type              = "ingress"
-  description       = "CloudFront to ALB HTTPS"
-  from_port         = 443
-  to_port           = 443
-  protocol          = "tcp"
-  security_group_id = aws_security_group.alb[0].id
-  prefix_list_ids   = [data.aws_ec2_managed_prefix_list.cloudfront[0].id]
-}
-
 resource "aws_security_group" "alb" {
   count = var.enable_alb ? 1 : 0
 

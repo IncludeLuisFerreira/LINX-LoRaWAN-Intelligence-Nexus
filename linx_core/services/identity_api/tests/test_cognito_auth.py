@@ -8,6 +8,7 @@ from linx_shared.models.user import User
 from identity_api.config import settings
 from identity_api.dependencies import get_chirpstack_client
 from identity_api.main import app
+from identity_api.redis_client import get_redis
 from identity_api.security import (
     create_cognito_exchange_token,
     create_website_session,
@@ -16,6 +17,17 @@ from identity_api.security import (
 from tests.fakes import FakeChirpStackClient
 
 client = TestClient(app)
+
+
+class FakeRedis:
+    def __init__(self) -> None:
+        self.keys: set[str] = set()
+
+    def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.keys:
+            return None
+        self.keys.add(key)
+        return True
 
 
 def _configure(monkeypatch) -> None:
@@ -71,15 +83,108 @@ def test_me_returns_user_and_tenant(db_session):
 def test_exchange_code_returns_own_jwt(db_session):
     user = _user(db_session, email="exchange@example.com")
     code = create_cognito_exchange_token(user, None)
-
-    response = client.post(
-        "/api/v1/auth/cognito/exchange",
-        json={"code": code},
-    )
+    app.dependency_overrides[get_redis] = lambda: FakeRedis()
+    try:
+        response = client.post(
+            "/api/v1/auth/cognito/exchange",
+            json={"code": code},
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis, None)
 
     assert response.status_code == 200
     assert response.json()["access_token"]
     assert "refresh_token" in response.cookies
+
+
+def test_exchange_code_cannot_be_reused(db_session):
+    user = _user(db_session, email="replay@example.com")
+    code = create_cognito_exchange_token(user, None)
+    redis = FakeRedis()
+    app.dependency_overrides[get_redis] = lambda: redis
+    try:
+        first = client.post(
+            "/api/v1/auth/cognito/exchange",
+            json={"code": code},
+        )
+        second = client.post(
+            "/api/v1/auth/cognito/exchange",
+            json={"code": code},
+        )
+    finally:
+        app.dependency_overrides.pop(get_redis, None)
+
+    assert first.status_code == 200
+    assert second.status_code == 401
+
+
+def test_login_rejects_open_redirect(monkeypatch):
+    _configure(monkeypatch)
+
+    response = client.get(
+        "/api/auth/login",
+        params={
+            "mode": "platform",
+            "redirect_to": "/\\evil.example/callback",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 400
+
+
+def test_callback_rejects_state_mismatch(monkeypatch):
+    _configure(monkeypatch)
+    login = client.get("/api/auth/login", follow_redirects=False)
+
+    response = client.get(
+        "/api/auth/callback?code=abc&state=wrong",
+        cookies=login.cookies,
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert "auth_error=invalid_state" in response.headers["location"]
+
+
+def test_callback_rejects_unverified_email(db_session, monkeypatch):
+    _configure(monkeypatch)
+    app.dependency_overrides[get_chirpstack_client] = (
+        lambda: FakeChirpStackClient()
+    )
+    try:
+        login = client.get("/api/auth/login", follow_redirects=False)
+        state = login.cookies["linx_oauth_state"]
+        nonce = login.cookies["linx_oauth_nonce"]
+        monkeypatch.setattr(
+            "identity_api.routes.cognito_auth.cognito.exchange_code",
+            lambda code, verifier: {"id_token": "id-token"},
+        )
+        monkeypatch.setattr(
+            "identity_api.routes.cognito_auth.cognito.verify_id_token",
+            lambda token, expected_nonce: {
+                "sub": str(uuid4()),
+                "email": "unverified@example.com",
+                "email_verified": False,
+                "nonce": nonce,
+            },
+        )
+
+        response = client.get(
+            f"/api/auth/callback?code=abc&state={state}",
+            cookies=login.cookies,
+            follow_redirects=False,
+        )
+    finally:
+        app.dependency_overrides.pop(get_chirpstack_client, None)
+
+    assert response.status_code == 401
+    assert (
+        db_session.query(User)
+        .filter(User.email == "unverified@example.com")
+        .count()
+        == 0
+    )
 
 
 def test_login_redirects_to_hosted_ui(monkeypatch):
@@ -115,6 +220,7 @@ def test_callback_creates_user_and_tenant(db_session, monkeypatch):
             lambda token, expected_nonce: {
                 "sub": str(uuid4()),
                 "email": "signup@example.com",
+                "email_verified": True,
                 "name": "Signup",
                 "nonce": nonce,
             },

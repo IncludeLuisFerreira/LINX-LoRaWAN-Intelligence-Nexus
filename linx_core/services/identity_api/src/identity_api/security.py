@@ -247,8 +247,8 @@ def create_cognito_exchange_token(
     )
 
 
-def decode_cognito_exchange_token(token: str) -> UUID:
-    """Valida o código de troca e devolve o UUID do usuário."""
+def decode_cognito_exchange_token(token: str) -> tuple[UUID, str]:
+    """Valida o código de troca e devolve o usuário e o `jti`."""
     try:
         claims = jwt.decode(
             token,
@@ -265,10 +265,11 @@ def decode_cognito_exchange_token(token: str) -> UUID:
         raise ValueError("invalid cognito exchange token")
 
     subject = claims.get("sub")
-    if not isinstance(subject, str):
+    jti = claims.get("jti")
+    if not isinstance(subject, str) or not isinstance(jti, str) or not jti:
         raise ValueError("invalid cognito exchange token")
     try:
-        return UUID(subject)
+        return UUID(subject), jti
     except ValueError as exc:
         raise ValueError("invalid cognito exchange token") from exc
 

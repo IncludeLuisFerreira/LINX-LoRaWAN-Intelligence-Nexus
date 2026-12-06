@@ -68,7 +68,7 @@ resource "aws_lb_listener" "http_forward" {
   }
 }
 
-# HTTP 80 com certificado: redireciona 301 para HTTPS 443.
+# HTTP 80 com certificado: redireciona 301 para HTTPS 443, exceto /api/*.
 resource "aws_lb_listener" "http_redirect" {
   count = (var.enable_alb && var.alb_certificate_arn != "") ? 1 : 0
 
@@ -83,6 +83,26 @@ resource "aws_lb_listener" "http_redirect" {
       port        = "443"
       protocol    = "HTTPS"
       status_code = "HTTP_301"
+    }
+  }
+}
+
+# CloudFront -> ALB usa HTTP 80 (origin-facing) e precisa de forward sem
+# redirect mesmo quando o ALB tem certificado ACM para os demais clientes.
+resource "aws_lb_listener_rule" "cloudfront_api_http" {
+  count = (var.enable_alb && var.alb_certificate_arn != "") ? 1 : 0
+
+  listener_arn = aws_lb_listener.http_redirect[0].arn
+  priority     = 10
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.identity_api[0].arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/*"]
     }
   }
 }

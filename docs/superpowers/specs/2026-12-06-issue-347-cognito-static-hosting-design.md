@@ -34,10 +34,13 @@ primeiro login/cadastro, mantendo o fluxo de provisionamento existente
   5. grava o cookie e redireciona para `POST_LOGIN_REDIRECT`.
 - Plataforma (`client/frontend`): botão “Entrar com Cognito” usa o mesmo
   `/api/auth/login`, com `redirect_to` para `/auth/callback`. O callback do
-  site emite um código de troca de curta duração (JWT de 2 min); a SPA
-  troca em `POST /api/v1/auth/cognito/exchange` por um JWT próprio do
-  `identity_api` (mesmo contrato de `/auth/login`). O login por senha continua
-  disponível.
+  site emite um código de troca de curta duração (JWT de 2 min, `jti` gravado
+  no Redis para uso único); a SPA troca em
+  `POST /api/v1/auth/cognito/exchange` por um JWT próprio do `identity_api`
+  (mesmo contrato de `/auth/login`). O login por senha continua disponível.
+- CloudFront Function resolve diretórios e devolve 404 no edge para rotas
+  estáticas desconhecidas, sem aplicar custom error responses que afetariam
+  `/api/*`.
 - Provisionamento continua por `Application` (não é criado app automático no
   signup). O tenant criado já permite ao usuário criar aplicações e disparar
   os jobs existentes.

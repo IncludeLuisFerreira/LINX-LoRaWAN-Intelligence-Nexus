@@ -547,7 +547,7 @@ Resposta esperada (`200`):
 | `COGNITO_USER_POOL_ID` | ID do user pool (output `cognito_user_pool_id`).               | *(vazio)* |
 | `COGNITO_REGION`     | Região do user pool.                                             | `us-east-2`                     |
 | `SITE_URL`           | URL pública do site (callback/logout e cookie Secure).           | `http://localhost:4321`         |
-| `ALLOWED_ORIGINS`    | Origens extras da SPA, separadas por vírgula.                    | `http://localhost:4321,http://localhost:5173` |
+| `ALLOWED_ORIGINS`    | Origens extras da SPA, separadas por vírgula (o site é same-origin). | `http://localhost:5173` |
 | `PLATFORM_APP_URL`   | Origem da SPA para o redirect de login Cognito.                  | `http://localhost:5173`         |
 | `FORWARDED_ALLOW_IPS` | Redes de proxies confiáveis para `X-Forwarded-For`.             | `172.16.0.0/12`                 |
 | `AGENT_REPORT_TOKEN` | Token Bearer do `ReportViolation` (mín. 32 chars, distinto dos demais). Fica em `control_api.env`, não no `.env` compartilhado. | *(obrigatório com GRPC_ENABLED=true)* |

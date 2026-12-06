@@ -86,9 +86,11 @@ resource "aws_cloudfront_distribution" "frontend" {
       origin_id   = "alb-identity"
 
       custom_origin_config {
-        http_port              = 80
-        https_port             = 443
-        origin_protocol_policy = var.alb_certificate_arn != "" ? "https-only" : "http-only"
+        http_port  = 80
+        https_port = 443
+        # O ALB é acessado por HTTP na rede origin-facing do CloudFront. Com
+        # certificado ACM, a regra /api/* no listener 80 encaminha sem redirect.
+        origin_protocol_policy = "http-only"
         origin_ssl_protocols   = ["TLSv1.2"]
       }
     }
@@ -136,6 +138,13 @@ resource "aws_cloudfront_distribution" "frontend" {
   restrictions {
     geo_restriction {
       restriction_type = "none"
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.enable_alb
+      error_message = "enable_alb deve ser true: o site usa /api/* para o login Cognito."
     }
   }
 
