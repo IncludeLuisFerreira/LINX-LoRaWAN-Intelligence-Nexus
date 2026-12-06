@@ -55,3 +55,25 @@ class RuleResponse(BaseModel):
     synced_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class JobErrorResponse(BaseModel):
+    code: str
+    message: str
+    retryable: bool
+    grpc_code: str | None = None
+
+
+class JobStatusResponse(BaseModel):
+    job_id: UUID4
+    type: str
+    tenant_id: UUID4
+    subject_id: UUID4
+    status: JobStatus
+    attempts: int
+    max_attempts: int
+    result: dict | None
+    error: JobErrorResponse | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
