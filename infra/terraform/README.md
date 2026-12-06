@@ -510,17 +510,19 @@ S3/OAC (não há `custom_error_response`, para não transformar erros JSON de
 O `platform.tf` cria uma distribuição CloudFront separada para a SPA React
 (`client/frontend`), com origem no listener **8080** do ALB:
 
-- default → target group `frontend` (NodePort 30081), servindo `index.html` e
-  assets do Vite;
+- default → SPA sem cache (`/`, deep links e `/api/*`);
+- `/assets/*` → SPA com `Managed-CachingOptimized` (nomes com hash do Vite);
 - `/api/*` → target group do `identity_api` (mesma regra do listener 80).
 
 O listener 8080 é HTTP interno (TLS termina no CloudFront) e só aceita tráfego
-da prefix list `cloudfront.origin-facing`. A SPA fica em same-origin, então
-cookies de sessão e chamadas `/api/*` não dependem de CORS.
+da prefix list `cloudfront.origin-facing` **e** do header `X-Origin-Verify`
+gerado por `random_password` e injetado como custom header da origem. O
+default action do listener é `403`; regras sem o header não alcançam os
+targets, evitando que outra distribuição CloudFront use a origem 8080.
 
-Pré-requisitos: overlay NodePort aplicado (30080 e 30081), imagem publicada em
-`includeluisferreira/linx-frontend:dev` e `PLATFORM_APP_URL` no ConfigMap
-`linx-config` igual ao `platform_cloudfront_url`:
+Pré-requisitos: overlay NodePort aplicado (30080 e 30081), imagem publicada
+(`sha-*` via `infra/kubernetes/overlays/platform`) e `PLATFORM_APP_URL` no
+ConfigMap `linx-config` igual ao `platform_cloudfront_url`:
 
 ```bash
 terraform -chdir=infra/terraform output -raw platform_cloudfront_url

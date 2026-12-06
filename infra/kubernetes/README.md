@@ -33,6 +33,7 @@ kubectl config current-context   # deve mostrar k3d-linx
 | Serviço | Imagem padrão |
 | --- | --- |
 | `identity-api` | `includeluisferreira/identity-api:dev` |
+| `frontend` | `includeluisferreira/linx-frontend:dev` |
 | `jobs-worker` | `includeluisferreira/jobs-worker:dev` |
 | `jobs-status-worker` | `includeluisferreira/jobs-status-worker:dev` |
 
@@ -463,6 +464,24 @@ Sem esse overlay, o ALB sobe mas os targets ficam unhealthy (`/health` no
 `identity-api` e `/` no `frontend`). O CloudFront do site usa o listener 80;
 a SPA da plataforma usa uma distribuição própria no listener 8080 (issue
 #357), ambos criados pelo Terraform.
+
+### Overlay `platform` (release imutável da SPA)
+
+A base usa `includeluisferreira/linx-frontend:dev` + `Always` apenas como canal
+de desenvolvimento. Para publicar a SPA use
+`infra/kubernetes/overlays/platform`, que fixa a tag imutável `sha-<SHORT_SHA>`
+e troca o pull policy para `IfNotPresent`:
+
+```bash
+cd infra/kubernetes/overlays/platform
+kustomize edit set image \
+  includeluisferreira/linx-frontend=includeluisferreira/linx-frontend:sha-<SHORT_SHA>
+kubectl apply -k .
+```
+
+Não commite a alteração local do overlay. O CI publica `sha-<short-sha>` em
+`develop`/`main`; use a tag do commit implantado (ou um digest) para rollback
+reproduzível.
 
 ## mTLS gRPC opt-in (removido com o `agent_bridge`, #336)
 

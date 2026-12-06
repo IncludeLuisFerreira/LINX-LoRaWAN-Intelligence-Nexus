@@ -43,6 +43,7 @@ describe('CognitoCallback', () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
   it('redireciona para a lista de tenants após trocar o code', async () => {
@@ -77,11 +78,27 @@ describe('CognitoCallback', () => {
   });
 
   it('cai para a lista se a consulta de tenants falhar', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
     mocks.exchangeCognitoCode.mockResolvedValue({ access_token: 'jwt' });
     mocks.listTenants.mockRejectedValue(new Error('network'));
 
     renderCallback();
 
     expect(await screen.findByText('Lista de tenants')).toBeTruthy();
+    expect(consoleError).toHaveBeenCalled();
+  });
+
+  it('mostra erro quando a troca do code falha', async () => {
+    mocks.exchangeCognitoCode.mockRejectedValue(
+      new Error('Código de login inválido'),
+    );
+
+    renderCallback();
+
+    expect(await screen.findByText('Falha no login')).toBeTruthy();
+    expect(screen.getByText('Código de login inválido')).toBeTruthy();
+    expect(mocks.loginWithToken).not.toHaveBeenCalled();
   });
 });

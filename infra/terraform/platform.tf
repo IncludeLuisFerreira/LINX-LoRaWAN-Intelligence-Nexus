@@ -37,8 +37,16 @@ resource "aws_lb_target_group_attachment" "frontend_nodes" {
   port             = 30081
 }
 
+resource "random_password" "origin_verify" {
+  count   = var.enable_alb ? 1 : 0
+  length  = 32
+  special = false
+}
+
 # Listener dedicado ao CloudFront da plataforma. O frontend serve a SPA e o
-# path /api/* vai direto ao identity_api.
+# path /api/* vai direto ao identity_api. O listener só encaminha requisições
+# com o header secreto injetado pelo CloudFront desta distribuição; a prefix
+# list sozinha não distingue outra distribuição CloudFront.
 resource "aws_lb_listener" "platform_http" {
   count = var.enable_alb ? 1 : 0
 
@@ -47,8 +55,13 @@ resource "aws_lb_listener" "platform_http" {
   protocol          = "HTTP"
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.frontend[0].arn
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Forbidden"
+      status_code  = "403"
+    }
   }
 }
 
@@ -66,6 +79,32 @@ resource "aws_lb_listener_rule" "platform_api" {
   condition {
     path_pattern {
       values = ["/api/*"]
+    }
+  }
+
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = [random_password.origin_verify[0].result]
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "platform_frontend" {
+  count = var.enable_alb ? 1 : 0
+
+  listener_arn = aws_lb_listener.platform_http[0].arn
+  priority     = 20
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.frontend[0].arn
+  }
+
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = [random_password.origin_verify[0].result]
     }
   }
 }
@@ -105,6 +144,11 @@ resource "aws_cloudfront_distribution" "platform" {
     domain_name = aws_lb.this[0].dns_name
     origin_id   = "alb-platform"
 
+    custom_header {
+      name  = "X-Origin-Verify"
+      value = random_password.origin_verify[0].result
+    }
+
     custom_origin_config {
       http_port  = 8080
       https_port = 443
@@ -112,6 +156,18 @@ resource "aws_cloudfront_distribution" "platform" {
       origin_protocol_policy = "http-only"
       origin_ssl_protocols   = ["TLSv1.2"]
     }
+  }
+
+  # Assets do Vite têm hash no nome: cache longo reduz latência, custo de
+  # transferência e carga no ALB. Rotas do SPA e /api/* continuam sem cache.
+  ordered_cache_behavior {
+    path_pattern           = "/assets/*"
+    target_origin_id       = "alb-platform"
+    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
+    cached_methods         = ["GET", "HEAD"]
+    cache_policy_id        = data.aws_cloudfront_cache_policy.optimized.id
+    compress               = true
   }
 
   default_cache_behavior {

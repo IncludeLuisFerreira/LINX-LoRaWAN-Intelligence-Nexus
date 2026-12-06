@@ -11,8 +11,9 @@ async function resolvePostLoginDestination(): Promise<string> {
     if (tenants.length === 0) {
       return '/onboarding';
     }
-  } catch {
+  } catch (err) {
     // Falha ao listar tenants não pode prender o usuário na tela de callback.
+    console.error('Falha ao resolver tenant pós-login:', err);
   }
   return '/tenants';
 }

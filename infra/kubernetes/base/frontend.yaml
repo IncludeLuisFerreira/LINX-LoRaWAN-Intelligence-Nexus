@@ -15,6 +15,7 @@ spec:
     spec:
       containers:
         - name: frontend
+          # Canal dev (tag mutável). Release usa overlays/platform com sha-*.
           image: includeluisferreira/linx-frontend:dev
           imagePullPolicy: Always
           ports:
