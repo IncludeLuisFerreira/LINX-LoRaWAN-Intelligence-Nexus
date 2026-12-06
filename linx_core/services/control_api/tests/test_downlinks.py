@@ -314,12 +314,16 @@ def test_enqueue_downlink_base64_with_whitespace_returns_422(
 
 
 def test_enqueue_downlink_normalizes_uppercase_dev_eui(downlink_context):
-    _device(downlink_context)
+    tenant_id = downlink_context.create_tenant()
+    app_id = downlink_context.create_application(tenant_id)
+    downlink_context.create_device(app_id, dev_eui="aabbccddeeff0011")
 
     response = client.post(
         "/api/v1/downlinks",
-        json=_payload(dev_eui=DEV_EUI.upper()),
+        json=_payload(dev_eui="AABBCCDDEEFF0011"),
     )
 
     assert response.status_code == 202
-    assert downlink_context.enqueued == [(DEV_EUI, b"\x01\x02\x03", 10, True)]
+    assert downlink_context.enqueued == [
+        ("aabbccddeeff0011", b"\x01\x02\x03", 10, True)
+    ]
