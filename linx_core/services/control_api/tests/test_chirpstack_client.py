@@ -310,3 +310,38 @@ def test_delete_tenant_wraps_rpc_error(monkeypatch):
     assert error.service == "chirpstack"
     assert error.operation == "delete_tenant"
     assert error.message == "grpc down"
+
+
+def test_enqueue_builds_queue_item_and_token(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    client.enqueue("1122334455667788", b"\x01\x02", 10, True)
+
+    args, kwargs = fake_stub.Enqueue.call_args
+    item = args[0].queue_item
+    assert item.dev_eui == "1122334455667788"
+    assert item.data == b"\x01\x02"
+    assert item.f_port == 10
+    assert item.confirmed is True
+    assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+
+
+def test_enqueue_wraps_rpc_error(monkeypatch):
+    fake_channel = MagicMock()
+    fake_stub = MagicMock()
+    fake_stub.Enqueue.side_effect = _FakeRpcError()
+    monkeypatch.setattr(api, "DeviceServiceStub", lambda channel: fake_stub)
+
+    client = ChirpStackClient("localhost:8080", "tok", channel=fake_channel)
+
+    with pytest.raises(ExternalServiceError) as exc_info:
+        client.enqueue("1122334455667788", b"\x01", 1, False)
+
+    error = exc_info.value
+    assert error.service == "chirpstack"
+    assert error.operation == "enqueue"
+    assert error.message == "grpc down"
+    assert isinstance(error.original_error, grpc.RpcError)

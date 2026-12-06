@@ -13,7 +13,9 @@ aceita da autorização stateless nesta fase.
 
 from typing import Any
 
-from fastapi import HTTPException, status
+from fastapi import Depends, HTTPException, status
+
+from control_api.auth import get_current_principal
 
 TENANT_ACCESS_DENIED = "Tenant access denied"
 TENANT_ADMIN_REQUIRED = "Tenant admin privileges required"
@@ -24,6 +26,29 @@ def _permissions(principal: dict[str, Any]) -> set[str]:
     if not isinstance(raw, list):
         return set()
     return {item for item in raw if isinstance(item, str)}
+
+
+def require_permission(permission: str):
+    """Dependency factory que exige uma claim literal de permissão.
+
+    Token de serviço (``principal is None``) e admin global têm bypass, pois
+    a chamada interna já validou o recurso. Demais principals precisam da
+    permissão exata no claim ``permissions``.
+    """
+
+    def dependency(
+        principal: dict[str, Any] | None = Depends(get_current_principal),
+    ) -> dict[str, Any] | None:
+        if principal is None or principal.get("is_admin") is True:
+            return principal
+        if permission not in _permissions(principal):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing permission: {permission}",
+            )
+        return principal
+
+    return dependency
 
 
 def ensure_tenant_access(
