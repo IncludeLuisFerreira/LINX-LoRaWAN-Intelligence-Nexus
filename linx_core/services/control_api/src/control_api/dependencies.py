@@ -1,8 +1,11 @@
 from functools import lru_cache
+from threading import Lock
 
 from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
 from control_api.sync import RuleSyncService
+
+_chirpstack_client_lock = Lock()
 
 
 @lru_cache
@@ -25,10 +28,14 @@ def _build_chirpstack_client() -> ChirpStackClient:
 
 
 def get_chirpstack_client() -> ChirpStackClient:
-    return _build_chirpstack_client()
+    if _build_chirpstack_client.cache_info().currsize:
+        return _build_chirpstack_client()
+    with _chirpstack_client_lock:
+        return _build_chirpstack_client()
 
 
 def close_chirpstack_client() -> None:
-    if _build_chirpstack_client.cache_info().currsize:
-        _build_chirpstack_client().close()
-        _build_chirpstack_client.cache_clear()
+    with _chirpstack_client_lock:
+        if _build_chirpstack_client.cache_info().currsize:
+            _build_chirpstack_client().close()
+            _build_chirpstack_client.cache_clear()

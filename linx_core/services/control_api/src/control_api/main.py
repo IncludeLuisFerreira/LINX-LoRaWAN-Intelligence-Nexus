@@ -13,7 +13,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from control_api.auth import require_access_token
+from control_api.auth import (
+    ensure_service_token_configured,
+    require_access_token,
+)
 from control_api.config import settings
 from control_api.dependencies import (
     close_chirpstack_client,
@@ -31,6 +34,8 @@ async def lifespan(_app: FastAPI):
     grpc_started = False
     stop_event = asyncio.Event()
     task = None
+
+    ensure_service_token_configured()
 
     try:
         if settings.grpc_enabled:

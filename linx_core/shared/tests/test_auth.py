@@ -6,7 +6,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from linx_shared.auth import (
+    ACCESS_TOKEN_AUDIENCE,
     JWT_ALGORITHM,
+    JWT_ISSUER,
     InvalidAccessToken,
     decode_access_token,
 )
@@ -35,6 +37,8 @@ def _token(private_pem: str, **overrides):
     claims = {
         "sub": "3f1b6d3a-6c2e-4a1f-9c8b-2f0d5a7e1b44",
         "type": "access",
+        "iss": JWT_ISSUER,
+        "aud": ACCESS_TOKEN_AUDIENCE,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=15)).timestamp()),
     }
@@ -66,6 +70,22 @@ def test_decode_rejects_missing_sub():
     private_pem, public_pem = _key_pair()
     with pytest.raises(InvalidAccessToken):
         decode_access_token(_token(private_pem, sub=None), public_pem)
+
+
+def test_decode_rejects_wrong_issuer():
+    private_pem, public_pem = _key_pair()
+    with pytest.raises(InvalidAccessToken):
+        decode_access_token(
+            _token(private_pem, iss="other-issuer"), public_pem
+        )
+
+
+def test_decode_rejects_wrong_audience():
+    private_pem, public_pem = _key_pair()
+    with pytest.raises(InvalidAccessToken):
+        decode_access_token(
+            _token(private_pem, aud="other-audience"), public_pem
+        )
 
 
 def test_decode_rejects_wrong_key():

@@ -4,6 +4,11 @@ O control_api não consulta as tabelas de identidade. O `identity_api` já
 emitiu o token com `is_admin` e `permissions`; aqui só validamos o escopo do
 tenant. Token de serviço interno (``principal is None``) tem bypass, pois o
 chamador já validou o recurso.
+
+Revogação de membership ou desativação de usuário só passa a valer no
+control_api quando o access token expira (TTL de 15 min). O `identity_api`
+continua sendo a fonte de verdade para vínculos; essa é uma consequência
+aceita da autorização stateless nesta fase.
 """
 
 from typing import Any

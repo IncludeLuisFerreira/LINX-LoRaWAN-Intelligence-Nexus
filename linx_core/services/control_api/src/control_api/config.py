@@ -71,6 +71,11 @@ class ControleSettings(Settings):
     def _validate_database_url(cls, value: str) -> str:
         return require_connection_string("DATABASE_URL", value, ("linx:linx",))
 
+    @field_validator("chirpstack_api_token")
+    @classmethod
+    def _validate_chirpstack_api_token(cls, value: str) -> str:
+        return require_secret("CHIRPSTACK_API_TOKEN", value)
+
     @field_validator("chirpstack_use_tls")
     @classmethod
     def _validate_chirpstack_tls(

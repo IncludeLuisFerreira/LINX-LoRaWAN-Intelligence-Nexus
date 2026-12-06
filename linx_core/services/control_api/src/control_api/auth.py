@@ -7,12 +7,26 @@ from fastapi.security import (
     HTTPBearer,
 )
 from linx_shared.auth import InvalidAccessToken, decode_access_token
+from linx_shared.core.config import require_secret
 
 from control_api.config import settings
 
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
 SERVICE_TOKEN_HEADER = "X-Service-Token"
+MIN_SERVICE_TOKEN_LENGTH = 32
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def ensure_service_token_configured() -> None:
+    """Falha o startup com SERVICE_TOKEN ausente, curto ou placeholder."""
+    try:
+        require_secret(
+            "SERVICE_TOKEN",
+            settings.service_token,
+            min_length=MIN_SERVICE_TOKEN_LENGTH,
+        )
+    except ValueError as err:
+        raise RuntimeError(str(err)) from err
 
 
 def _unauthorized() -> HTTPException:

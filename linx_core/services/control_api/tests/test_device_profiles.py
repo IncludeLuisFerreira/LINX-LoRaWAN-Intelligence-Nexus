@@ -9,6 +9,7 @@ import jwt
 import pytest
 from chirpstack_api import api
 from fastapi.testclient import TestClient
+from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
@@ -87,6 +88,8 @@ def _auth_headers(
             if permissions is None
             else permissions
         ),
+        "iss": JWT_ISSUER,
+        "aud": ACCESS_TOKEN_AUDIENCE,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=5)).timestamp()),
     }
@@ -164,6 +167,49 @@ def test_list_device_profiles_other_tenant_returns_403(
     assert device_profile_context.chirpstack.list_calls == []
 
 
+def test_list_device_profiles_missing_permissions_returns_403(
+    db_session: Session,
+    device_profile_context: DeviceProfileContext,
+    jwt_private_key: str,
+) -> None:
+    tenant, application = _create_application(db_session)
+
+    response = _client().get(
+        "/api/v1/device-profile/",
+        params={"app_id": str(application.id)},
+        headers=_auth_headers(jwt_private_key, tenant.id, permissions=[]),
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant access denied"}
+    assert device_profile_context.chirpstack.list_calls == []
+
+
+def test_list_device_profiles_tenant_admin_can_read(
+    db_session: Session,
+    device_profile_context: DeviceProfileContext,
+    jwt_private_key: str,
+) -> None:
+    tenant, application = _create_application(db_session)
+    profile = uuid4()
+    device_profile_context.chirpstack.profiles = [
+        api.DeviceProfileListItem(id=str(profile), name="profile")
+    ]
+
+    response = _client().get(
+        "/api/v1/device-profile/",
+        params={"app_id": str(application.id)},
+        headers=_auth_headers(
+            jwt_private_key,
+            tenant.id,
+            permissions=[f"tenant:{tenant.id}:admin"],
+        ),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == [{"id": str(profile), "name": "profile"}]
+
+
 def test_list_device_profiles_admin_can_access_any_tenant(
     db_session: Session,
     device_profile_context: DeviceProfileContext,
@@ -221,6 +267,61 @@ def test_device_profile_without_token_returns_401(
     response = _client().get(
         "/api/v1/device-profile/",
         params={"app_id": str(application.id)},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Could not validate credentials"}
+
+
+def test_device_profile_with_invalid_jwt_returns_401(
+    db_session: Session,
+    device_profile_context: DeviceProfileContext,
+) -> None:
+    _tenant, application = _create_application(db_session)
+
+    response = _client().get(
+        "/api/v1/device-profile/",
+        params={"app_id": str(application.id)},
+        headers={"Authorization": "Bearer not-a-jwt"},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Could not validate credentials"}
+
+
+def test_device_profile_with_wrong_service_token_returns_401(
+    db_session: Session,
+    device_profile_context: DeviceProfileContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _tenant, application = _create_application(db_session)
+    monkeypatch.setattr(settings, "service_token", SERVICE_TOKEN)
+
+    response = _client().get(
+        "/api/v1/device-profile/",
+        params={"app_id": str(application.id)},
+        headers={"X-Service-Token": "wrong-token"},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Could not validate credentials"}
+
+
+def test_invalid_bearer_does_not_fall_back_to_service_token(
+    db_session: Session,
+    device_profile_context: DeviceProfileContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _tenant, application = _create_application(db_session)
+    monkeypatch.setattr(settings, "service_token", SERVICE_TOKEN)
+
+    response = _client().get(
+        "/api/v1/device-profile/",
+        params={"app_id": str(application.id)},
+        headers={
+            "Authorization": "Bearer not-a-jwt",
+            "X-Service-Token": SERVICE_TOKEN,
+        },
     )
 
     assert response.status_code == 401

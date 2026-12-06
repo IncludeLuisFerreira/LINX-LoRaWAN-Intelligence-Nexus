@@ -72,3 +72,13 @@ def test_close_closes_channel():
     client.close()
 
     fake_channel.close.assert_called_once()
+
+
+def test_tls_enabled_uses_secure_channel(monkeypatch):
+    monkeypatch.setattr(grpc, "secure_channel", MagicMock())
+    monkeypatch.setattr(grpc, "ssl_channel_credentials", MagicMock())
+
+    ChirpStackClient("localhost:8080", "tok", use_tls=True)
+
+    grpc.secure_channel.assert_called_once()
+    grpc.ssl_channel_credentials.assert_called_once()

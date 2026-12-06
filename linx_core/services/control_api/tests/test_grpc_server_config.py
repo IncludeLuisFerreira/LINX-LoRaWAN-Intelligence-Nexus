@@ -31,6 +31,13 @@ def _settings(**overrides) -> ControleSettings:
     return ControleSettings(**overrides)
 
 
+def test_settings_require_chirpstack_token():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="CHIRPSTACK_API_TOKEN"):
+        ControleSettings(chirpstack_api_token="")
+
+
 def test_startup_fails_without_token():
     with pytest.raises(RuntimeError):
         ensure_agent_report_token(_settings(agent_report_token=""))

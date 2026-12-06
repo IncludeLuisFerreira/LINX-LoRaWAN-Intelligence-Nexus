@@ -492,13 +492,13 @@ files = [
 
 [[package]]
 name = "chirpstack-api"
-version = "4.20.2"
+version = "4.19.0"
 description = "Chirpstack Python API"
 optional = false
 python-versions = "*"
 groups = ["main"]
 files = [
-    {file = "chirpstack_api-4.20.2.tar.gz", hash = "sha256:a70fd28f536efe948b3f6daa7a0760f87e897e57cf34def52ddcec5dde19ee4e"},
+    {file = "chirpstack_api-4.19.0.tar.gz", hash = "sha256:d8dc906e7e8579f698da8727e36c69bbe7e2a31dc25757dd795645f19a26f461"},
 ]
 
 [package.dependencies]
@@ -3056,4 +3056,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "1cd3b396210a25e23339e6239af76554233d52f4ceb71a4e3e69e2b7d732b132"
+content-hash = "b0803643619b7674a150af5fb1b09804be86ebe0c2e4063075aef28926db2b1b"
