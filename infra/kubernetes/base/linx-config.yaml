@@ -4,8 +4,8 @@ metadata:
   name: linx-config
   namespace: linx
 data:
-  GRPC_HOST: "0.0.0.0"
-  GRPC_PORT: "50051"
+  # GRPC_HOST/GRPC_PORT removidos (#336): o agent-bridge que os consumia saiu
+  # do cluster; o control_api ainda não tem manifest.
   ENVIRONMENT: "production"
   # Logs estruturados em JSON (linx_shared.logging) para o filtro de métrica
   # do CloudWatch ({ $.level = "ERROR" ... }) e para o Fluent Bit.

@@ -20,12 +20,6 @@ from control_api.routes.rules import router as rules_router
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    stop_event = asyncio.Event()
-    task = None
-    if settings.rule_sync_worker_enabled:
-        service = get_rule_sync_service()
-        task = asyncio.create_task(service.run_forever(stop_event))
-
     grpc_server = None
     if settings.grpc_enabled:
         from concurrent import futures
@@ -39,6 +33,8 @@ async def lifespan(_app: FastAPI):
             ensure_agent_report_token,
         )
 
+        # Valida o token ANTES de criar qualquer task: startup falho não
+        # deixa órfã a task do rule sync.
         ensure_agent_report_token(settings)
         servicer = ControlAgentServicer(session_factory=SessionLocal)
         grpc_server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
@@ -69,6 +65,12 @@ async def lifespan(_app: FastAPI):
                 "a porta está ocupada ou indisponível."
             )
         grpc_server.start()
+
+    stop_event = asyncio.Event()
+    task = None
+    if settings.rule_sync_worker_enabled:
+        service = get_rule_sync_service()
+        task = asyncio.create_task(service.run_forever(stop_event))
     try:
         yield
     finally:
@@ -76,7 +78,8 @@ async def lifespan(_app: FastAPI):
         if task is not None:
             await task
         if grpc_server is not None:
-            grpc_server.stop(0)
+            # Grace period: RPCs em voo terminam antes do shutdown.
+            grpc_server.stop(grace=5.0).wait()
 
 
 def create_app() -> FastAPI:

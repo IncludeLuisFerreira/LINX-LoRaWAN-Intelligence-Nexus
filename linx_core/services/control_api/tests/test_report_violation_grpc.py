@@ -79,11 +79,17 @@ def test_report_violation_persists_alert(grpc_target):
     rule = _make_rule(session)
 
     violation = _violation(rule, message="temperature > 50.0")
+    rule_id = rule.id
     ack = _stub(target).ReportViolation(violation, metadata=_metadata())
 
     assert ack.ok is True
     alert = session.query(Alert).one()
     assert str(alert.id) == violation.violation_id
+    assert alert.rule_id == rule_id
+    assert alert.dev_eui == "AABBCCDDEEFF0011"
+    assert alert.message == "temperature > 50.0"
+    assert alert.notified is False
+    assert alert.triggered_at.tzinfo is not None
 
 
 def test_retry_same_violation_id_does_not_duplicate(grpc_target):
@@ -265,8 +271,58 @@ def test_integrity_error_on_commit_is_treated_as_dedup(db_session):
         pass
 
     class FakeContext:
+        def __init__(self):
+            self.code = None
+            self.detail = ""
+
         def abort(self, code, detail):
             self.code = code
+            self.detail = detail
+            raise _FakeAbort()
+
+        def invocation_metadata(self):
+            return _metadata()
+
+    servicer = ControlAgentServicer(session_factory=lambda: db_session)
+    servicer._expected_token = VALID_TOKEN
+    original_commit = db_session.commit
+    state = {"first": True}
+
+    def broken_commit():
+        if state["first"]:
+            state["first"] = False
+            # Outro worker persistiu a mesma PK: o INSERT deles "venceu" e o
+            # nosso commit cai no IntegrityError após o deles chegar.
+            original_commit()
+            raise IntegrityError("dup", None, None)
+        raise IntegrityError("dup", None, None)
+
+    db_session.commit = broken_commit
+
+    ack = servicer.ReportViolation(violation, FakeContext())
+
+    db_session.commit = original_commit
+    assert ack.ok is True
+
+
+def test_integrity_error_from_fk_is_unavailable_not_ok(db_session):
+    """FK violation (rule apagada entre SELECT e INSERT) não vira dedup."""
+    from sqlalchemy.exc import IntegrityError
+
+    rule = _make_rule(db_session)
+    violation = _violation(rule, message="x")
+
+    class _FakeAbort(Exception):
+        pass
+
+    class FakeContext:
+        def __init__(self):
+            self.code = None
+            self.detail = ""
+
+        def abort(self, code, detail):
+            self.code = code
+            self.detail = detail
             raise _FakeAbort()
 
         def invocation_metadata(self):
@@ -277,11 +333,11 @@ def test_integrity_error_on_commit_is_treated_as_dedup(db_session):
     original_commit = db_session.commit
 
     def broken_commit():
-        raise IntegrityError("dup", None, None)
+        raise IntegrityError("fk", None, None)
 
     db_session.commit = broken_commit
-
-    ack = servicer.ReportViolation(violation, FakeContext())
-
+    context = FakeContext()
+    with pytest.raises(_FakeAbort):
+        servicer.ReportViolation(violation, context)
     db_session.commit = original_commit
-    assert ack.ok is True
+    assert context.code == grpc.StatusCode.UNAVAILABLE

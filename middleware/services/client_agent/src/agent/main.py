@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response
 from linx_shared.logging import (
@@ -12,16 +13,18 @@ from agent.service_token import verify_service_token
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="LINX Client Agent API")
-configure_logging("client-agent", fallback_to_text=True)
-install_request_id_middleware(app)
 
-
-@app.on_event("startup")
-def _load_settings() -> None:
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     # Reutilizada pelas dependencies por request (ex.: guard do /health)
     # para não reler o .env a cada chamada.
     app.state.settings = AgentSettings()
+    yield
+
+
+app = FastAPI(title="LINX Client Agent API", lifespan=lifespan)
+configure_logging("client-agent", fallback_to_text=True)
+install_request_id_middleware(app)
 
 
 @app.get("/health", dependencies=[Depends(verify_service_token)])

@@ -14,7 +14,7 @@ A conectividade LoRaWAN é provida pela rede de Gateways operada pela própria s
 **Subsistemas:**
 
 - `linx_core/` — Microsserviços do plano de controle: `shared/` (biblioteca comum `linx_shared`) e `services/` com `identity_api/` (REST) e `control_api/` (REST+gRPC, regras/alertas); integra com ChirpStack/MQTT e orquestra o provisionamento.
-- `middleware/` — Camada de middleware: `services/routing/` roteia uplinks MQTT do ChirpStack para a exchange RabbitMQ do tenant; `services/client_agent/` é o agente por tenant (health + cliente gRPC ao Linx Core). A validação de credenciais do plano de controle fica no `identity_api` (`linx_core/`).
+- `middleware/` — Camada de middleware: `services/routing/` roteia uplinks MQTT do ChirpStack para a exchange RabbitMQ do tenant; `services/client_agent/` é o agente por tenant (health local, sem gRPC — `agent_bridge` deprecado na #336). A validação de credenciais do plano de controle fica no `identity_api` (`linx_core/`).
 - `client/` — Ambiente isolado do cliente: dashboard (`frontend/`), consumidor de telemetria (`services/telemetry_consumer/`) e TimescaleDB (`db/`).
 - `infra/` — Infraestrutura base: stack ChirpStack v4 dockerizada (Network Server, Gateway Bridge, MQTT, PostgreSQL), manifests Kubernetes em `kubernetes/` e cluster K3s em Terraform em `terraform/`.
 - `proto/` — Contrato gRPC compartilhado (`linx_agent.proto`) entre Linx Core e Client Agent.

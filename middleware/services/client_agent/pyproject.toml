@@ -30,6 +30,12 @@ dev = [
 packages = [{include="agent", from="src"}]
 
 [tool.poetry.dependencies]
+# DESVIO da spec #336 §5: `linx-shared` permanece como path dependency.
+# Motivo: `linx_shared.logging` (logs estruturados padrão da plataforma) e
+# `linx_shared.auth` (validação RS256 de `/api/v1/agent/me`) são usados pelo
+# pacote `agent`; não são stubs gRPC. Custo: a imagem do tenant carrega as
+# dependências transitivas do linx-shared. Extração futura do logging/auth
+# em pacote próprio remove o desvio.
 linx-shared = { path = "../../../linx_core/shared", develop = true }
 fastapi = ">=0.141.1,<0.142.0"
 uvicorn = { version = ">=0.52.4,<0.53.0", extras = ["standard"] }

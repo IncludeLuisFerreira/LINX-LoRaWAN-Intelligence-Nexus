@@ -113,6 +113,10 @@ task lint          # black + isort + mypy + flake8
 
 ## 🐳 Docker
 
+> **Desvio da spec #336 §5:** a dependência `linx-shared` (path) permanece —
+> `linx_shared.logging` e `linx_shared.auth` são usados pelo serviço; não são
+> stubs gRPC. A imagem do tenant carrega as dependências transitivas dela.
+
 O `Dockerfile` usa a raiz do repositório como contexto de build (precisa de
 `linx_core/shared` para a path dependency). A partir da raiz:
 

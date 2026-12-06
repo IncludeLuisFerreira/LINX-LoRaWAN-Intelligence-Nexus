@@ -48,5 +48,5 @@ kubectl -n "$NAMESPACE" create secret generic "$SECRET_NAME" \
   --dry-run=client -o yaml | kubectl -n "$NAMESPACE" apply -f -
 
 echo "Secret '$SECRET_NAME' criado/atualizado no namespace '$NAMESPACE' (chaves não impressas)."
-echo "Aplique o overlay opt-in para habilitar mTLS:"
-echo "  kubectl apply -k infra/kubernetes/overlays/mtls"
+echo "Consumo: configure GRPC_CA_CERT_PATH/GRPC_CERT_CHAIN_PATH/GRPC_PRIVATE_KEY_PATH"
+echo "no serviço gRPC (control_api; o overlay overlays/mtls foi removido na #336)."

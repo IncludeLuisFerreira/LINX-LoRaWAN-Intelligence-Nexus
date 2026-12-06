@@ -95,7 +95,7 @@ def test_get_app_config_aborts_unimplemented():
         servicer.GetAppConfig(type("R", (), {"app_id": "x"})(), context)
 
     assert context.code.name == "UNIMPLEMENTED"
-    assert UNIMPLEMENTED_DETAILS not in str(context.detail) or True
+    assert context.detail == UNIMPLEMENTED_DETAILS
 
 
 def test_ingest_telemetry_aborts_unimplemented():
@@ -162,7 +162,7 @@ def test_lifespan_starts_grpc_server(monkeypatch):
     monkeypatch.setattr(settings, "grpc_enabled", True)
     monkeypatch.setattr(settings, "agent_report_token", "a" * 32)
     monkeypatch.setattr(settings, "grpc_host", "127.0.0.1")
-    monkeypatch.setattr(settings, "grpc_port", 50051)
+    monkeypatch.setattr(settings, "grpc_port", 0)
     bound: list[str] = []
 
     import grpc as grpc_mod
@@ -176,7 +176,7 @@ def test_lifespan_starts_grpc_server(monkeypatch):
     monkeypatch.setattr(grpc_mod._server._Server, "add_insecure_port", spy)
     _run_lifespan(app)
 
-    assert bound == ["127.0.0.1:50051"]
+    assert len(bound) == 1 and bound[0].startswith("127.0.0.1:")
 
 
 def test_lifespan_fails_when_grpc_port_taken(monkeypatch):
@@ -188,13 +188,14 @@ def test_lifespan_fails_when_grpc_port_taken(monkeypatch):
     from control_api.main import app
 
     occupant = socket.socket()
-    occupant.bind(("127.0.0.1", 51515))
+    occupant.bind(("127.0.0.1", 0))
     occupant.listen(1)
+    free_port = occupant.getsockname()[1]
 
     monkeypatch.setattr(settings, "grpc_enabled", True)
     monkeypatch.setattr(settings, "agent_report_token", "a" * 32)
     monkeypatch.setattr(settings, "grpc_host", "127.0.0.1")
-    monkeypatch.setattr(settings, "grpc_port", 51515)
+    monkeypatch.setattr(settings, "grpc_port", free_port)
 
     async def run() -> None:
         async with app.router.lifespan_context(app):

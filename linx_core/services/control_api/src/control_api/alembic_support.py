@@ -10,14 +10,27 @@ a tabela legada para a nova antes de qualquer migration rodar:
 """
 
 from sqlalchemy import inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 VERSION_TABLE = "alembic_version_control_api"
 LEGACY_VERSION_TABLE = "alembic_version_controle_api"
 
 
-def ensure_version_table(engine: Engine) -> None:
-    """Renomeia a version table legada para a nova, de forma idempotente."""
+def _rename(connection: Connection) -> None:
+    connection.execute(
+        text(
+            f"ALTER TABLE {LEGACY_VERSION_TABLE} " f"RENAME TO {VERSION_TABLE}"
+        )
+    )
+
+
+def ensure_version_table(engine: Engine | Connection) -> None:
+    """Renomeia a version table legada para a nova, de forma idempotente.
+
+    Aceita `Engine` (gerencia o próprio begin/commit) ou `Connection` —
+    caminho de `migrations/env.py`, que executa dentro de um transaction
+    existente (advisory lock) e **não** tolera um `begin()` aninhado.
+    """
     names = set(inspect(engine).get_table_names())
     has_legacy = LEGACY_VERSION_TABLE in names
     has_current = VERSION_TABLE in names
@@ -30,10 +43,8 @@ def ensure_version_table(engine: Engine) -> None:
         )
 
     if has_legacy:
-        with engine.begin() as connection:
-            connection.execute(
-                text(
-                    f"ALTER TABLE {LEGACY_VERSION_TABLE} "
-                    f"RENAME TO {VERSION_TABLE}"
-                )
-            )
+        if isinstance(engine, Connection):
+            _rename(engine)
+        else:
+            with engine.begin() as connection:
+                _rename(connection)

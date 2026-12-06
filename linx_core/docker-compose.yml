@@ -85,7 +85,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-      - control_api.env
+      - path: control_api.env
+        required: false
     environment:
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
       - TENANT_AGENT_GRPC_TARGET=${TENANT_AGENT_GRPC_TARGET:-}
@@ -97,13 +98,9 @@ services:
       - RULE_SYNC_MAX_ATTEMPTS=${RULE_SYNC_MAX_ATTEMPTS:-5}
       - RULE_SYNC_BACKOFF_SECONDS=${RULE_SYNC_BACKOFF_SECONDS:-10}
       - RULE_SYNC_BACKOFF_MAX_SECONDS=${RULE_SYNC_BACKOFF_MAX_SECONDS:-3600}
-      - GRPC_ENABLED=${GRPC_ENABLED:-true}
-      - GRPC_HOST=0.0.0.0
-      - GRPC_PORT=50051
-      - AGENT_REPORT_TOKEN=${AGENT_REPORT_TOKEN:-}
-      - GRPC_CA_CERT_PATH=${GRPC_CA_CERT_PATH:-}
-      - GRPC_CERT_CHAIN_PATH=${GRPC_CERT_CHAIN_PATH:-}
-      - GRPC_PRIVATE_KEY_PATH=${GRPC_PRIVATE_KEY_PATH:-}
+      # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
+      # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
+      # container falha rápido no startup (fail-closed).
     depends_on:
       db:
         condition: service_healthy

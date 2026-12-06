@@ -126,12 +126,9 @@ def _build_server_credentials(
                 (
                     _read_tls_file(private_key_path, "chave privada"),
                     _read_tls_file(cert_chain_path, "certificado"),
-                    _read_tls_file(ca_cert_path, "CA"),
                 )
             ],
-            root_certificates_for_client_validation=_read_tls_file(
-                ca_cert_path, "CA"
-            ),
+            root_certificates=_read_tls_file(ca_cert_path, "CA"),
             require_client_auth=True,
         )
     return grpc.local_server_credentials()
@@ -192,8 +189,15 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
                 session.commit()
         except IntegrityError:
             # Race de retry: outro worker persistiu o mesmo violation_id entre
-            # o check e o commit. Trata como deduplicação (idempotência).
-            return linx_agent_pb2.Ack(ok=True)
+            # o check e o commit. Só PK duplicada é deduplicação; violação de
+            # FK (regra apagada entre o SELECT e o INSERT) é erro real.
+            with self._session_factory() as session:
+                if session.get(Alert, violation_id) is not None:
+                    return linx_agent_pb2.Ack(ok=True)
+            logger.exception("Falha de banco ao persistir violação.")
+            context.abort(
+                grpc.StatusCode.UNAVAILABLE, "Banco de dados indisponível"
+            )
         except SQLAlchemyError:
             logger.exception("Falha de banco ao persistir violação.")
             context.abort(

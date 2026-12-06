@@ -515,6 +515,7 @@ make build-tenant-image
 cd linx_core
 cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e DOCKER_GID
 cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY e APP_KEY_ENCRYPTION_KEY só no identity_api
+cp control_api.env.example control_api.env     # AGENT_REPORT_TOKEN do gRPC (gere: openssl rand -hex 32)
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
