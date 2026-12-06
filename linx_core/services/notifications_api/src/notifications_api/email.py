@@ -7,8 +7,8 @@ from email.message import EmailMessage
 
 from notifications_api.config import (
     NotificationSettings,
-    settings as default_settings,
 )
+from notifications_api.config import settings as default_settings
 from notifications_api.exceptions import (
     NotificationConfigurationError,
     NotificationDeliveryError,
@@ -69,9 +69,7 @@ def send_email(
             if app_settings.smtp_starttls and not app_settings.smtp_ssl:
                 smtp.starttls()
             if app_settings.smtp_user:
-                smtp.login(
-                    app_settings.smtp_user, app_settings.smtp_password
-                )
+                smtp.login(app_settings.smtp_user, app_settings.smtp_password)
             smtp.send_message(message)
     except (smtplib.SMTPException, OSError) as exc:
         error_name = type(exc).__name__

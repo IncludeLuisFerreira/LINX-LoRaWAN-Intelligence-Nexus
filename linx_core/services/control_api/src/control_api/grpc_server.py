@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from control_api.config import ControleSettings, settings
 from control_api.models import Alert, Rule
+from control_api.notifications_client import ApplicationNotifier
 
 logger = logging.getLogger(__name__)
 
@@ -135,12 +136,52 @@ def _build_server_credentials(
 class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
     """Implementa ReportViolation; demais RPCs do contrato: UNIMPLEMENTED."""
 
-    def __init__(self, session_factory) -> None:
+    def __init__(
+        self,
+        session_factory,
+        notifier: ApplicationNotifier | None = None,
+    ) -> None:
         self._session_factory = session_factory
+        self._notifier = notifier
         self._expected_token = (settings.agent_report_token or "").strip()
 
     def _unimplemented(self, context) -> None:
         context.abort(grpc.StatusCode.UNIMPLEMENTED, UNIMPLEMENTED_DETAILS)
+
+    def _notify_and_mark(self, session, alert, rule, message: str) -> None:
+        """Notifica o alerta e marca ``notified`` quando houver entrega.
+
+        Best-effort: qualquer falha é logada e não propaga para o RPC.
+        """
+        if self._notifier is None or rule.action_type not in {
+            "telegram",
+            "email",
+        }:
+            return
+
+        try:
+            delivered = self._notifier.notify_application(
+                application_id=str(rule.application_id),
+                action_type=rule.action_type,
+                message=message,
+                alert_id=str(alert.id),
+            )
+        except Exception:  # noqa: BLE001 - notificação nunca derruba o RPC
+            logger.exception("Falha ao notificar alerta alert_id=%s", alert.id)
+            return
+
+        if not delivered:
+            return
+
+        alert.notified = True
+        try:
+            session.commit()
+        except SQLAlchemyError:
+            session.rollback()
+            logger.exception(
+                "Falha ao marcar alerta como notificado alert_id=%s",
+                alert.id,
+            )
 
     def GetAppConfig(self, request, context):
         self._unimplemented(context)
@@ -179,6 +220,18 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
                         return linx_agent_pb2.Ack(
                             ok=False, error="violation_id conflict"
                         )
+                    if existing.notified:
+                        return linx_agent_pb2.Ack(ok=True)
+                    rule = session.scalar(
+                        select(Rule).where(Rule.id == rule_id)
+                    )
+                    if rule is None:
+                        return linx_agent_pb2.Ack(
+                            ok=False, error="rule not found"
+                        )
+                    self._notify_and_mark(
+                        session, existing, rule, existing.message
+                    )
                     return linx_agent_pb2.Ack(ok=True)
 
                 rule = session.scalar(select(Rule).where(Rule.id == rule_id))
@@ -189,15 +242,15 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
                     message = (
                         f"{rule.sensor_field} {rule.operator} {rule.threshold}"
                     )
-                session.add(
-                    Alert(
-                        id=violation_id,
-                        rule_id=rule.id,
-                        dev_eui=dev_eui,
-                        message=message,
-                    )
+                alert = Alert(
+                    id=violation_id,
+                    rule_id=rule.id,
+                    dev_eui=dev_eui,
+                    message=message,
                 )
+                session.add(alert)
                 session.commit()
+                self._notify_and_mark(session, alert, rule, message)
         except IntegrityError as exc:
             # Race de retry: outro worker persistiu o mesmo violation_id entre
             # o check e o commit. Só unique/PK é deduplicação; FK (regra

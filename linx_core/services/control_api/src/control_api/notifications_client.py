@@ -103,9 +103,7 @@ class NotificationsClient:
             response = self._client.post(
                 f"{self._base_url}{_NOTIFICATIONS_PATH}",
                 json=payload,
-                headers={
-                    "Authorization": f"Bearer {self._service_token}"
-                },
+                headers={"Authorization": f"Bearer {self._service_token}"},
                 timeout=self._timeout,
             )
         except httpx2.HTTPError as exc:

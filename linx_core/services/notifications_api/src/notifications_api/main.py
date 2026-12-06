@@ -19,7 +19,7 @@ _BEARER_PREFIX = "Bearer "
 def _extract_token(authorization: str | None) -> str | None:
     if not authorization or not authorization.startswith(_BEARER_PREFIX):
         return None
-    return authorization[len(_BEARER_PREFIX) :].strip()
+    return authorization.removeprefix(_BEARER_PREFIX).strip()
 
 
 def require_service_token(

@@ -8,8 +8,8 @@ from typing import Callable
 from notifications_api.config import (
     NotificationChannel,
     NotificationSettings,
-    settings as default_settings,
 )
+from notifications_api.config import settings as default_settings
 from notifications_api.email import send_email
 from notifications_api.exceptions import NotificationError
 from notifications_api.telegram import send_telegram
@@ -160,9 +160,7 @@ def notify_application(
             results=[],
         )
 
-    target = resolve_notification_target(
-        app_key, action_type, app_settings
-    )
+    target = resolve_notification_target(app_key, action_type, app_settings)
 
     if target.blocked_reason is not None:
         logger.warning(

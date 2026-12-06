@@ -37,7 +37,8 @@ def test_requires_bearer_token(client):
 
 def test_rejects_invalid_action_type(client, monkeypatch):
     monkeypatch.setattr(
-        "notifications_api.main.notify_application", lambda *args, **kwargs: None
+        "notifications_api.main.notify_application",
+        lambda *args, **kwargs: None,
     )
     response = client.post(
         "/api/v1/notifications/application",

@@ -6,8 +6,8 @@ import httpx2
 
 from notifications_api.config import (
     NotificationSettings,
-    settings as default_settings,
 )
+from notifications_api.config import settings as default_settings
 from notifications_api.exceptions import (
     NotificationConfigurationError,
     NotificationDeliveryError,
@@ -99,7 +99,9 @@ def send_telegram(
     except ValueError:
         body = None
     if isinstance(body, dict) and body.get("ok") is False:
-        description = _sanitize(str(body.get("description") or "not ok"), token)
+        description = _sanitize(
+            str(body.get("description") or "not ok"), token
+        )
         logger.warning(
             "telegram delivery not ok chat_id=%s error=%s",
             target,

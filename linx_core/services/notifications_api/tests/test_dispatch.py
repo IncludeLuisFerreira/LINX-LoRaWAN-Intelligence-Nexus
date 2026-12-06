@@ -131,9 +131,7 @@ def test_dispatch_runs_channels_in_parallel():
 
 def test_dispatch_without_channels_returns_empty_result():
     settings = _settings()
-    result = notify_application(
-        "app-1", "alerta", settings=settings
-    )
+    result = notify_application("app-1", "alerta", settings=settings)
     assert result.delivered is False
     assert result.results == []
     assert isinstance(result.results, list)
