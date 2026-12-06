@@ -36,8 +36,9 @@ export K3S_URL="$MASTER_URL"
 export K3S_TOKEN
 
 # Espera a API do K3s server ficar saudável antes de registrar o agent.
-# 300 × 2s = 10min de tolerância para o first boot do master.
-for i in $(seq 1 300); do
+# 600 × 2s = 20min de tolerância para o first boot do master (instalação do
+# AWS CLI + K3s + secrets-encryption pode passar de 10min em t3.small).
+for i in $(seq 1 600); do
   if curl -ksf "$MASTER_URL/healthz" >/dev/null; then
     break
   fi
@@ -45,7 +46,7 @@ for i in $(seq 1 300); do
 done
 
 if ! curl -ksf "$MASTER_URL/healthz" >/dev/null; then
-  echo "K3s master não respondeu em $MASTER_URL após 600s" >&2
+  echo "K3s master não respondeu em $MASTER_URL após 1200s" >&2
   exit 1
 fi
 

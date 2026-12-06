@@ -54,6 +54,32 @@ if ! printf '%s\n' "$PARAM_VALUE" | grep -Eq '^[A-Za-z_][A-Za-z0-9_]*='; then
   fail "o parâmetro SSM '$PARAM_NAME' não contém nenhuma linha KEY=value válida (formato env-file)."
 fi
 
+# Falha cedo em vez de deixar os pods em CrashLoop por chave ausente.
+REQUIRED_KEYS="
+POSTGRES_USER
+POSTGRES_PASSWORD
+POSTGRES_DB
+POSTGRES_REPLICATION_PASSWORD
+DATABASE_URL
+SERVICE_TOKEN
+PROVISIONER_SERVICE_TOKEN
+AGENT_SERVICE_TOKEN
+CHIRPSTACK_API_TOKEN
+RABBITMQ_ADMIN_USER
+RABBITMQ_ADMIN_PASSWORD
+RABBITMQ_TENANT_SECRET
+RABBITMQ_AMQP_URL
+"
+for key in $REQUIRED_KEYS; do
+  if ! printf '%s\n' "$PARAM_VALUE" | grep -q "^${key}="; then
+    fail "chave obrigatória ausente no parâmetro SSM '$PARAM_NAME': $key"
+  fi
+done
+
+if printf '%s\n' "$PARAM_VALUE" | grep -Eq '^DATABASE_URL=.*@postgres\.linx\.svc\.cluster\.local'; then
+  echo "WARNING: DATABASE_URL aponta para o Service headless 'postgres', que pode resolver para a réplica read-only. Use postgres-0.postgres.linx.svc.cluster.local para escrita." >&2
+fi
+
 # --from-env-file=/dev/stdin evita gravar o segredo em disco; o dry-run
 # permite aplicar de forma idempotente (create ou update).
 printf '%s\n' "$PARAM_VALUE" | kubectl -n "$NAMESPACE" create secret generic "$SECRET_NAME" \

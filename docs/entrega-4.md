@@ -1,11 +1,9 @@
 # Entrega 4 — Tolerância a Falhas e Segurança
 
-> **Status real desta entrega:** implementado e validado **localmente** com
-> testes direcionados, `terraform validate` e `kustomize`.
-> O `terraform apply` **não foi executado nesta sessão** e nenhum recurso AWS
-> foi criado. Tudo que depende de AWS/EC2/K3s está **preparado**; os recursos
-> AWS precisam ser criados pelo operador com `terraform apply` antes da
-> demonstração.
+> **Status real desta entrega:** implementado, **aplicado na AWS** e validado
+> em 2026-12-06 na conta do profile `linx-dev` (`us-east-2`). IAM, SSM, EBS,
+> CloudWatch, K3s, workloads base e Fluent Bit estão no ar. ALB e mTLS são
+> opt-in e **não foram ativados**. Evidências da execução real na seção 8.
 >
 > - **Issue:** [#339](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/issues/339)
 > - **Branch:** `feat/339-entrega-4`
@@ -37,9 +35,10 @@ A Entrega 4 cobre duas frentes:
 | 🟠 Parcial | Entregue com escopo reduzido; o restante está documentado como próximo passo. |
 | ⛔ Fora do escopo | Não faz parte da Entrega 4; candidato à Entrega 5. |
 
-> **Mensagem para a banca:** os itens 🟡 não estavam “no ar” nesta sessão. Eles
-> estão descritos como código, validados por `terraform validate`/`kustomize` e
-> dependem de execução do operador. Não confunda “preparado” com “aplicado”.
+> **Mensagem para a banca:** IAM/SSM/CloudWatch/Fluent Bit foram aplicados e
+> validados na AWS em 2026-12-06 (seção 8). Os itens restantes 🟡 são opt-in
+> conscientes: ALB (custo) e mTLS (quebra clientes sem certificado). Não
+> confunda “preparado” com “aplicado”.
 
 ## 2. Arquitetura AWS atual (após `terraform apply`)
 
@@ -795,10 +794,53 @@ rotação, imagens imutáveis por digest e GitOps/CI-CD de deploy.
 - [ ] Bucket de state/ALB/subscription/parâmetro efêmero revisados.
 - [ ] Spend limit e recursos órfãos conferidos.
 
-## 8. Validação local já executada
+## 8. Execução real na AWS (2026-12-06)
 
-Comandos executados nesta sessão (2026-12-05), sem `terraform apply` e sem
-alterar código de aplicação:
+Deploy executado na conta do profile `linx-dev`, região `us-east-2`:
+
+- `terraform apply`: **19 added, 5 changed, 0 destroyed**.
+- 3 nós K3s `Ready` (1 master + 2 workers).
+- Workloads base `Running/Ready`: 2 identity-api, 2 agent-bridge, 3 jobs-worker,
+  2 jobs-status-worker, Postgres primary/replica, RabbitMQ, Redis, 3 Fluent Bit.
+- `GET /health` do identity-api: `200 {"status":"ok","db":true}`.
+- Logs JSON chegando ao CloudWatch Log Group `/linx/k3s/containers`.
+- Alarme `linx-dev-log-errors` entrou em `ALARM` durante o incidente de
+  read-only (41 erros), comprovando coleta + filtro de métrica + alarme.
+- Falhas ao vivo:
+  - pod do identity-api deletado → recriado e `Ready`;
+  - holder do Lease `jobs-worker` deletado → novo líder assumiu;
+  - RabbitMQ em `replicas=0` → 3 jobs-workers `Ready=false` sem restart
+    (liveness não depende do broker) → recuperados ao subir RabbitMQ.
+- Segurança via API: sem token `401`, token inválido `401`, member no tenant A
+  `200`, tenant B `403`, lista filtrada para A, admin global `200`, applications
+  do tenant B para member `403`.
+
+### Correções operacionais descobertas no deploy
+
+1. **Secret incompleto:** `PROVISIONER_SERVICE_TOKEN` faltava no
+   `linx-secrets` antigo; identity-api e jobs-worker entravam em CrashLoop.
+   O script `sync-linx-secrets-from-ssm.sh` agora valida as chaves obrigatórias
+   antes de criar o Secret.
+2. **DATABASE_URL no Service headless:** `@postgres.linx.svc.cluster.local`
+   resolvia para a réplica read-only e causava
+   `ReadOnlySqlTransaction`. O valor correto para escrita é
+   `postgres-0.postgres.linx.svc.cluster.local` (o example já documenta).
+   O script agora emite warning se detectar o host headless.
+3. **Probes do RabbitMQ:** `timeoutSeconds: 1` reiniciava o broker durante o
+   boot; ajustado para 5s (readiness/liveness) com delays maiores.
+4. **Cloud-init dos workers:** o master levou mais de 10min no first boot em
+   `t3.small`; a espera dos workers foi aumentada de 600s para 1200s.
+5. **ChirpStack ausente:** criação de tenant via API depende do ChirpStack
+   (`CHIRPSTACK_HOST=localhost:8080` no cluster). Para a demo de RBAC, os dois
+   tenants e o vínculo foram semeados diretamente no Postgres primary.
+
+O ALB opt-in permaneceu desligado (`enable_alb=false`) e o overlay mTLS não foi
+aplicado; ambos seguem documentados como próximos passos.
+
+## 9. Validação local já executada
+
+Comandos executados nesta sessão (2026-12-06), incluindo o `terraform apply`
+real e as validações no cluster:
 
 | Comando | Resultado |
 | --- | --- |
