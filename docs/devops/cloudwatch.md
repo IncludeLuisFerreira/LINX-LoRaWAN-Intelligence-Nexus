@@ -127,8 +127,8 @@ Tela de máquinas e ALB. Mostra:
 - CPU por nó;
 - `StatusCheckFailed` por instância;
 - alarmes de CPU/status;
-- com `enable_alb = true`: 5XX, hosts unhealthy, requisições e latência do
-  target group.
+- com `enable_alb = true`: 5XX, hosts unhealthy, requisições (`Sum`) e latência
+  média (`Average`), ambos por `LoadBalancer`.
 
 Memória, disco e saúde interna do K3s **não** são coletados: não há agente
 para isso.
