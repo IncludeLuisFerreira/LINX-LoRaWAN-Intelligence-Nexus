@@ -399,6 +399,10 @@ O Terraform cria o Log Group, os filtros de métrica, o SNS, os alarmes, os
 dashboards e as consultas salvas. O manifesto do Fluent Bit não cria nenhum
 desses recursos.
 
+> O `LOG_GROUP_NAME` acima é hardcoded em `/linx/dev/k3s/containers` e
+> `auto_create_group` é `false`. Ao trocar `environment` no Terraform, atualize
+> este manifesto; caso contrário o agente escreve no grupo errado.
+
 Durante a migração do nome do Log Group, aplique **somente** este manifesto para
 não arrastar outras mudanças do kustomize:
 

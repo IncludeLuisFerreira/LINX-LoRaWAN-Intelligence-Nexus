@@ -65,7 +65,7 @@ variable "nodeport_enabled" {
 }
 
 variable "log_retention_days" {
-  description = "Retenção do CloudWatch Log Group /linx/k3s/containers, em dias."
+  description = "Retenção do CloudWatch Log Group /linx/<environment>/k3s/containers, em dias."
   type        = number
   default     = 7
 

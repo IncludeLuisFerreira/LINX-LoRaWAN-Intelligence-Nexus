@@ -56,6 +56,17 @@ antes de enviar a linha.
 | Filtro de métrica | `{ $.level = "ERROR" || $.level = "CRITICAL" }` |
 | Tópico de alarmes | `linx-dev-alerts` (SNS) |
 
+> **Acoplamento de ambiente:** o Terraform deriva o Log Group de
+> `${var.environment}`, mas `infra/kubernetes/base/fluent-bit.yaml` hardcodes
+> `/linx/dev/k3s/containers` e usa `auto_create_group false`. Ao trocar
+> `environment`, atualize o manifesto junto; caso contrário o agente tenta
+> escrever em `/linx/dev/...` e os logs são descartados sem erro visível.
+>
+> **Pendência conhecida:** o Terraform usa `environment = "dev"`, enquanto o
+> ConfigMap `linx-config` define `ENVIRONMENT=production` para os serviços. Os
+> dashboards rotulam o ambiente de recurso como `dev`; alinhar os dois valores
+> fica para uma task separada.
+
 O Terraform **cria** o Log Group, os filtros, as métricas, o tópico SNS, os
 alarmes, os dashboards e as consultas salvas. Ele **não** instala o Fluent Bit:
 o agente é um DaemonSet aplicado com os manifestos. O agente autentica com o
@@ -281,6 +292,23 @@ A demo padrão roda com `enable_alb = false` e não valida ALB. Se o ambiente
 estiver com ALB habilitado, mostrar a seção de ALB como bônus.
 
 ## Ordem de aplicação e janela do Log Group
+
+> **Atenção:** o `terraform apply` destrói o Log Group antigo
+> `/linx/k3s/containers` e **todo o histórico de 7 dias** nele. Se precisar
+> preservar os logs, exporte antes para S3:
+>
+> ```bash
+> aws logs create-export-task \
+>   --region us-east-2 \
+>   --log-group-name /linx/k3s/containers \
+>   --from "$(date -u -d '7 days ago' +%s)000" \
+>   --to "$(date -u +%s)000" \
+>   --destination <bucket-s3> \
+>   --destination-prefix cloudwatch-export/linx
+> ```
+>
+> A exportação exige um bucket S3 na mesma região e permissões
+> `logs:CreateExportTask`/`s3:PutObject`.
 
 1. `terraform apply` cria o Log Group novo e destrói o antigo no mesmo apply
    (`create_before_destroy`). Ele **não** redireciona o Fluent Bit.

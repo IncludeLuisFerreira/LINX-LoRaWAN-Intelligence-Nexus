@@ -200,6 +200,10 @@
 - **#118/#314 (métricas Prometheus):** ⛔ não feitas. Observabilidade atual é
   CloudWatch Logs + alarmes + dashboards CloudWatch; não há `/metrics` nem
   dashboard Prometheus.
+- **Ambiente divergente (pendência #345):** Terraform usa `environment = "dev"`,
+  mas o ConfigMap `linx-config` define `ENVIRONMENT=production`; o manifesto do
+  Fluent Bit também hardcodes `/linx/dev/k3s/containers`. Alinhar em task
+  separada.
 - **#107/#128 (backup/DR):** ⛔ não feitos. Não há pg_dump agendado, restore
   testado ou runbook de DR.
 - **#312 (HA do broker):** ⛔ não feita. RabbitMQ/Redis continuam singletons de

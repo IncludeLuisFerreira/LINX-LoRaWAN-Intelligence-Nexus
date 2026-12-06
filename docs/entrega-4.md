@@ -805,9 +805,11 @@ Deploy executado na conta do profile `linx-dev`, região `us-east-2`:
 - Workloads base `Running/Ready`: 2 identity-api, 2 agent-bridge, 3 jobs-worker,
   2 jobs-status-worker, Postgres primary/replica, RabbitMQ, Redis, 3 Fluent Bit.
 - `GET /health` do identity-api: `200 {"status":"ok","db":true}`.
-- Logs JSON chegando ao CloudWatch Log Group `/linx/dev/k3s/containers`.
-- Alarme `linx-dev-logs-errors-total` entrou em `ALARM` durante o incidente de
-  read-only (41 erros), comprovando coleta + filtro de métrica + alarme.
+- Logs JSON chegando ao CloudWatch Log Group `/linx/k3s/containers` (nome
+  anterior à reorganização do CloudWatch na #345).
+- Alarme `linx-dev-log-errors` entrou em `ALARM` durante o incidente de
+  read-only (41 erros), comprovando coleta + filtro de métrica + alarme. Nome
+  anterior à reorganização; o nome atual está na seção 3.3.
 - Falhas ao vivo:
   - pod do identity-api deletado → recriado e `Ready`;
   - holder do Lease `jobs-worker` deletado → novo líder assumiu;

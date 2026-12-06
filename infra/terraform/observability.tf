@@ -327,6 +327,8 @@ locals {
           metrics = [["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", aws_lb.this[0].arn_suffix, { label = "5XX" }]]
         }
       },
+    ]) : tolist([]),
+    var.enable_alb ? tolist([
       {
         type   = "metric"
         x      = 12
@@ -494,6 +496,8 @@ locals {
           ]
         }
       },
+    ]) : tolist([]),
+    var.enable_alb ? tolist([
       {
         type   = "metric"
         x      = 12

@@ -582,9 +582,10 @@ locals {
 ```
 
 > **Nota de execução:** Terraform 1.17 rejeita `? [ ... ] : []` quando os dois
-> ramos têm tamanhos de tupla diferentes. No código real, os widgets condicionais
-> de ALB usam `var.enable_alb ? tolist([...]) : tolist([])`; `terraform
-> validate` confirma.
+> ramos têm tamanhos de tupla diferentes. Cada widget condicional de ALB usa seu
+> próprio `var.enable_alb ? tolist([ ... ]) : tolist([])`; agrupar dois widgets
+> no mesmo `tolist` falha porque eles têm shapes de `metrics` diferentes. A
+> validação com provider mockado cobre `enable_alb = true` e `false`.
 
 - [ ] **Step 2: Criar os três dashboards**
 
