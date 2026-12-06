@@ -108,12 +108,10 @@ Serviço FastAPI com os recursos de identidade/catálogo:
 | `PATCH` | `/api/v1/tenant/{id}`      | Atualiza parcialmente um tenant.                   |
 | `DELETE`| `/api/v1/tenant/{id}`      | Remove um tenant (`204`).                          |
 | `POST`  | `/api/v1/tenant/{tenant_id}/invite`         | Gera convite admin-only (TTL 48h).    |
-|  `GET`  | `/api/v1/tenant/{id}/jobs/{job_id}`        | Consulta o status do job de provisionamento.      |
 
-> **Migração #334:** `device-profile` (Fase A), `/api/v1/devices` (Fase B) e
-> `/api/v1/tenant/{id}/applications` + status (Fase C) já foram movidos para o
-> `control_api`. Tenant, invite e jobs seguem no `identity_api` até as próximas
-> fases.
+> **Migração #334:** `device-profile` (Fase A), `/api/v1/devices` (Fase B),
+> applications/status (Fase C) e jobs (Fase D) já foram movidos para o
+> `control_api`. Tenant e invite seguem no `identity_api` até a Fase E.
 
 ### Rate limiting (#79)
 
@@ -155,9 +153,9 @@ o frontend monta o link de convite.
 ### `control_api` (REST — porta 8000 interna, atrás do gateway)
 
 Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
-host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices` e
-`/api/v1/tenant/{id}/applications` para cá; `/api/v1/auth` continua no
-`identity_api`.
+host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
+`/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` para cá;
+`/api/v1/auth` continua no `identity_api`.
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
@@ -174,6 +172,7 @@ host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices` e
 | `DELETE` | `/api/v1/tenant/{tenant_id}/applications/{application_id}` | Remove a application, container/rede e credencial RabbitMQ. |
 | `POST` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/provision` | Enfileira/reaproveita o job de provisionamento. |
 | `GET` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/status` | Consulta o status da instância. |
+| `GET` | `/api/v1/tenant/{tenant_id}/jobs/{job_id}` | Consulta o status do job de provisionamento (#334 Fase D). |
 | `GET`  | `/health` | Health check do banco (público, interno). |
 
 - JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).

@@ -1,6 +1,9 @@
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
+import jwt
 from fastapi.testclient import TestClient
+from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.jobs.constants import (
     JOB_EXCHANGE,
     JOB_TYPE_PROVISION_APPLICATION,
@@ -10,10 +13,35 @@ from linx_shared.models.job import Job
 from linx_shared.models.tenant import Tenant
 from sqlalchemy.orm import Session
 
-from identity_api.main import app
-from tests.auth import AUTH
+from control_api.main import app
 
-client = TestClient(app, headers=AUTH)
+SERVICE_TOKEN = "test-service-token-0123456789abcdef"
+client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
+
+
+def _jwt_headers(
+    jwt_private_key: str,
+    tenant_id: UUID | str,
+    *,
+    permissions: list[str] | None = None,
+) -> dict[str, str]:
+    now = datetime.now(timezone.utc)
+    claims = {
+        "sub": str(uuid4()),
+        "type": "access",
+        "is_admin": False,
+        "permissions": (
+            [f"tenant:{tenant_id}:read"]
+            if permissions is None
+            else permissions
+        ),
+        "iss": JWT_ISSUER,
+        "aud": ACCESS_TOKEN_AUDIENCE,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=5)).timestamp()),
+    }
+    token = jwt.encode(claims, jwt_private_key, algorithm="RS256")
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _seed_job(
@@ -92,3 +120,44 @@ def test_failed_job_returns_error(db_session):
     body = response.json()
     assert body["status"] == "failed"
     assert body["error"] == error
+
+
+def test_get_job_without_credentials_returns_401(db_session):
+    job = _seed_job(db_session, status="pending")
+
+    response = client.get(
+        _job_url(job.tenant_id, job.id),
+        headers={"X-Service-Token": ""},
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Could not validate credentials"}
+
+
+def test_get_job_without_tenant_read_claim_returns_403(
+    db_session, jwt_private_key
+):
+    job = _seed_job(db_session, status="pending")
+
+    response = client.get(
+        _job_url(job.tenant_id, job.id),
+        headers=_jwt_headers(jwt_private_key, job.tenant_id, permissions=[]),
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant access denied"}
+
+
+def test_get_job_with_tenant_read_claim_returns_200(
+    db_session, jwt_private_key
+):
+    job = _seed_job(db_session, status="succeeded", result={"port": 8421})
+
+    response = client.get(
+        _job_url(job.tenant_id, job.id),
+        headers=_jwt_headers(jwt_private_key, job.tenant_id),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "succeeded"
+    assert response.json()["result"] == {"port": 8421}
