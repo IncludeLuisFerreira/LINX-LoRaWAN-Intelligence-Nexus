@@ -1,9 +1,13 @@
+import base64
 import math
 from datetime import datetime
 from typing import Literal
 
 from linx_shared.core.uuid4 import UUID4
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+_HEX16 = r"^[0-9a-fA-F]{16}$"
+_MAX_DOWNLINK_BYTES = 242
 
 
 class RuleCreate(BaseModel):
@@ -47,3 +51,39 @@ class RuleResponse(BaseModel):
     synced_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class DownlinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dev_eui: str = Field(pattern=_HEX16)
+    payload: str = Field(min_length=1)
+    f_port: int = Field(default=1, ge=1, le=223)
+    confirmed: bool = False
+
+    @field_validator("dev_eui")
+    @classmethod
+    def _normalize_dev_eui(cls, value: str) -> str:
+        return value.lower()
+
+    @field_validator("payload")
+    @classmethod
+    def _validate_payload(cls, value: str) -> str:
+        try:
+            decoded = base64.b64decode(value, validate=True)
+        except ValueError as exc:
+            raise ValueError("payload must be valid base64") from exc
+        if not decoded:
+            raise ValueError("payload must not be empty")
+        if len(decoded) > _MAX_DOWNLINK_BYTES:
+            raise ValueError(
+                f"payload must be at most {_MAX_DOWNLINK_BYTES} bytes"
+            )
+        return value
+
+    def decoded_payload(self) -> bytes:
+        return base64.b64decode(self.payload, validate=True)
+
+
+class DownlinkResponse(BaseModel):
+    status: Literal["queued"]

@@ -64,6 +64,8 @@ class FakeChirpStackClient:
         self.profile_error: ExternalServiceError | None = None
         self.tenant_error: ExternalServiceError | None = None
         self.application_error: ExternalServiceError | None = None
+        self.enqueued: list[tuple[str, bytes, int, bool]] = []
+        self.enqueue_error: ExternalServiceError | None = None
 
     def create_tenant(self, name: str, description: str) -> str:
         if self.tenant_error is not None:
@@ -138,3 +140,10 @@ class FakeChirpStackClient:
         if self.profile_error is not None:
             raise self.profile_error
         return self.profiles
+
+    def enqueue(
+        self, dev_eui: str, data: bytes, f_port: int, confirmed: bool
+    ) -> None:
+        if self.enqueue_error is not None:
+            raise self.enqueue_error
+        self.enqueued.append((dev_eui, data, f_port, confirmed))

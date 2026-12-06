@@ -28,6 +28,7 @@ from control_api.notifications_client import (
 )
 from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
+from control_api.routes.downlinks import router as downlinks_router
 from control_api.routes.rules import router as rules_router
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,7 @@ def create_app() -> FastAPI:
     )
     application.include_router(device_profile_router)
     application.include_router(devices_router)
+    application.include_router(downlinks_router)
 
     return application
 
