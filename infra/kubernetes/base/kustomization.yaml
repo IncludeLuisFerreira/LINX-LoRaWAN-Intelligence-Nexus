@@ -7,6 +7,7 @@ resources:
   - rabbitmq.yaml
   - linx-config.yaml
   - identity-api.yaml
+  - frontend.yaml
   - jobs-worker.yaml
   - jobs-status-worker.yaml
   - fluent-bit.yaml

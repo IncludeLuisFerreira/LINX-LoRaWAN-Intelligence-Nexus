@@ -451,15 +451,18 @@ descomente o patch de `imagePullSecrets` no `kustomization.yaml` e crie o Secret
 ### Overlay `nodeport` e ALB do Terraform
 
 O overlay `infra/kubernetes/overlays/nodeport` expõe o `identity-api` na porta
-30080. Ele é pré-requisito para o ALB opt-in do Terraform (`enable_alb = true`),
-cujo target group aponta para essa porta:
+30080 e o `frontend` (SPA) na 30081. Ele é pré-requisito para o ALB opt-in do
+Terraform (`enable_alb = true`): o target group do plano de controle aponta
+para 30080 e o listener 8080 da plataforma usa o target group da 30081.
 
 ```bash
 kubectl apply -k infra/kubernetes/overlays/nodeport
 ```
 
-Sem esse overlay, o ALB sobe mas os targets ficam unhealthy no health check
-`/health`.
+Sem esse overlay, o ALB sobe mas os targets ficam unhealthy (`/health` no
+`identity-api` e `/` no `frontend`). O CloudFront do site usa o listener 80;
+a SPA da plataforma usa uma distribuição própria no listener 8080 (issue
+#357), ambos criados pelo Terraform.
 
 ## mTLS gRPC opt-in (removido com o `agent_bridge`, #336)
 

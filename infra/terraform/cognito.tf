@@ -3,15 +3,18 @@
 locals {
   cognito_count   = var.enable_alb ? 1 : 0
   frontend_domain = one(aws_cloudfront_distribution.frontend[*].domain_name)
+  platform_domain = one(aws_cloudfront_distribution.platform[*].domain_name)
 
   cognito_callback_urls = var.enable_alb ? [
     "http://localhost:4321/api/auth/callback",
     "https://${local.frontend_domain}/api/auth/callback",
+    "https://${local.platform_domain}/auth/callback",
   ] : []
 
   cognito_logout_urls = var.enable_alb ? [
     "http://localhost:4321/",
     "https://${local.frontend_domain}/",
+    "https://${local.platform_domain}/",
   ] : []
 }
 

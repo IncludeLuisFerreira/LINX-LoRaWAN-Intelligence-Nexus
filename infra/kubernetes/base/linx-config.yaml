@@ -29,6 +29,7 @@ data:
   #   terraform -chdir=infra/terraform output -raw cognito_client_id
   #   terraform -chdir=infra/terraform output -raw cognito_user_pool_id
   #   terraform -chdir=infra/terraform output -raw frontend_cloudfront_url
+  #   terraform -chdir=infra/terraform output -raw platform_cloudfront_url
   COGNITO_DOMAIN: ""
   COGNITO_CLIENT_ID: ""
   COGNITO_REGION: "us-east-2"
@@ -36,6 +37,8 @@ data:
   SITE_URL: "http://localhost:4321"
   ALLOWED_ORIGINS: ""
   POST_LOGIN_REDIRECT: "/"
+  # URL da SPA (issue #357). O identity_api usa o valor como destino padrão do
+  # callback em mode=platform; vazio faz o login da plataforma responder 503.
   PLATFORM_APP_URL: ""
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"
