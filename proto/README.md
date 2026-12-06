@@ -16,26 +16,32 @@ A geração dos stubs Python é feita na issue #20.
 
 | RPC              | Request        | Response     | Direção                         | Uso (Sprint) |
 | ---------------- | -------------- | ------------ | ------------------------------- | ------------ |
-| `GetAppConfig`   | `AppId`        | `AppConfig`  | Client Agent → SaaS             | Config do tenant sob demanda (S2) |
+| `GetAppConfig`   | `AppId`        | `AppConfig`  | Client Agent → SaaS             | **Depreciado em 2026-12-04** (#336) |
 | `IngestTelemetry`| `TelemetryEvent` | `Ack`      | SaaS → Client Agent             | Ingestão de telemetria (S2/S3) |
 | `SyncRule`       | `Rule`         | `Ack`        | SaaS → Client Agent             | Replicar regra ao tenant (S6) |
 | `ReportViolation`| `Violation`    | `Ack`        | Client Agent → SaaS             | Notificar violação de regra (S6) |
 
-> **Nota sobre direção (bidirecional):** o contrato é único, mas cada lado
-> expõe um servidor gRPC conforme o RPC. O **Linx Core** hospeda
-> `GetAppConfig` e `ReportViolation`; o **Client Agent API** (middleware
-> compartilhado) hospeda `SyncRule` e `IngestTelemetry`. A persistência de
-> telemetria é feita pelo serviço `telemetry_consumer`, que consome o
-> exchange RabbitMQ `linx.telemetry` e grava no TimescaleDB do tenant.
-> O RPC `IngestTelemetry` cobre o caminho de roteamento do SaaS (Sprint 3), a
-> confirmar na implementação.
+> **Deprecação (2026-12-04, #336):** o `agent_bridge` foi removido como
+> serviço de runtime; `GetAppConfig` deixa de existir e nenhum host devolve
+> `db_password`. O `ReportViolation` é hospedado pelo `control_api` (cliente
+> no tenant: #95); o `SyncRule` continua sendo emitido pelo `control_api`
+> para o tenant (receptor: #98). O contrato e os stubs continuam
+> compartilhados e intocados.
 
-> **Segurança:** `AppConfig.db_password` trafega em texto plano no gRPC, por
-> isso o canal `client_agent ↔ agent_bridge` usa mTLS obrigatório (#82): CA
-> compartilhada, certificado do servidor e certificado do cliente validados no
-> handshake. Configuração em `linx_core/.env.example` e
-> `middleware/services/client_agent/.env.example`; geração em
-> `scripts/gen-grpc-certs.sh`.
+> **Nota sobre direção (bidirecional):** o contrato é único, mas cada lado
+> expõe um servidor gRPC conforme o RPC. O **plano de controle**
+> (`control_api`) hospeda `ReportViolation`; o **Client Agent API**
+> (middleware compartilhado) hospeda `SyncRule` e `IngestTelemetry`. A
+> persistência de telemetria é feita pelo serviço `telemetry_consumer`, que
+> consome o exchange RabbitMQ `linx.telemetry` e grava no TimescaleDB do
+> tenant. O RPC `IngestTelemetry` cobre o caminho de roteamento do SaaS
+> (Sprint 3), a confirmar na implementação.
+
+> **Segurança:** `GetAppConfig` foi removido; nenhum RPC do plano de controle
+> devolve credencial de banco. `ReportViolation` exige o metadado
+> `authorization: Bearer <AGENT_REPORT_TOKEN>` (mín. 32 chars, distinto dos
+> demais tokens); mTLS é opcional — geração em `scripts/gen-grpc-certs.sh`
+> (host default `control_api`, cliente `linx-tenant-agent`).
 
 ## Mensagens
 
