@@ -235,8 +235,8 @@ sanitizados antes de log/raise.
   publicada no host, healthcheck em `/health`; `control_api` recebe
   `NOTIFICATIONS_API_URL=http://notifications_api:8000`.
 - `linx_core/.env.example` documenta todas as variáveis com placeholders
-  seguros; `linx_core/notifications_api.env.example` documenta segredos do
-  serviço.
+  seguros; não há env file separado para o serviço porque `control_api` e
+  `notifications_api` precisam do mesmo `NOTIFICATIONS_SERVICE_TOKEN`.
 - `linx_core/.env` local recebe os valores reais/vazios, mas **não é
   commitado** (já é ignorado pelo Git).
 

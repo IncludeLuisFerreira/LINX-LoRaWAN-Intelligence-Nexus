@@ -133,10 +133,7 @@ services:
       context: .
       dockerfile: services/notifications_api/Dockerfile
     restart: unless-stopped
-    env_file:
-      - .env
-      - path: notifications_api.env
-        required: false
+    env_file: .env
     expose:
       - "8000"
     networks:

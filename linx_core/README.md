@@ -215,6 +215,23 @@ aplicação e dispara Telegram e/ou e-mail.
 - Entrega é best-effort: o `Alert` persistido não é perdido se o serviço estiver
   indisponível; `Alert.notified` só vira `true` quando há entrega.
 
+Teste manual do serviço (com o `.env` preenchido e o serviço rodando em
+`:8001`):
+
+```bash
+TOKEN=$(grep '^NOTIFICATIONS_SERVICE_TOKEN=' .env | cut -d= -f2-)
+curl -sS -X POST http://localhost:8001/api/v1/notifications/application \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"application_id":"<app-uuid>","action_type":"telegram","message":"teste"}'
+```
+
+Para o teste real, configure `TELEGRAM_BOT_TOKEN`/`TELEGRAM_DEFAULT_CHAT_ID`
+ou `SMTP_*` e `NOTIFICATION_APPS` no `.env`, crie uma regra com
+`action_type=telegram`/`email`, dispare um `ReportViolation` pelo tenant e
+confira `alert.notified=true` no Postgres. O endpoint retorna `delivered` e um
+resultado por canal; falha de um canal não impede o outro.
+
 ### `docker_provisioner` (gRPC — porta 50052)
 
 Serviço interno que cria e reaproveita containers Docker por aplicação. É o
@@ -550,8 +567,7 @@ cd linx_core
 cp .env.example .env   # ajuste POSTGRES_PASSWORD, RABBITMQ_ADMIN_PASSWORD, SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e DOCKER_GID
 cp identity_api.env.example identity_api.env   # JWT_PRIVATE_KEY e APP_KEY_ENCRYPTION_KEY só no identity_api
 cp control_api.env.example control_api.env     # JWT_PUBLIC_KEY e AGENT_REPORT_TOKEN do gRPC (openssl rand -hex 32)
-# opcional: isolar segredos de notificação fora do .env compartilhado
-cp notifications_api.env.example notifications_api.env
+# preencha também NOTIFICATIONS_SERVICE_TOKEN, TELEGRAM_* e SMTP_* no .env
 docker compose up -d --build
 curl -i http://localhost:8000/health
 ```
