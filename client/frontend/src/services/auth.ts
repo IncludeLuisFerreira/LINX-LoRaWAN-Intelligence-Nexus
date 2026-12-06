@@ -24,3 +24,26 @@ export async function login(
 
   return data;
 }
+
+/** Base das rotas server-side de Cognito (CloudFront/identity_api). */
+export function authBaseUrl(): string {
+  return import.meta.env.VITE_AUTH_URL ?? '/api/auth';
+}
+
+/** URL da Hosted UI via identity_api; volta para `redirectTo` com um code. */
+export function buildCognitoLoginUrl(redirectTo: string): string {
+  const url = new URL(`${authBaseUrl()}/login`, window.location.origin);
+  url.searchParams.set('mode', 'platform');
+  url.searchParams.set('redirect_to', redirectTo);
+  return url.toString();
+}
+
+/** Troca o code de curta duração do callback por um JWT próprio. */
+export async function exchangeCognitoCode(
+  code: string,
+): Promise<LoginResponse> {
+  const { data } = await api.post<LoginResponse>('/auth/cognito/exchange', {
+    code,
+  });
+  return data;
+}

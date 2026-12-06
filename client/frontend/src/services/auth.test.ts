@@ -4,7 +4,7 @@ const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 
 vi.mock('./api', () => ({ api: { post } }));
 
-import { login } from './auth';
+import { login, buildCognitoLoginUrl, exchangeCognitoCode } from './auth';
 
 describe('login', () => {
   beforeEach(() => {
@@ -29,5 +29,30 @@ describe('login', () => {
     await expect(login('user@example.com', 'wrong')).rejects.toThrow(
       'Invalid credentials',
     );
+  });
+
+  it('builds the Cognito login URL with platform mode and redirect', () => {
+    vi.stubEnv('VITE_AUTH_URL', '/api/auth');
+    const url = new URL(
+      buildCognitoLoginUrl('http://localhost:5173/auth/callback'),
+    );
+
+    expect(url.pathname).toBe('/api/auth/login');
+    expect(url.searchParams.get('mode')).toBe('platform');
+    expect(url.searchParams.get('redirect_to')).toBe(
+      'http://localhost:5173/auth/callback',
+    );
+    vi.unstubAllEnvs();
+  });
+
+  it('exchanges the Cognito code for an identity_api JWT', async () => {
+    post.mockResolvedValue({ data: { access_token: 'jwt-access' } });
+
+    await expect(exchangeCognitoCode('one-time-code')).resolves.toEqual({
+      access_token: 'jwt-access',
+    });
+    expect(post).toHaveBeenCalledWith('/auth/cognito/exchange', {
+      code: 'one-time-code',
+    });
   });
 });

@@ -76,6 +76,24 @@ resource "aws_security_group_rule" "alb_to_nodes" {
   source_security_group_id = aws_security_group.alb[0].id
 }
 
+data "aws_ec2_managed_prefix_list" "cloudfront" {
+  count = var.enable_alb ? 1 : 0
+  name  = "com.amazonaws.global.cloudfront.origin-facing"
+}
+
+# CloudFront -> ALB (site estático chama /api/*).
+resource "aws_security_group_rule" "cloudfront_to_alb_http" {
+  count = var.enable_alb ? 1 : 0
+
+  type              = "ingress"
+  description       = "CloudFront to ALB HTTP"
+  from_port         = 80
+  to_port           = 80
+  protocol          = "tcp"
+  security_group_id = aws_security_group.alb[0].id
+  prefix_list_ids   = [data.aws_ec2_managed_prefix_list.cloudfront[0].id]
+}
+
 resource "aws_security_group" "alb" {
   count = var.enable_alb ? 1 : 0
 

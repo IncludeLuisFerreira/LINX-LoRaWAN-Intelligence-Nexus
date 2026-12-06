@@ -56,6 +56,17 @@ services:
       - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-100/minute}
       - RATE_LIMIT_LOGIN=${RATE_LIMIT_LOGIN:-10/minute}
       - REDIS_URL=redis://redis:6379/1
+      # Cognito / site institucional (issue #347). Sem os três primeiros
+      # valores as rotas /api/auth/* respondem 503.
+      - COGNITO_DOMAIN=${COGNITO_DOMAIN:-}
+      - COGNITO_CLIENT_ID=${COGNITO_CLIENT_ID:-}
+      - COGNITO_CLIENT_SECRET=${COGNITO_CLIENT_SECRET:-}
+      - COGNITO_REGION=${COGNITO_REGION:-us-east-2}
+      - COGNITO_USER_POOL_ID=${COGNITO_USER_POOL_ID:-}
+      - SITE_URL=${SITE_URL:-http://localhost:4321}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:5173}
+      - POST_LOGIN_REDIRECT=${POST_LOGIN_REDIRECT:-/}
+      - PLATFORM_APP_URL=${PLATFORM_APP_URL:-http://localhost:5173}
       # Só as redes bridge do Docker (containers nginx). Não confie em 10/8
       # ou 192.168/16 por default: a porta 8000 é publicada no host.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12}

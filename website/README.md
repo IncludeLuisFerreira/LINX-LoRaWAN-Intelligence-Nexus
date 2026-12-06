@@ -144,40 +144,36 @@ O comportamento é controlado por atributos de dados:
 
 ---
 
-## Autenticação (Auth0)
+## Autenticação (Cognito)
 
-O login usa **OAuth2/OIDC com Authorization Code + PKCE** em `/api/auth/*`:
+O site é **estático**. O login/cadastro usa a Hosted UI do Amazon Cognito e é
+processado pelo `identity_api`, atrás do CloudFront em `/api/auth/*`:
 
-- `GET /api/auth/login` — inicia o fluxo (aceita `screen_hint` e `login_hint`).
-- `GET /api/auth/callback` — valida `state`/`nonce`, troca o code e cria a sessão.
-- `GET /api/auth/me` — retorna o usuário da sessão (ou `401`).
-- `POST /api/auth/logout` — limpa a sessão e encerra no Auth0.
+- `GET /api/auth/login` — inicia o fluxo (Authorization Code + PKCE S256).
+  `?signup=1` abre `/signup` da Hosted UI.
+- `GET /api/auth/callback` — valida `state`/`nonce`, troca o code, verifica o
+  `id_token` no JWKS do user pool e cria a sessão.
+- `GET /api/auth/me` — retorna `{ user, tenant }` ou `401`.
+- `POST /api/auth/logout` — limpa o cookie e encerra a sessão no Cognito.
 
-A sessão fica num cookie `linx_session` **httpOnly, SameSite=Lax e cifrado**
-(JWE via `jose`). O cookie é **host-only**: pertence apenas ao domínio do
-website e **não é compartilhado com o app da plataforma**. Por isso o callback
-redireciona para `POST_LOGIN_REDIRECT` (same-origin) e não para o app.
+A sessão fica no cookie `linx_session` **httpOnly, SameSite=Lax e Secure em
+HTTPS**, com JWT RS256 emitido pelo `identity_api` (TTL de 7 dias). O cookie é
+host-only e pertence ao domínio público do site.
 
-O `redirect_uri` do OAuth é calculado a partir da **origem da requisição**
-(`X-Forwarded-Host`/`Host`), validada contra uma allowlist: `SITE_URL`,
-`ALLOWED_ORIGINS` e os domínios `VERCEL_*` injetados pela plataforma. Assim o
-login funciona tanto em produção quanto nos **preview deployments** da Vercel
-sem reconfigurar `SITE_URL`. Host fora da allowlist cai de volta para `SITE_URL`
-(evita host header injection).
+No primeiro login/cadastro o `identity_api` resolve o usuário por e-mail e, se
+não houver vínculo, cria o `Tenant` no ChirpStack e o `TenantUser` como admin.
+`Application` e provisionamento continuam sendo criados pelo usuário no
+dashboard, no fluxo assíncrono existente (`pending` → `provisioning` →
+`running`/`error`).
 
-> No Auth0, cadastre as **Allowed Callback URLs** e **Allowed Logout URLs**
-> cobrindo produção e previews, ex.:
-> `https://SEU-SITE.vercel.app/api/auth/callback` e
-> `https://*-SEU-TIME.vercel.app/api/auth/callback`.
+Em desenvolvimento, `npm run dev` faz proxy de `/api` para
+`http://localhost:8000` (veja `astro.config.mjs`). O `identity_api` precisa de
+`SITE_URL=http://localhost:4321` e das credenciais Cognito no ambiente.
 
-> Integração de SSO entre website e app é trabalho futuro. O app atual usa
-> autenticação própria e não lê este cookie.
-
-As proteções de CSRF das rotas sob demanda usam o `security.checkOrigin` do
-Astro, habilitado explicitamente em `astro.config.mjs`.
-
-Testes: `npm run test:run` (Vitest, alias de `astro:env/server` em
-`src/test/env.ts`).
+> O login por e-mail/senha do dashboard (`client/frontend`) continua
+> disponível; usuários criados via Cognito também podem entrar pelo botão
+> “Entrar com Cognito”, que troca o código do callback por um JWT próprio do
+> `identity_api`.
 
 ---
 
@@ -192,6 +188,16 @@ Testes: `npm run test:run` (Vitest, alias de `astro:env/server` em
 
 ## Deploy
 
-O serviço já possui `Dockerfile` e `nginx.conf` (ver histórico do repositório e
-`deploy/`). O build gera `dist/` estático; o nginx serve os arquivos e aplica
-cache/headers.
+O build gera `dist/` estático. O deploy é feito no bucket S3 privado
+`${name_prefix}-frontend` e servido pelo CloudFront (ver `infra/terraform`).
+O CloudFront encaminha `/api/*` para o ALB do `identity_api` e reescreve
+caminhos de diretório (`/about/` → `/about/index.html`) via CloudFront
+Function.
+
+```bash
+npm run build
+aws s3 sync dist/ "s3://$(terraform -chdir=../infra/terraform output -raw frontend_bucket_name)" --delete
+aws cloudfront create-invalidation \
+  --distribution-id "$(terraform -chdir=../infra/terraform output -raw frontend_cloudfront_distribution_id)" \
+  --paths "/*"
+```
