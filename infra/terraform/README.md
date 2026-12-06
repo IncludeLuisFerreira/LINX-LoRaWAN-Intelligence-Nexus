@@ -18,7 +18,7 @@ opcional. O estado fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10
 | Computação | 1 master K3s (`t3.small`) + `node_count` workers (`t3.small`), Ubuntu 22.04, IP público, IMDSv2 obrigatório, root EBS gp3 20 GiB criptografado. |
 | K3s | Server com `--secrets-encryption`; token gerado por `random_password`, salvo em `/linx/k3s/token` (SSM `SecureString`) e buscado no first boot via instance profile. |
 | IAM | Role/instance profile `linx-k3s-node` com CloudWatch Logs/Metrics, leitura dos parâmetros SSM do projeto e `kms:Decrypt` na chave `alias/aws/ssm`. Sem chaves de acesso estáticas. |
-| Observabilidade | Log Group `/linx/k3s/containers`, tópico SNS de alarmes, alarmes de CPU/status check/erros de log e, com ALB, 5XX/unhealthy hosts. O Fluent Bit que envia os logs é um DaemonSet em `infra/kubernetes/base/fluent-bit.yaml`, aplicado junto com os manifests. Sem dashboard. |
+| Observabilidade | Log Group `/linx/dev/k3s/containers`, dois filtros de métrica, tópico SNS, alarmes de CPU/status/erros, três dashboards por domínio e quatro consultas Logs Insights. O Fluent Bit é um DaemonSet em `infra/kubernetes/base/fluent-bit.yaml`, aplicado separadamente. |
 | ALB | Opt-in (`enable_alb = true`), público, em duas AZs, target group `instance` na porta 30080 com health check `GET /health`. HTTP 80 e HTTPS 443 opcional via certificado ACM. |
 | Segredos da app | Parâmetro SSM opcional `/linx/app-secrets` (`SecureString`, env-file) criado só quando `linx_app_secrets_env` é informado. |
 
@@ -345,7 +345,7 @@ verifique os pods depois da reescrita.
 A role `linx-k3s-node` (inline policy de mesmo nome) permite apenas:
 
 - `logs:CreateLogStream`, `logs:PutLogEvents` e `logs:DescribeLogStreams` no
-  Log Group `/linx/k3s/containers` e seus streams;
+  Log Group `/linx/dev/k3s/containers` e seus streams;
 - `logs:DescribeLogGroups` em `*` (a API não tem recurso por grupo);
 - `cloudwatch:PutMetricData` em `*` (idem);
 - `ssm:GetParameter`/`ssm:GetParameters` em `/linx/k3s/token` e no parâmetro de
@@ -383,55 +383,23 @@ curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
 
 ## CloudWatch e SNS
 
-O Terraform cria:
+O Terraform cria o Log Group `/linx/dev/k3s/containers`, dois filtros de métrica
+(`LINX/Application/LogErrors` e `LogErrorsByService`), o tópico SNS
+`linx-<environment>-alerts`, os alarmes, três dashboards por domínio e quatro
+consultas Logs Insights salvas.
 
-- Log Group `/linx/k3s/containers` com a retenção de `log_retention_days`;
-- tópico SNS `linx-<environment>-alerts` e subscription de e-mail opcional;
-- filtro de métrica `{ $.level = "ERROR" || $.level = "CRITICAL" }`
-  (namespace `LINX/Logs`, métrica `ErrorCount`) e alarme `>= 5` em 5 minutos
-  com `treat_missing_data = "notBreaching"`;
-- alarmes de CPU `> cpu_alarm_threshold` (período 300s, 2 avaliações) no master
-  e em cada worker;
-- `StatusCheckFailed >= 1` (período 60s, 2 avaliações) no master e em cada
-  worker;
-- com `enable_alb = true`: `HTTPCode_Target_5XX_Count >= 5` em 5 minutos e
-  `UnHealthyHostCount >= 1`.
-
-Todos os alarmes publicam no SNS. A subscription por e-mail só passa a
-entregar depois da confirmação no e-mail enviado pela AWS.
-
-> **Ordem de instalação:** o Terraform cria o Log Group, o filtro, a role e os
-> alarmes, mas **não instala o agente de log**. O Fluent Bit é um DaemonSet
-> (`infra/kubernetes/base/fluent-bit.yaml`) incluído no kustomize base: rode
-> `kubectl apply -k infra/kubernetes` depois do `terraform apply`. O pod usa o
-> instance profile `linx-k3s-node` via IMDSv2 e envia os logs para
-> `/linx/k3s/containers`; o filtro espera JSON com `level` no topo, formato
-> ativado por `LOG_FORMAT=json` no ConfigMap `linx-config`. Detalhes e
-> troubleshooting em [`docs/devops/cloudwatch.md`](../../docs/devops/cloudwatch.md).
-
-Verificação do agente e do envio:
+O Fluent Bit é um DaemonSet aplicado separadamente. Depois do `terraform apply`,
+aplique **somente** o manifesto do agente para não arrastar outras mudanças do
+kustomize:
 
 ```bash
-# DaemonSet do agente (aplicado com os manifestos, não pelo Terraform)
-kubectl -n linx get ds fluent-bit
-kubectl -n linx get pods -l app.kubernetes.io/name=fluent-bit -o wide
-
-aws logs describe-log-groups --region us-east-2 \
-  --log-group-name-prefix /linx/k3s/containers
-
-aws logs tail /linx/k3s/containers --follow --region us-east-2
-
-aws logs describe-metric-filters --region us-east-2 \
-  --log-group-name /linx/k3s/containers
-
-aws cloudwatch describe-alarms --region us-east-2 \
-  --alarm-name-prefix "linx-dev-" \
-  --query 'MetricAlarms[].{Name:AlarmName,State:StateValue,Metric:MetricName,Threshold:Threshold}'
-
-aws sns list-subscriptions-by-topic \
-  --topic-arn "$(terraform -chdir=infra/terraform output -raw sns_alerts_topic_arn)" \
-  --region us-east-2
+kubectl apply -f infra/kubernetes/base/fluent-bit.yaml
+kubectl -n linx rollout status ds/fluent-bit
 ```
+
+Catálogo de dashboards, nomes, consultas, demo, janela de transição do Log
+Group e troubleshooting:
+[`docs/devops/cloudwatch.md`](../../docs/devops/cloudwatch.md).
 
 ## ALB opt-in (custo)
 

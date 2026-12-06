@@ -2,8 +2,14 @@
 
 > **Status real desta entrega:** implementado, **aplicado na AWS** e validado
 > em 2026-12-06 na conta do profile `linx-dev` (`us-east-2`). IAM, SSM, EBS,
-> CloudWatch, K3s, workloads base e Fluent Bit estão no ar. ALB e mTLS são
-> opt-in e **não foram ativados**. Evidências da execução real na seção 8.
+> CloudWatch, K3s, workloads base e Fluent Bit estavam no ar nessa data. ALB e
+> mTLS são opt-in e **não foram ativados**. Evidências da execução real na
+> seção 8.
+>
+> **Nota de estado (2026-12-06, pós-#345):** a conta foi limpa depois da
+> entrega; não há mais bucket de state, EC2, Log Group, alarmes ou dashboards
+> provisionados. O conteúdo abaixo é histórico; para o estado atual de
+> observabilidade, veja [`docs/devops/cloudwatch.md`](devops/cloudwatch.md).
 >
 > - **Issue:** [#339](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/issues/339)
 > - **Branch:** `feat/339-entrega-4`
@@ -62,9 +68,10 @@ A Entrega 4 cobre duas frentes:
 - **IMDSv2 obrigatório** (`http_tokens = "required"`, hop limit 2).
 - **K3s server** sobe com `--secrets-encryption`, criptografando Secrets do
   Kubernetes em repouso no etcd.
-- **CloudWatch:** Log Group `/linx/k3s/containers`, retenção configurável
-  (default 7 dias), filtro de métrica `LINX/Logs/ErrorCount`, alarmes de
-  CPU/status check/erros de log e, com ALB, 5XX/unhealthy hosts.
+- **CloudWatch:** Log Group `/linx/dev/k3s/containers`, retenção configurável
+  (default 7 dias), métricas `LINX/Application/LogErrors` e
+  `LogErrorsByService`, três dashboards por domínio, quatro consultas Logs
+  Insights salvas e alarmes de CPU/status/erros; com ALB, 5XX/unhealthy hosts.
 - **SNS:** tópico `linx-<environment>-alerts`, com subscription de e-mail
   opcional (só entrega após confirmação).
 - **ALB opt-in** (`enable_alb = true`): target group `instance` na porta 30080,
@@ -156,9 +163,10 @@ A Entrega 4 cobre duas frentes:
 | JSON logs com `request_id` | `linx_shared.logging` emite `timestamp`, `level`, `service`, `environment`, `logger`, `message`, `request_id`, `exception`/`trace_id`/`event`/`duration_ms` quando aplicável. `RequestIdMiddleware` lê/gera `X-Request-ID` e devolve o header. `LOG_FORMAT=json` no ConfigMap. | `linx_core/shared/tests/test_logging.py`; `kubectl -n linx logs deploy/identity-api` deve mostrar uma linha JSON por evento. |
 | Redaction | `RedactionFilter` mascara `Authorization: Bearer`, `X-Service-Token`, `token=`, `password=`, `secret=`, `api_key=`, `apikey=` e `ticket=`. | Testes de redaction em `test_logging.py`; demo gera log com token e confere `***`. |
 | Fluent Bit | DaemonSet em todos os nós, parser CRI + parser JSON, output `cloudwatch_logs`, `auto_create_group false`, credenciais do instance profile via IMDSv2, sem token de ServiceAccount. | `kubectl -n linx get ds fluent-bit`; `kubectl -n linx logs ds/fluent-bit`; demo 5.6. |
-| CloudWatch Logs | Log Group `/linx/k3s/containers`, streams `<nó>-...`, retenção `log_retention_days`. | `aws logs tail /linx/k3s/containers --follow --region us-east-2`; demo 5.6. |
-| Filtro de erro | `{ $.level = "ERROR" || $.level = "CRITICAL" }` → métrica `LINX/Logs/ErrorCount`; alarme `linx-dev-log-errors` em `>= 5` por 5 min, `notBreaching` sem dados. | `aws logs describe-metric-filters`; `aws cloudwatch describe-alarms`; demo 5.6. |
-| Alarmes CPU/status/ALB | `master/worker-cpu-high`, `master/worker-status-check-failed`, `alb-target-5xx`, `alb-unhealthy-hosts` (estes dois só com `enable_alb`). | `aws cloudwatch describe-alarms --alarm-name-prefix linx-dev-`; demo 5.6. |
+| CloudWatch Logs | Log Group `/linx/dev/k3s/containers`, streams `<nó>-...`, retenção `log_retention_days`. | `aws logs tail /linx/dev/k3s/containers --follow --region us-east-2`; demo 5.6. |
+| Filtro de erro | `{ $.level = "ERROR" || $.level = "CRITICAL" }` → métrica `LINX/Application/LogErrors`; alarme `linx-dev-logs-errors-total` em `>= 5` por 5 min, `notBreaching` sem dados. | `aws logs describe-metric-filters`; `aws cloudwatch describe-alarms`; demo 5.6. |
+| Alarmes CPU/status/ALB | `cpu-control-plane-high`, `cpu-worker-N-high`, `status-control-plane-failed`, `status-worker-N-failed`, `alb-5xx-target`, `alb-identity-api-unhealthy` (estes dois só com `enable_alb`). | `aws cloudwatch describe-alarms --alarm-name-prefix linx-dev-`; demo 5.6. |
+| Dashboards | `linx-dev-dashboard-overview`, `-application`, `-infrastructure`, com consultas Logs Insights salvas. | `terraform -chdir=infra/terraform output cloudwatch_dashboard_urls`; console do CloudWatch; demo 5.6. |
 | SNS | Todos os alarmes publicam em `linx-<environment>-alerts`; e-mail opcional com confirmação. | `aws sns list-subscriptions-by-topic`; demo 5.6. |
 
 ### 3.4 Documentação e evidências
@@ -603,10 +611,10 @@ MEMBER_TOKEN=$(curl -s -X POST "$API/api/v1/auth/login" \
 ### 5.6 Logs e CloudWatch
 
 ```bash
-aws logs tail /linx/k3s/containers --follow --region us-east-2
+aws logs tail /linx/dev/k3s/containers --follow --region us-east-2
 ```
 
-No console (**CloudWatch → Logs → Log groups → `/linx/k3s/containers` → Logs
+No console (**CloudWatch → Logs → Log groups → `/linx/dev/k3s/containers` → Logs
 Insights**):
 
 ```sql
@@ -641,13 +649,13 @@ kubectl -n linx logs ds/fluent-bit --tail=50
 # 2. o evento chegou?
 aws logs filter-log-events \
   --region us-east-2 \
-  --log-group-name /linx/k3s/containers \
+  --log-group-name /linx/dev/k3s/containers \
   --filter-pattern '{ $.service = "log-test" }' \
   --query 'events[].message' --output text
 
 # 3. filtro de métrica e estado dos alarmes
 aws logs describe-metric-filters --region us-east-2 \
-  --log-group-name /linx/k3s/containers
+  --log-group-name /linx/dev/k3s/containers
 
 aws cloudwatch describe-alarms --region us-east-2 \
   --alarm-name-prefix "linx-dev-" \
@@ -662,7 +670,7 @@ aws sns list-subscriptions-by-topic \
   --output table
 ```
 
-> O alarme `linx-dev-log-errors` só dispara com **5 ou mais** logs
+> O alarme `linx-dev-logs-errors-total` só dispara com **5 ou mais** logs
 > ERROR/CRITICAL em 5 minutos. O teste acima gera 6 eventos; aguarde o período
 > de avaliação. O e-mail do SNS só chega após confirmar a subscription.
 
@@ -803,9 +811,11 @@ Deploy executado na conta do profile `linx-dev`, região `us-east-2`:
 - Workloads base `Running/Ready`: 2 identity-api, 2 agent-bridge, 3 jobs-worker,
   2 jobs-status-worker, Postgres primary/replica, RabbitMQ, Redis, 3 Fluent Bit.
 - `GET /health` do identity-api: `200 {"status":"ok","db":true}`.
-- Logs JSON chegando ao CloudWatch Log Group `/linx/k3s/containers`.
+- Logs JSON chegando ao CloudWatch Log Group `/linx/k3s/containers` (nome
+  anterior à reorganização do CloudWatch na #345).
 - Alarme `linx-dev-log-errors` entrou em `ALARM` durante o incidente de
-  read-only (41 erros), comprovando coleta + filtro de métrica + alarme.
+  read-only (41 erros), comprovando coleta + filtro de métrica + alarme. Nome
+  anterior à reorganização; o nome atual está na seção 3.3.
 - Falhas ao vivo:
   - pod do identity-api deletado → recriado e `Ready`;
   - holder do Lease `jobs-worker` deletado → novo líder assumiu;

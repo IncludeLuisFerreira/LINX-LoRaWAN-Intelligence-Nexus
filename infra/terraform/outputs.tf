@@ -35,6 +35,25 @@ output "cloudwatch_log_group_name" {
   value       = aws_cloudwatch_log_group.k3s.name
 }
 
+output "cloudwatch_dashboard_urls" {
+  description = "URLs dos dashboards CloudWatch por domínio."
+  value = {
+    overview       = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards:name=${aws_cloudwatch_dashboard.overview.dashboard_name}"
+    application    = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards:name=${aws_cloudwatch_dashboard.application.dashboard_name}"
+    infrastructure = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards:name=${aws_cloudwatch_dashboard.infrastructure.dashboard_name}"
+  }
+}
+
+output "cloudwatch_query_names" {
+  description = "Consultas Logs Insights salvas para o Log Group do cluster."
+  value = [
+    aws_cloudwatch_query_definition.errors_last_hour.name,
+    aws_cloudwatch_query_definition.errors_by_service.name,
+    aws_cloudwatch_query_definition.top_error_messages.name,
+    aws_cloudwatch_query_definition.request_trace.name,
+  ]
+}
+
 output "sns_alerts_topic_arn" {
   description = "ARN do tópico SNS que recebe os alarmes do cluster."
   value       = aws_sns_topic.alerts.arn
