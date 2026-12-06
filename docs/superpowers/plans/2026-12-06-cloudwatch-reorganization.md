@@ -581,6 +581,11 @@ locals {
 }
 ```
 
+> **Nota de execução:** Terraform 1.17 rejeita `? [ ... ] : []` quando os dois
+> ramos têm tamanhos de tupla diferentes. No código real, os widgets condicionais
+> de ALB usam `var.enable_alb ? tolist([...]) : tolist([])`; `terraform
+> validate` confirma.
+
 - [ ] **Step 2: Criar os três dashboards**
 
 ```hcl
