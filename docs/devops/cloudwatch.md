@@ -91,11 +91,10 @@ português. O domínio vem antes do objeto.
   ainda se chama `aws_instance.master`.
 - `worker-N` continua indexado porque é assim que o Terraform cria as
   instâncias.
-- O campo `service` segue o estado do repositório. Na branch atual, o
-  control plane emite `controle-api`; depois da PR #342, passa a emitir
-  `control-api` (diretório `control_api`). O `agent-bridge` está deprecado.
-  Como o dashboard usa `SEARCH`, ele mostra o que existir sem mudança no
-  Terraform.
+- O campo `service` segue o estado do repositório. Com a PR #342 integrada, o
+  control plane emite `control-api` (diretório `control_api`, antes
+  `controle-api`). O `agent-bridge` foi deprecado. Como o dashboard usa
+  `SEARCH`, ele mostra o que existir sem mudança no Terraform.
 - A métrica antiga de erro (namespace e nome anteriores) não é mais usada.
 
 ## Dashboards
@@ -317,9 +316,8 @@ estiver com ALB habilitado, mostrar a seção de ALB como bônus.
    kubectl apply -f infra/kubernetes/base/fluent-bit.yaml
    kubectl -n linx rollout status ds/fluent-bit
    ```
-   Não use `kubectl apply -k infra/kubernetes` nesta etapa: a PR #342 ainda
-   aberta tem mudanças de `control_api`/`agent-bridge` que não pertencem a esta
-   entrega.
+   Não use `kubectl apply -k infra/kubernetes` nesta etapa: o kustomize aplica
+   todos os workloads e esta entrega só precisa do Fluent Bit.
 3. Gere um log de teste e confirme que ele chega em
    `/linx/dev/k3s/containers`.
 

@@ -24,11 +24,11 @@
 - Não renomear recursos internos do Terraform (`aws_instance.master` permanece).
 - `git add` sempre explícito, arquivo por arquivo; nunca `git add .`/`-A`.
 - O `.gitignore` já tem alteração de outro agente: não stagear, não reverter.
-- A PR #342 ainda está aberta; o spec descreve o estado pós-merge
-  (`control-api`/`control_api`). O dashboard descobre o campo `service` em tempo
+- A PR #342 já está integrada ao `develop`; o estado atual emite
+  `control-api`/`control_api`. O dashboard descobre o campo `service` em tempo
   de execução e não depende de uma lista fixa.
 - O rollout do Fluent Bit usa `kubectl apply -f infra/kubernetes/base/fluent-bit.yaml`,
-  não `kubectl apply -k infra/kubernetes`, para não puxar mudanças da PR #342.
+  não `kubectl apply -k infra/kubernetes`, para não reaplicar outros workloads.
 - `DashboardBody` não controla refresh nem janela relativa; a documentação
   recomenda 1 h/3 h e refresh manual, mas isso é configuração do visualizador.
 - `enable_alb` permanece `false` por default; a demo padrão não valida ALB.
@@ -787,9 +787,8 @@ Adicionar uma tabela com a convenção da seção 7 do spec e uma nota:
 O campo `service` segue o rename da PR #342: `control-api` (diretório
 `control_api`, antes `controle_api`), `identity-api`, `jobs-worker`,
 `jobs-status-worker`, `docker-provisioner` e `client-agent`. `agent-bridge` está
-deprecado; logs antigos podem aparecer até expirarem da retenção. Enquanto a PR
-#342 não estiver mergeada, o valor emitido continua `controle-api`; o dashboard
-mostra o que existir.
+deprecado; logs antigos podem aparecer até expirarem da retenção. A PR #342 já
+está integrada ao `develop`; o dashboard mostra o que existir.
 ```
 
 - [ ] **Step 3: Colar as quatro consultas e o roteiro de demo**
@@ -944,9 +943,9 @@ kubectl -n linx get ds fluent-bit
 ```
 
 Expected: rollout concluído. Usar o arquivo específico do Fluent Bit, não
-`kubectl apply -k infra/kubernetes`: a PR #342 ainda aberta tem mudanças de
-`control_api`/`agent-bridge` que não pertencem a esta entrega. Se o apply do
-Terraform falhar, não fazer o rollout e corrigir antes.
+`kubectl apply -k infra/kubernetes`: o kustomize reaplica todos os workloads e
+esta entrega só precisa do Fluent Bit. Se o apply do Terraform falhar, não fazer
+o rollout e corrigir antes.
 
 - [ ] **Step 3: Confirmar coleta no grupo novo**
 
@@ -1057,7 +1056,7 @@ Se não houver correção, não criar commit vazio.
 - [x] Nenhum passo depende de teste unitário inexistente; validação é
   `terraform fmt/validate/plan` + comandos AWS de leitura.
 - [x] Review Focus tem um passo de verificação em Task 6 para cada risco.
-- [x] PR #342 não é pré-requisito; rollout usa `kubectl apply -f` do Fluent Bit.
+- [x] PR #342 já integrada; rollout usa `kubectl apply -f` do Fluent Bit.
 - [x] `DashboardBody` não controla janela/refresh; a recomendação 1 h/3 h fica
   nos textos e na documentação, não em código.
 - [x] ALB default `false`; a demo padrão não depende dele e o caminho `true` é

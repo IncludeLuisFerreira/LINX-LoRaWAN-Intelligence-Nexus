@@ -78,9 +78,9 @@ O trabalho falha se:
   `environment = "dev"`. Os dashboards vão rotular o ambiente de recurso como
   **dev** e não vão prometer que o campo `environment` do log é o mesmo. Essa
   divergência fica registrada como pendência separada.
-- A PR #342 **não** é pré-requisito desta entrega. O rollout aplica apenas o
-  manifesto do Fluent Bit para não arrastar `control_api`/`agent-bridge`; o
-  dashboard descobre o campo `service` em tempo de execução.
+- A PR #342 já está integrada ao `develop`. O rollout aplica apenas o manifesto
+  do Fluent Bit para não reaplicar outros workloads; o dashboard descobre o
+  campo `service` em tempo de execução.
 
 ## 6. Abordagens consideradas
 
@@ -176,17 +176,15 @@ Pergunta: **“qual serviço está com problema e o que ele registrou?”**
 | Linha 2 | Time series | `LogErrors` total, para ver tendência. |
 | Linha 3 | Logs Insights | Tabela dos 50 erros mais recentes: hora, serviço, logger, `request_id`, mensagem. |
 
-O widget por serviço depende de o log ter o campo `service`. Com o estado
-pós-PR #342, os valores controlados são `identity-api`, `control-api` (diretório
+O widget por serviço depende de o log ter o campo `service`. Com a PR #342
+integrada, os valores controlados são `identity-api`, `control-api` (diretório
 `control_api`, antes `controle_api`), `jobs-worker`, `jobs-status-worker`,
 `docker-provisioner` e `client-agent`. O `agent-bridge` foi deprecado e não é
 mais um serviço ativo; logs antigos dele podem aparecer no gráfico até saírem da
-retenção de 7 dias. Enquanto a PR #342 não estiver mergeada, o valor emitido
-continua sendo `controle-api`; o dashboard é dinâmico e mostra o que existir,
-sem exigir mudança no Terraform. O dashboard não depende de uma lista fixa e
-passa a mostrar qualquer serviço novo automaticamente. Se o campo vier vazio, o
-erro continua contando no total, mas não aparece no gráfico por serviço —
-comportamento documentado.
+retenção de 7 dias. O dashboard não depende de uma lista fixa e passa a mostrar
+qualquer serviço novo automaticamente. Se o campo vier vazio, o erro continua
+contando no total, mas não aparece no gráfico por serviço — comportamento
+documentado.
 
 ### 8.3 Infraestrutura — `linx-dev-dashboard-infrastructure`
 
@@ -344,9 +342,8 @@ Kustomize para gerar esse valor, mas fica fora deste escopo.
    kubectl apply -f infra/kubernetes/base/fluent-bit.yaml
    kubectl -n linx rollout status ds/fluent-bit
    ```
-   Evitar `kubectl apply -k infra/kubernetes` nesta etapa: a PR #342 ainda
-   aberta tem mudanças de `control_api`/remoção do `agent-bridge` que não
-   pertencem a esta entrega.
+   Evitar `kubectl apply -k infra/kubernetes` nesta etapa: o kustomize aplica
+   todos os workloads, e esta entrega só precisa do Fluent Bit.
 5. Gerar logs de teste e confirmar que chegam ao grupo novo.
 6. Atualizar documentação e outputs.
 7. Rodar o roteiro de demo.
@@ -472,7 +469,7 @@ como bônus, sem gerar tráfego específico para ela.
 | Widget de log não renderiza por erro de schema | Dashboard abre vazio | Validar o JSON no `terraform plan`, abrir cada dashboard no console e ajustar antes do merge |
 | Custo de Logs Insights em dashboard aberto | Aumento inesperado | O `DashboardBody` não controla janela/refresh; documentar recomendação de 1 h/3 h e refresh manual, e não deixar o painel aberto sem necessidade |
 | Cardinalidade de `service` | Métrica customizada explode | O campo é controlado pelos entrypoints; revisar antes do apply e não usar `request_id` como dimensão |
-| PR #342 ainda aberta e `kubectl apply -k` puxar mudanças alheias | Deploy mistura `control_api`/`agent-bridge` com a observabilidade | Aplicar só `infra/kubernetes/base/fluent-bit.yaml` no rollout; não tornar #342 pré-requisito |
+| `kubectl apply -k` reaplicar todos os workloads | Deploy mistura mudanças não relacionadas com a observabilidade | Aplicar só `infra/kubernetes/base/fluent-bit.yaml` no rollout |
 | Nomes antigos continuarem em docs/entregas | Confusão na apresentação | Checklist de busca por `LINX/Logs`, `ErrorCount`, `linx-dev-log-errors`, `/linx/k3s/containers` |
 | Divergência `environment=dev` (Terraform) vs `ENVIRONMENT=production` (ConfigMap) | Dashboard pode confundir | Rotular como ambiente de recurso e registrar pendência separada; não usar o campo do log como ambiente |
 
