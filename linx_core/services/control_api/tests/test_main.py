@@ -22,6 +22,7 @@ def test_openapi_lists_control_plane_routes(db_session):
             "{application_id}/provision"
         ]
     )
+    assert "get" in paths["/api/v1/tenant/{tenant_id}/jobs/{job_id}"]
 
 
 def test_lifespan_closes_cached_chirpstack_client(monkeypatch):

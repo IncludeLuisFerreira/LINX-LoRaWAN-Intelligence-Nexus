@@ -32,6 +32,7 @@ from control_api.routes.application_status import (
 )
 from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
+from control_api.routes.jobs import router as jobs_router
 from control_api.routes.rules import router as rules_router
 
 logger = logging.getLogger(__name__)
@@ -179,6 +180,7 @@ def create_app() -> FastAPI:
     application.include_router(devices_router)
     application.include_router(application_router)
     application.include_router(application_status_router)
+    application.include_router(jobs_router)
 
     return application
 

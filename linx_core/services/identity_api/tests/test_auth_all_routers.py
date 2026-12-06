@@ -52,7 +52,6 @@ def db_session() -> Generator[None, None, None]:
         ("get", "/api/v1/tenant/{tenant_id}"),
         ("patch", "/api/v1/tenant/{tenant_id}"),
         ("delete", "/api/v1/tenant/{tenant_id}"),
-        ("get", "/api/v1/tenant/{tenant_id}/jobs/{job_id}"),
         ("post", "/api/v1/user"),
         ("get", "/api/v1/user"),
         ("get", "/api/v1/user/{user_id}"),

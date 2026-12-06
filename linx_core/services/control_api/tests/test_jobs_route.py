@@ -10,10 +10,10 @@ from linx_shared.models.job import Job
 from linx_shared.models.tenant import Tenant
 from sqlalchemy.orm import Session
 
-from identity_api.main import app
-from tests.auth import AUTH
+from control_api.main import app
 
-client = TestClient(app, headers=AUTH)
+SERVICE_TOKEN = "test-service-token-0123456789abcdef"
+client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
 
 
 def _seed_job(

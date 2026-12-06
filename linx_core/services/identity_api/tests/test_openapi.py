@@ -35,10 +35,10 @@ def test_openapi_does_not_expose_migrated_application_routes():
     )
 
 
-def test_openapi_exposes_job_status_endpoint():
+def test_openapi_does_not_expose_migrated_job_status_route():
     paths = _openapi()["paths"]
-    status = paths["/api/v1/tenant/{tenant_id}/jobs/{job_id}"]["get"]
-    assert "404" in status["responses"]
+
+    assert "/api/v1/tenant/{tenant_id}/jobs/{job_id}" not in paths
 
 
 def test_openapi_schemas_have_id_uuid_and_name():
