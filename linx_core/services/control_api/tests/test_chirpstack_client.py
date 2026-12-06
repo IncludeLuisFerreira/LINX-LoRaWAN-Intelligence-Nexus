@@ -82,3 +82,24 @@ def test_tls_enabled_uses_secure_channel(monkeypatch):
 
     grpc.secure_channel.assert_called_once()
     grpc.ssl_channel_credentials.assert_called_once()
+
+
+def test_tls_with_ca_cert_reads_file(tmp_path, monkeypatch):
+    ca_cert = tmp_path / "ca.pem"
+    ca_cert.write_bytes(b"test-ca")
+    monkeypatch.setattr(grpc, "secure_channel", MagicMock())
+    credentials = MagicMock()
+    monkeypatch.setattr(
+        grpc, "ssl_channel_credentials", MagicMock(return_value=credentials)
+    )
+
+    ChirpStackClient(
+        "localhost:8080",
+        "tok",
+        use_tls=True,
+        ca_cert=str(ca_cert),
+    )
+
+    grpc.ssl_channel_credentials.assert_called_once_with(
+        root_certificates=b"test-ca"
+    )

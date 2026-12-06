@@ -258,6 +258,24 @@ def test_list_device_profiles_chirpstack_failure_returns_502(
     }
 
 
+def test_device_profile_without_trailing_slash_redirects(
+    db_session: Session,
+    device_profile_context: DeviceProfileContext,
+    jwt_private_key: str,
+) -> None:
+    tenant, application = _create_application(db_session)
+
+    response = _client().get(
+        "/api/v1/device-profile",
+        params={"app_id": str(application.id)},
+        headers=_auth_headers(jwt_private_key, tenant.id),
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 307
+    assert "/api/v1/device-profile/?" in response.headers["location"]
+
+
 def test_device_profile_without_token_returns_401(
     db_session: Session,
     device_profile_context: DeviceProfileContext,
