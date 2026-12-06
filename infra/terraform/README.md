@@ -529,7 +529,9 @@ Pré-requisitos:
    ```
 
 O CloudFront usa certificado default `*.cloudfront.net`; domínio próprio/ACM
-continua fora desta entrega.
+continua fora desta entrega. Rotas estáticas desconhecidas retornam o 403 do
+S3/OAC (não há `custom_error_response`, para não transformar erros JSON de
+`/api/*` em HTML).
 
 ## Deploy dos manifests (manual)
 
@@ -656,5 +658,5 @@ Sintomas comuns:
 | `cognito_domain` | Domínio Cognito (null com `enable_alb = false`). |
 | `cognito_hosted_ui_url` | Base HTTPS da Hosted UI (null com `enable_alb = false`). |
 | `cognito_issuer` | Issuer OIDC para validar o `id_token` (null com `enable_alb = false`). |
-| `cognito_callback_urls` | Callbacks registrados (`localhost:4321` e CloudFront). |
-| `cognito_logout_urls` | Logout URLs registradas. |
+| `cognito_callback_urls` | Callbacks registrados (`localhost:4321` e CloudFront; vazio com `enable_alb = false`). |
+| `cognito_logout_urls` | Logout URLs registradas (vazio com `enable_alb = false`). |
