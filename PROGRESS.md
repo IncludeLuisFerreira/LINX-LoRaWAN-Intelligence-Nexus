@@ -177,7 +177,7 @@
 | Probes/recursos | Readiness/liveness e requests/limits em todos os workloads; liveness não depende de DB/Rabbit. | ✅ Implementado/validado localmente; requer cluster para evidência final | #339 |
 | Leader election | `jobs-worker` com Lease `jobs-worker` (15s, retry 2s) e RBAC mínimo. | ✅ Implementado/validado localmente; requer cluster para failover ao vivo | #273, #339 |
 | IAM/SSM/EBS/IMDSv2/K3s encryption | Role `linx-k3s-node`, token e segredos no SSM, EBS gp3 criptografado, IMDSv2 obrigatório, `--secrets-encryption`. | ✅ Aplicado e validado na AWS em 2026-12-06 | #339 |
-| CloudWatch/Fluent Bit | Logs JSON com `request_id`/redaction, DaemonSet Fluent Bit, Log Group, filtro de erro, alarmes e SNS. | ✅ Aplicado e validado na AWS em 2026-12-06 | #339 |
+| CloudWatch/Fluent Bit | 3 dashboards por domínio, nomes padronizados, Log Group com ambiente, consultas Logs Insights e documentação única. | 🟡 Implementado/validado localmente; apply na AWS pendente | #345 |
 | ALB opt-in | Target group 30080, health `/health`, HTTP/HTTPS ACM, alarmes 5XX/unhealthy. | 🟡 Preparado; desligado por default (`enable_alb=false`) | #339 |
 | mTLS gRPC opt-in | Overlay `infra/kubernetes/overlays/mtls` + script de Secret; default continua texto claro. | 🟡 Preparado; overlay não aplicado | #82, #339 |
 | Docs/evidências | `docs/entrega-4.md`, `docs/devops/cloudwatch.md`, READMEs de Terraform/K8s. | ✅ Implementado | #339 |
@@ -198,7 +198,8 @@
   `telemetry_consumer` e DLX/DLQ nos jobs); não foi reimplementada nesta
   entrega. Validar no cluster na demo.
 - **#118/#314 (métricas Prometheus):** ⛔ não feitas. Observabilidade atual é
-  CloudWatch Logs + alarmes; não há `/metrics` nem dashboard Prometheus.
+  CloudWatch Logs + alarmes + dashboards CloudWatch; não há `/metrics` nem
+  dashboard Prometheus.
 - **#107/#128 (backup/DR):** ⛔ não feitos. Não há pg_dump agendado, restore
   testado ou runbook de DR.
 - **#312 (HA do broker):** ⛔ não feita. RabbitMQ/Redis continuam singletons de
