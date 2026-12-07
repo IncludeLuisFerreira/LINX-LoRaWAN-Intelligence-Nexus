@@ -8,13 +8,13 @@ on:
     paths:
       - "linx_core/services/control_api/**"
       - "linx_core/shared/**"
-      - ".github/workflows/publish-control-api-image.yml"
+      - ".github/workflows/publish-control-api.yml"
       - ".github/workflows/publish-linx-core-image.yml"
   pull_request:
     paths:
       - "linx_core/services/control_api/**"
       - "linx_core/shared/**"
-      - ".github/workflows/publish-control-api-image.yml"
+      - ".github/workflows/publish-control-api.yml"
       - ".github/workflows/publish-linx-core-image.yml"
   workflow_dispatch:
 

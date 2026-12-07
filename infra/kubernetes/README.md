@@ -3,6 +3,8 @@
 Manifestos Kubernetes para expor o plano de controle (`identity_api`) internamente via
 CoreDNS do k3s. Namespace `linx`, aplicação via `kubectl apply -k`.
 
+Passo a passo completo de infra + deploy: [`docs/devops/deploy-passo-a-passo.md`](../../docs/devops/deploy-passo-a-passo.md).
+
 No caminho padrão as imagens são públicas no Docker Hub e o cluster as puxa
 automaticamente. Não é necessário buildar nem importar imagens localmente; o
 fallback offline existe apenas para clusters sem acesso a registry.
@@ -621,7 +623,7 @@ Cinco workflows publicam as imagens a partir de `develop` e `main`, além de
 | Workflow | Publica |
 | --- | --- |
 | `.github/workflows/publish-identity-api-image.yml` | `includeluisferreira/identity-api` |
-| `.github/workflows/publish-control-api-image.yml` | `includeluisferreira/control-api` |
+| `.github/workflows/publish-control-api.yml` | `includeluisferreira/control-api` |
 | `.github/workflows/publish-jobs-worker-image.yml` | `includeluisferreira/jobs-worker` |
 | `.github/workflows/publish-jobs-status-worker-image.yml` | `includeluisferreira/jobs-status-worker` |
 | `.github/workflows/publish-docker-provisioner-image.yml` | `includeluisferreira/docker-provisioner` |
@@ -641,7 +643,7 @@ Todos chamam o workflow reutilizável
 | `linx_core/shared/**` | sim | sim | sim | sim | sim |
 | `linx_core/alembic.ini` | sim | não | não | não | não |
 | `.github/workflows/publish-identity-api-image.yml` | sim | não | não | não | não |
-| `.github/workflows/publish-control-api-image.yml` | não | sim | não | não | não |
+| `.github/workflows/publish-control-api.yml` | não | sim | não | não | não |
 | `.github/workflows/publish-jobs-worker-image.yml` | não | não | sim | não | não |
 | `.github/workflows/publish-jobs-status-worker-image.yml` | não | não | não | sim | não |
 | `.github/workflows/publish-docker-provisioner-image.yml` | não | não | não | não | sim |
