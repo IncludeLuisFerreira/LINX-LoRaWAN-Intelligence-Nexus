@@ -13,6 +13,25 @@ export interface UserOutput {
   updated_at: string;
 }
 
+export interface TenantMemberOutput {
+  tenant_id: string;
+  user_id: string;
+  email: string;
+  is_admin: boolean;
+  is_active: boolean;
+  is_device_admin: boolean;
+  is_gateway_admin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TenantMemberUpdate {
+  user_id: string;
+  is_admin: boolean;
+  is_device_admin: boolean;
+  is_gateway_admin: boolean;
+}
+
 export interface InviteInput {
   email: string;
   role: UserRole;
@@ -38,6 +57,28 @@ export const userService = {
   list: async (): Promise<UserOutput[]> => {
     const response = await api.get<UserOutput[]>('/user');
     return response.data;
+  },
+
+  listMembers: async (tenantId: string): Promise<TenantMemberOutput[]> => {
+    const response = await api.get<TenantMemberOutput[]>(
+      `/tenant/${tenantId}/members`,
+    );
+    return response.data;
+  },
+
+  upsertMember: async (
+    tenantId: string,
+    data: TenantMemberUpdate,
+  ): Promise<TenantMemberOutput> => {
+    const response = await api.post<TenantMemberOutput>(
+      `/tenant/${tenantId}/members`,
+      data,
+    );
+    return response.data;
+  },
+
+  removeMember: async (tenantId: string, userId: string): Promise<void> => {
+    await api.delete(`/tenant/${tenantId}/members/${userId}`);
   },
 
   invite: async (

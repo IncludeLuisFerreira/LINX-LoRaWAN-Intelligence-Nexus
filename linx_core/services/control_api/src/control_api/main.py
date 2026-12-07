@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from control_api.auth import (
     ensure_service_token_configured,
     require_access_token,
-    require_admin,
 )
 from control_api.config import settings
 from control_api.dependencies import (
@@ -187,10 +186,7 @@ def create_app() -> FastAPI:
     application.include_router(application_status_router)
     application.include_router(jobs_router)
     application.include_router(tenant_router)
-    application.include_router(
-        membership_router,
-        dependencies=[Depends(require_admin)],
-    )
+    application.include_router(membership_router)
 
     return application
 

@@ -1,6 +1,6 @@
 # Gateway HTTP interno. O ALB aponta para o NodePort 30080 deste Service.
-# Rotas de aplicação/device/job vão para control-api; auth/tenant/members vão
-# para identity-api.
+# Auth, usuários globais e convite ficam no identity-api; tenant, membros,
+# aplicações, devices e jobs ficam no control-api.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -30,7 +30,20 @@ data:
         location = /health {
           proxy_pass http://identity-api.linx.svc.cluster.local:8000/health;
         }
-        location ~ ^/api/v1/tenant/[^/]+/(applications|jobs)(/|$) {
+        # Convite continua no identity_api (usa Redis e token de convite).
+        location ~ ^/api/v1/tenant/[^/]+/invite(/|$) {
+          proxy_pass http://identity-api.linx.svc.cluster.local:8000;
+        }
+        location ~ ^/api/v1/tenant/[^/]+/(applications|jobs|members)(/|$) {
+          proxy_pass http://control-api.linx.svc.cluster.local:8000;
+        }
+        location = /api/v1/tenant {
+          proxy_pass http://control-api.linx.svc.cluster.local:8000;
+        }
+        location = /api/v1/tenant/ {
+          proxy_pass http://control-api.linx.svc.cluster.local:8000;
+        }
+        location ~ ^/api/v1/tenant/[^/]+(/|$) {
           proxy_pass http://control-api.linx.svc.cluster.local:8000;
         }
         location ~ ^/api/v1/(devices|device-profile|downlinks|rules)(/|$) {

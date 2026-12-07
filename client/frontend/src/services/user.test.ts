@@ -7,10 +7,14 @@ vi.mock('./api', () => ({
     get: vi.fn(),
     post: vi.fn(),
     patch: vi.fn(),
+    delete: vi.fn(),
   },
 }));
 
-const mocked = api as unknown as Record<'get' | 'post' | 'patch', Mock>;
+const mocked = api as unknown as Record<
+  'get' | 'post' | 'patch' | 'delete',
+  Mock
+>;
 
 describe('userService', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -37,6 +41,42 @@ describe('userService', () => {
       role: 'admin',
     });
     expect(result).toEqual({ invite_token: 'token-123' });
+  });
+
+  it('lista membros com GET /tenant/{tenantId}/members', async () => {
+    mocked.get.mockResolvedValue({ data: [{ user_id: 'u1' }] });
+
+    const result = await userService.listMembers('org-1');
+
+    expect(mocked.get).toHaveBeenCalledWith('/tenant/org-1/members');
+    expect(result).toEqual([{ user_id: 'u1' }]);
+  });
+
+  it('altera papel de membro com POST /tenant/{tenantId}/members', async () => {
+    mocked.post.mockResolvedValue({ data: { user_id: 'u1', is_admin: true } });
+
+    const result = await userService.upsertMember('org-1', {
+      user_id: 'u1',
+      is_admin: true,
+      is_device_admin: false,
+      is_gateway_admin: false,
+    });
+
+    expect(mocked.post).toHaveBeenCalledWith('/tenant/org-1/members', {
+      user_id: 'u1',
+      is_admin: true,
+      is_device_admin: false,
+      is_gateway_admin: false,
+    });
+    expect(result).toEqual({ user_id: 'u1', is_admin: true });
+  });
+
+  it('remove membro com DELETE /tenant/{tenantId}/members/{userId}', async () => {
+    mocked.delete.mockResolvedValue({ data: null });
+
+    await userService.removeMember('org-1', 'u1');
+
+    expect(mocked.delete).toHaveBeenCalledWith('/tenant/org-1/members/u1');
   });
 
   it('altera o papel com PATCH /user/{id}', async () => {

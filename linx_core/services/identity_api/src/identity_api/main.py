@@ -106,7 +106,7 @@ def create_app() -> FastAPI:
     application.include_router(cognito_auth_router)
     application.include_router(cognito_exchange_router)
     application.include_router(user_router, dependencies=admin)
-    application.include_router(invite_router, dependencies=admin)
+    application.include_router(invite_router)
 
     return application
 

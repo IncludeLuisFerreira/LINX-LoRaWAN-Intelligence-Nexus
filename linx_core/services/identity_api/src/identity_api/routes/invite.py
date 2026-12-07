@@ -40,7 +40,7 @@ def get_tenant_or_404(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found!"
         )
-    ensure_tenant_access(db, principal, tenant.id)
+    ensure_tenant_access(db, principal, tenant.id, write=True)
     return tenant
 
 
