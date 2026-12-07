@@ -121,18 +121,6 @@ resource "aws_security_group_rule" "alb_to_nodes_frontend" {
   source_security_group_id = aws_security_group.alb[0].id
 }
 
-resource "aws_security_group_rule" "cloudfront_to_alb_platform" {
-  count = var.enable_alb ? 1 : 0
-
-  type              = "ingress"
-  description       = "CloudFront to ALB HTTP 8080 (platform)"
-  from_port         = 8080
-  to_port           = 8080
-  protocol          = "tcp"
-  security_group_id = aws_security_group.alb[0].id
-  prefix_list_ids   = [data.aws_ec2_managed_prefix_list.cloudfront[0].id]
-}
-
 resource "aws_cloudfront_distribution" "platform" {
   count = var.enable_alb ? 1 : 0
 

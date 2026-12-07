@@ -81,14 +81,16 @@ data "aws_ec2_managed_prefix_list" "cloudfront" {
   name  = "com.amazonaws.global.cloudfront.origin-facing"
 }
 
-# CloudFront -> ALB (site estático chama /api/*).
+# CloudFront -> ALB (site estático em /api/* e SPA no listener 8080).
+# Uma única regra cobrindo 80-8080: prefix lists do CloudFront consomem cota
+# de regras por SG e uma segunda regra estoura o limite do projeto.
 resource "aws_security_group_rule" "cloudfront_to_alb_http" {
   count = var.enable_alb ? 1 : 0
 
   type              = "ingress"
-  description       = "CloudFront to ALB HTTP"
+  description       = "CloudFront to ALB HTTP (80-8080)"
   from_port         = 80
-  to_port           = 80
+  to_port           = 8080
   protocol          = "tcp"
   security_group_id = aws_security_group.alb[0].id
   prefix_list_ids   = [data.aws_ec2_managed_prefix_list.cloudfront[0].id]
