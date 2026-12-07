@@ -7,6 +7,7 @@ import fakeredis
 import pytest
 from fastapi.testclient import TestClient
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
@@ -153,10 +154,56 @@ def test_invite_requires_authentication(fake_redis) -> None:
 
 def test_invite_rejects_non_admin_jwt(db_session: Session, fake_redis) -> None:
     member = _create_user(db_session, "member@example.com")
+    tenant = _create_tenant(db_session)
+    db_session.add(
+        TenantUser(tenant_id=tenant.id, user_id=member.id, is_admin=False)
+    )
+    db_session.commit()
     token = create_access_token(member)
 
     response = client.post(
-        f"/api/v1/tenant/{uuid4()}/invite",
+        f"/api/v1/tenant/{tenant.id}/invite",
+        json={"email": "user@example.com", "role": "member"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_invite_accepts_tenant_admin_jwt(
+    db_session: Session, fake_redis
+) -> None:
+    admin = _create_user(db_session, "tenant-admin@example.com")
+    tenant = _create_tenant(db_session)
+    db_session.add(
+        TenantUser(tenant_id=tenant.id, user_id=admin.id, is_admin=True)
+    )
+    db_session.commit()
+    token = create_access_token(admin)
+
+    response = client.post(
+        f"/api/v1/tenant/{tenant.id}/invite",
+        json={"email": "user@example.com", "role": "member"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 201
+
+
+def test_invite_rejects_admin_of_other_tenant(
+    db_session: Session, fake_redis
+) -> None:
+    admin = _create_user(db_session, "tenant-admin@example.com")
+    own_tenant = _create_tenant(db_session)
+    other_tenant = _create_tenant(db_session)
+    db_session.add(
+        TenantUser(tenant_id=own_tenant.id, user_id=admin.id, is_admin=True)
+    )
+    db_session.commit()
+    token = create_access_token(admin)
+
+    response = client.post(
+        f"/api/v1/tenant/{other_tenant.id}/invite",
         json={"email": "user@example.com", "role": "member"},
         headers={"Authorization": f"Bearer {token}"},
     )

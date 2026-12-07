@@ -329,14 +329,15 @@ def test_admin_manages_membership_and_token_grants_access(
     assert after_removal_new_token.status_code == 403
 
 
-def test_membership_requires_global_admin_for_jwt(
+def test_tenant_admin_lists_own_members_with_email(
     db_session: Session, jwt_private_key: str
 ):
-    member = _create_user(db_session)
+    admin = _create_user(db_session, email="tenant-admin@example.com")
     tenant = _create_tenant(db_session)
+    _add_membership(db_session, tenant, admin, is_admin=True)
     headers = _auth(
         jwt_private_key,
-        member,
+        admin,
         permissions=[f"tenant:{tenant.id}:admin"],
     )
 
@@ -344,8 +345,50 @@ def test_membership_requires_global_admin_for_jwt(
         f"/api/v1/tenant/{tenant.id}/members", headers=headers
     )
 
+    assert response.status_code == 200
+    assert response.json()[0]["user_id"] == str(admin.id)
+    assert response.json()[0]["email"] == "tenant-admin@example.com"
+
+
+def test_tenant_admin_cannot_list_other_tenant_members(
+    db_session: Session, jwt_private_key: str
+):
+    admin = _create_user(db_session)
+    tenant_a = _create_tenant(db_session, "Tenant A")
+    tenant_b = _create_tenant(db_session, "Tenant B")
+    _add_membership(db_session, tenant_a, admin, is_admin=True)
+    headers = _auth(
+        jwt_private_key,
+        admin,
+        permissions=[f"tenant:{tenant_a.id}:admin"],
+    )
+
+    response = client.get(
+        f"/api/v1/tenant/{tenant_b.id}/members", headers=headers
+    )
+
     assert response.status_code == 403
-    assert response.json() == {"detail": "Admin privileges required"}
+    assert response.json() == {"detail": "Tenant access denied"}
+
+
+def test_tenant_admin_cannot_remove_last_admin(
+    db_session: Session, jwt_private_key: str
+):
+    admin = _create_user(db_session)
+    tenant = _create_tenant(db_session)
+    _add_membership(db_session, tenant, admin, is_admin=True)
+    headers = _auth(
+        jwt_private_key,
+        admin,
+        permissions=[f"tenant:{tenant.id}:admin"],
+    )
+
+    response = client.delete(
+        f"/api/v1/tenant/{tenant.id}/members/{admin.id}", headers=headers
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Tenant must keep at least one admin"}
 
 
 def test_tenant_route_without_credentials_returns_401():

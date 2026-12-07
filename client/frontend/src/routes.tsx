@@ -3,7 +3,7 @@ import { Navigate, Routes, Route } from 'react-router-dom';
 import { Spinner } from './components/ui/Spinner';
 import { AppShell } from './components/layout/AppShell';
 import { AuthGuard } from './components/AuthGuard';
-import { Can } from './components/Can';
+import { TenantAdminOnly } from './components/TenantAdminOnly';
 
 const TenantListPage = lazy(() => import('./pages/tenants/TenantListPage'));
 const TenantDetailPage = lazy(() => import('./pages/tenants/TenantDetailPage'));
@@ -55,9 +55,9 @@ export function AppRoutes() {
           <Route
             path="/tenants/:tenantId/users"
             element={
-              <Can permission="user:read">
+              <TenantAdminOnly>
                 <Users />
-              </Can>
+              </TenantAdminOnly>
             }
           />
           <Route

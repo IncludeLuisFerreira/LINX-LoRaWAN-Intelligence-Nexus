@@ -18,6 +18,7 @@ import { Spinner } from '../../components/ui/Spinner';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { UuidDisplay } from '../../components/ui/UuidDisplay';
+import { useIsTenantAdmin } from '../../components/TenantAdminOnly';
 import { Plus, Trash, Edit, Users } from '../../components/ui/icons';
 import { TenantFormModal, type TenantFormData } from './TenantFormModal';
 import {
@@ -38,6 +39,7 @@ async function loadTenant(tenantId: string): Promise<LoadResult> {
 export default function TenantDetailPage() {
   const { tenantId = '' } = useParams();
   const navigate = useNavigate();
+  const canManageUsers = useIsTenantAdmin(tenantId);
   const { data, error, loading, reload } = useAsyncData(
     () => loadTenant(tenantId),
     [tenantId],
@@ -159,13 +161,15 @@ export default function TenantDetailPage() {
         }
         actions={
           <>
-            <Button
-              variant="secondary"
-              onClick={() => navigate(`/tenants/${tenantId}/users`)}
-            >
-              <Users className="h-4 w-4" />
-              Usuários
-            </Button>
+            {canManageUsers && (
+              <Button
+                variant="secondary"
+                onClick={() => navigate(`/tenants/${tenantId}/users`)}
+              >
+                <Users className="h-4 w-4" />
+                Usuários
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => setEditingTenant(true)}>
               <Edit className="h-4 w-4" />
               Editar

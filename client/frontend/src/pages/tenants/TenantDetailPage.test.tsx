@@ -1,10 +1,14 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { setupServer } from 'msw/node';
 import { handlers } from '../../mocks/handlers';
 import TenantDetailPage from './TenantDetailPage';
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ permissions: ['user:read'], userId: null }),
+}));
 
 const server = setupServer(...handlers);
 const base = 'http://localhost:8000/api/v1';

@@ -4,13 +4,12 @@ import {
   inviteLink,
   userService,
   type InviteOutput,
-  type UserOutput,
+  type TenantMemberOutput,
   type UserRole,
 } from '../../services/user';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import { getErrorMessage } from '../../services/api';
 import { useAuth } from '../../contexts/AuthContext';
-import { Can } from '../../components/Can';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { Table, type Column } from '../../components/ui/Table';
@@ -33,22 +32,26 @@ const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
 export default function Users() {
   const { tenantId = '' } = useParams();
   const { userId } = useAuth();
-  const { data, error, loading, reload } = useAsyncData(userService.list, []);
+  const { data, error, loading, reload } = useAsyncData(
+    () => userService.listMembers(tenantId),
+    [tenantId],
+  );
 
   const [inviting, setInviting] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<UserRole>('member');
   const [inviteResult, setInviteResult] = useState<InviteOutput | null>(null);
-  const [editingRole, setEditingRole] = useState<UserOutput | null>(null);
+  const [editingRole, setEditingRole] =
+    useState<TenantMemberOutput | null>(null);
   const [editRole, setEditRole] = useState<UserRole>('member');
-  const [deactivating, setDeactivating] = useState<UserOutput | null>(null);
+  const [removing, setRemoving] = useState<TenantMemberOutput | null>(null);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
-  const [deactivateError, setDeactivateError] = useState('');
+  const [removeError, setRemoveError] = useState('');
 
-  const users = data ?? [];
-  const activeAdmins = users.filter(
-    (user) => user.is_admin && user.is_active,
+  const members = data ?? [];
+  const activeAdmins = members.filter(
+    (member) => member.is_admin && member.is_active,
   ).length;
 
   function openInvite() {
@@ -59,10 +62,10 @@ export default function Users() {
     setInviting(true);
   }
 
-  function openRoleModal(user: UserOutput) {
-    setEditRole(user.is_admin ? 'admin' : 'member');
+  function openRoleModal(member: TenantMemberOutput) {
+    setEditRole(member.is_admin ? 'admin' : 'member');
     setFormError('');
-    setEditingRole(user);
+    setEditingRole(member);
   }
 
   async function handleInvite() {
@@ -89,7 +92,7 @@ export default function Users() {
   async function handleRoleChange() {
     if (!editingRole) return;
     setFormError('');
-    if (editingRole.id === userId && editRole !== 'admin') {
+    if (editingRole.user_id === userId && editRole !== 'admin') {
       setFormError('Você não pode rebaixar a própria conta.');
       return;
     }
@@ -99,7 +102,12 @@ export default function Users() {
     }
     setBusy(true);
     try {
-      await userService.updateRole(editingRole.id, editRole);
+      await userService.upsertMember(tenantId, {
+        user_id: editingRole.user_id,
+        is_admin: editRole === 'admin',
+        is_device_admin: editingRole.is_device_admin,
+        is_gateway_admin: editingRole.is_gateway_admin,
+      });
       setEditingRole(null);
       reload();
     } catch (err) {
@@ -109,88 +117,84 @@ export default function Users() {
     }
   }
 
-  function openDeactivate(user: UserOutput) {
-    setDeactivateError('');
-    setDeactivating(user);
+  function openRemove(member: TenantMemberOutput) {
+    setRemoveError('');
+    setRemoving(member);
   }
 
-  async function handleDeactivate() {
-    if (!deactivating) return;
-    setDeactivateError('');
-    if (deactivating.id === userId) {
-      setDeactivateError('Você não pode desativar a própria conta.');
+  async function handleRemove() {
+    if (!removing) return;
+    setRemoveError('');
+    if (removing.user_id === userId) {
+      setRemoveError('Você não pode remover a própria conta.');
       return;
     }
-    if (deactivating.is_admin && activeAdmins <= 1) {
-      setDeactivateError(
-        'Não é possível desativar o último administrador do tenant.',
+    if (removing.is_admin && activeAdmins <= 1) {
+      setRemoveError(
+        'Não é possível remover o último administrador do tenant.',
       );
       return;
     }
     setBusy(true);
     try {
-      await userService.deactivate(deactivating.id);
-      setDeactivating(null);
+      await userService.removeMember(tenantId, removing.user_id);
+      setRemoving(null);
       reload();
     } catch (err) {
-      setDeactivateError(getErrorMessage(err));
+      setRemoveError(getErrorMessage(err));
     } finally {
       setBusy(false);
     }
   }
 
-  const columns: Column<UserOutput>[] = [
+  const columns: Column<TenantMemberOutput>[] = [
     {
       key: 'email',
       header: 'E-mail',
-      render: (user) => (
-        <span className="font-medium text-slate-800">{user.email}</span>
+      render: (member) => (
+        <span className="font-medium text-slate-800">{member.email}</span>
       ),
     },
     {
       key: 'role',
       header: 'Papel',
-      render: (user) => (
-        <Badge color={user.is_admin ? 'blue' : 'gray'}>
-          {user.is_admin ? 'Administrador' : 'Membro'}
+      render: (member) => (
+        <Badge color={member.is_admin ? 'blue' : 'gray'}>
+          {member.is_admin ? 'Administrador' : 'Membro'}
         </Badge>
       ),
     },
     {
       key: 'status',
       header: 'Status',
-      render: (user) => (
-        <Badge color={user.is_active ? 'green' : 'red'}>
-          {user.is_active ? 'Ativo' : 'Inativo'}
+      render: (member) => (
+        <Badge color={member.is_active ? 'green' : 'red'}>
+          {member.is_active ? 'Ativo' : 'Inativo'}
         </Badge>
       ),
     },
     {
       key: 'actions',
       header: 'Ações',
-      render: (user) => (
+      render: (member) => (
         <div className="flex flex-wrap gap-2">
-          <Can permission="user:update">
-            <Button
-              variant="secondary"
-              className="px-3 py-1.5 text-xs"
-              aria-label={`Alterar papel de ${user.email}`}
-              onClick={() => openRoleModal(user)}
-            >
-              Alterar papel
-            </Button>
-          </Can>
-          <Can permission="user:delete">
-            <Button
-              variant="danger"
-              className="px-3 py-1.5 text-xs"
-              aria-label={`Desativar ${user.email}`}
-              disabled={!user.is_active}
-              onClick={() => openDeactivate(user)}
-            >
-              Desativar
-            </Button>
-          </Can>
+          <Button
+            variant="secondary"
+            className="px-3 py-1.5 text-xs"
+            aria-label={`Alterar papel de ${member.email}`}
+            onClick={() => openRoleModal(member)}
+          >
+            Alterar papel
+          </Button>
+          <Button
+            variant="danger"
+            className="px-3 py-1.5 text-xs"
+            aria-label={`Remover ${member.email} do tenant`}
+            disabled={member.user_id === userId}
+            onClick={() => openRemove(member)}
+          >
+            Remover
+          </Button>
         </div>
       ),
     },
@@ -203,7 +207,7 @@ export default function Users() {
     <div>
       <PageHeader
         title="Usuários"
-        description="Gerencie os usuários e os papéis desta organização."
+        description="Gerencie os membros e os papéis desta organização."
         breadcrumbs={
           <Breadcrumbs
             items={[
@@ -213,16 +217,12 @@ export default function Users() {
           />
         }
         actions={
-          <Can permission="user:create">
-            <Button onClick={openInvite}>
-              <Plus className="h-4 w-4" />
-              Convidar usuário
-            </Button>
-          </Can>
+          <Button onClick={openInvite}>
+            <Plus className="h-4 w-4" />
+            Convidar usuário
+          </Button>
         }
       />
-
-
 
       {loading && (
         <div className="flex justify-center py-16">
@@ -236,23 +236,25 @@ export default function Users() {
         </Alert>
       )}
 
-      {!loading && !error && users.length === 0 && (
+      {!loading && !error && members.length === 0 && (
         <EmptyState
-          title="Nenhum usuário encontrado"
+          title="Nenhum membro encontrado"
           description="Convide um usuário para começar a gerenciar o acesso à organização."
           action={
-            <Can permission="user:create">
-              <Button onClick={openInvite}>
-                <Plus className="h-4 w-4" />
-                Convidar usuário
-              </Button>
-            </Can>
+            <Button onClick={openInvite}>
+              <Plus className="h-4 w-4" />
+              Convidar usuário
+            </Button>
           }
         />
       )}
 
-      {!loading && !error && users.length > 0 && (
-        <Table columns={columns} rows={users} rowKey={(user) => user.id} />
+      {!loading && !error && members.length > 0 && (
+        <Table
+          columns={columns}
+          rows={members}
+          rowKey={(member) => member.user_id}
+        />
       )}
 
       <Modal
@@ -366,16 +368,16 @@ export default function Users() {
       </Modal>
 
       <ConfirmDialog
-        open={deactivating !== null}
-        title="Desativar usuário"
-        message={`Desativar "${deactivating?.email}"? O usuário perderá o acesso à organização.`}
-        confirmLabel="Desativar"
+        open={removing !== null}
+        title="Remover usuário"
+        message={`Remover "${removing?.email}" deste tenant? O usuário perderá o acesso à organização.`}
+        confirmLabel="Remover"
         loading={busy}
-        error={deactivateError}
-        onConfirm={handleDeactivate}
+        error={removeError}
+        onConfirm={handleRemove}
         onCancel={() => {
-          setDeactivating(null);
-          setDeactivateError('');
+          setRemoving(null);
+          setRemoveError('');
         }}
       />
     </div>
