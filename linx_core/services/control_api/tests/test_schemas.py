@@ -1,10 +1,12 @@
+import base64
 import math
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
-from control_api.schemas import RuleCreate
+import control_api.schemas as schemas
+from control_api.schemas import DownlinkCreate, RuleCreate
 
 
 def test_rule_create_accepts_valid_payload():
@@ -77,4 +79,41 @@ def test_rule_create_rejects_non_finite_threshold():
             operator=">",
             threshold=math.nan,
             action_type="downlink",
+        )
+
+
+def test_downlink_payload_is_decoded_only_once(monkeypatch):
+    calls: list[str] = []
+    original_b64decode = schemas.base64.b64decode
+
+    def spy(value: str, *args, **kwargs):
+        calls.append(value)
+        return original_b64decode(value, *args, **kwargs)
+
+    monkeypatch.setattr(schemas.base64, "b64decode", spy)
+    payload = DownlinkCreate(
+        dev_eui="aabbccddeeff0011",
+        payload="AQID",
+    )
+
+    assert payload.decoded_payload() == b"\x01\x02\x03"
+    assert calls == ["AQID"]
+
+
+@pytest.mark.parametrize("payload", ["not base64!", "AQ ID", ""])
+def test_downlink_rejects_invalid_or_empty_payload(payload):
+    with pytest.raises(ValidationError):
+        DownlinkCreate(
+            dev_eui="aabbccddeeff0011",
+            payload=payload,
+        )
+
+
+def test_downlink_rejects_payload_over_limit():
+    oversized = base64.b64encode(b"a" * 243).decode()
+
+    with pytest.raises(ValidationError):
+        DownlinkCreate(
+            dev_eui="aabbccddeeff0011",
+            payload=oversized,
         )

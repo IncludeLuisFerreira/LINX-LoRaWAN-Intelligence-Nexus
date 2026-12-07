@@ -5,10 +5,31 @@ from typing import Literal
 
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.jobs.constants import JobStatus
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_validator,
+    model_validator,
+)
 
 _HEX16 = r"^[0-9a-fA-F]{16}$"
 _MAX_DOWNLINK_BYTES = 242
+
+
+def _decode_downlink_payload(value: str) -> bytes:
+    try:
+        decoded = base64.b64decode(value, validate=True)
+    except ValueError as exc:
+        raise ValueError("payload must be valid base64") from exc
+    if not decoded:
+        raise ValueError("payload must not be empty")
+    if len(decoded) > _MAX_DOWNLINK_BYTES:
+        raise ValueError(
+            f"payload must be at most {_MAX_DOWNLINK_BYTES} bytes"
+        )
+    return decoded
 
 
 class JobAcceptedResponse(BaseModel):
@@ -69,28 +90,20 @@ class DownlinkCreate(BaseModel):
     f_port: int = Field(default=1, ge=1, le=223)
     confirmed: bool = False
 
+    _payload_bytes: bytes = PrivateAttr()
+
     @field_validator("dev_eui")
     @classmethod
     def _normalize_dev_eui(cls, value: str) -> str:
         return value.lower()
 
-    @field_validator("payload")
-    @classmethod
-    def _validate_payload(cls, value: str) -> str:
-        try:
-            decoded = base64.b64decode(value, validate=True)
-        except ValueError as exc:
-            raise ValueError("payload must be valid base64") from exc
-        if not decoded:
-            raise ValueError("payload must not be empty")
-        if len(decoded) > _MAX_DOWNLINK_BYTES:
-            raise ValueError(
-                f"payload must be at most {_MAX_DOWNLINK_BYTES} bytes"
-            )
-        return value
+    @model_validator(mode="after")
+    def _cache_decoded_payload(self) -> "DownlinkCreate":
+        self._payload_bytes = _decode_downlink_payload(self.payload)
+        return self
 
     def decoded_payload(self) -> bytes:
-        return base64.b64decode(self.payload, validate=True)
+        return self._payload_bytes
 
 
 class DownlinkResponse(BaseModel):
