@@ -33,6 +33,12 @@ export default function CognitoCallback() {
   );
   const started = useRef(false);
 
+  // A página de login usa `auth_error` para não redirecionar de novo ao
+  // Cognito (evita loop quando a falha é determinística).
+  const retryHref = authError
+    ? `/login?auth_error=${encodeURIComponent(authError)}`
+    : '/login?auth_error=callback_failed';
+
   useEffect(() => {
     if (started.current || !code) return;
     started.current = true;
@@ -61,7 +67,7 @@ export default function CognitoCallback() {
             <p className="mt-2 text-sm text-red-400">{error}</p>
             <button
               type="button"
-              onClick={() => navigate('/login', { replace: true })}
+              onClick={() => navigate(retryHref, { replace: true })}
               className="mt-5 w-full rounded-lg bg-blue-600 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500"
             >
               Voltar para o login
