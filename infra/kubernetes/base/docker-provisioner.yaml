@@ -1,0 +1,119 @@
+# Provisioner Docker por aplicação.
+#
+# ATENÇÃO: este Deployment usa Docker-in-Docker com privileged: true. Em um
+# cluster compartilhado, um comprometimento do container do tenant pode escapar
+# para o nó. Use apenas em laboratório/dev; em produção prefira uma instância
+# dedicada ou um runtime isolado.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docker-provisioner
+  namespace: linx
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: docker-provisioner
+  template:
+    metadata:
+      labels:
+        app: docker-provisioner
+    spec:
+      containers:
+        - name: dind
+          image: docker:27-dind
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: ""
+          args:
+            - --host=tcp://0.0.0.0:2375
+            - --host=unix:///var/run/docker.sock
+            - --tls=false
+          volumeMounts:
+            - name: dind-storage
+              mountPath: /var/lib/docker
+            - name: dind-run
+              mountPath: /var/run
+          readinessProbe:
+            exec:
+              command: ["docker", "info"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+        - name: provisioner
+          image: includeluisferreira/docker-provisioner:dev
+          imagePullPolicy: Always
+          envFrom:
+            - configMapRef:
+                name: linx-config
+            - secretRef:
+                name: linx-secrets
+          env:
+            - name: DOCKER_HOST
+              value: tcp://127.0.0.1:2375
+            - name: GRPC_HOST
+              value: 0.0.0.0
+            - name: GRPC_PORT
+              value: "50052"
+            - name: ENVIRONMENT
+              value: production
+            - name: LOG_LEVEL
+              value: INFO
+            - name: PROVISION_IMAGE
+              value: includeluisferreira/linx-tenant-app:latest
+            - name: PROVISION_BIND_HOST
+              value: 0.0.0.0
+            - name: PROVISION_PORT_MIN
+              value: "8100"
+            - name: PROVISION_PORT_MAX
+              value: "9100"
+            - name: PROVISION_NETWORK_PREFIX
+              value: linx-app
+            - name: PROVISION_CONTAINER_PORT
+              value: "8000"
+          ports:
+            - name: grpc
+              containerPort: 50052
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 192Mi
+      volumes:
+        - name: dind-storage
+          emptyDir:
+            sizeLimit: 5Gi
+        - name: dind-run
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docker-provisioner
+  namespace: linx
+spec:
+  selector:
+    app: docker-provisioner
+  ports:
+    - name: grpc
+      port: 50052
+      targetPort: grpc

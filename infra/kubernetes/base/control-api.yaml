@@ -1,0 +1,87 @@
+# API de controle (aplicações, devices, profiles, jobs e downlinks).
+# O gateway em api-gateway.yaml roteia /api/v1/... para cá.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-api
+  namespace: linx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: control-api
+  template:
+    metadata:
+      labels:
+        app: control-api
+    spec:
+      containers:
+        - name: control-api
+          image: includeluisferreira/control-api:dev
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: linx-config
+            - secretRef:
+                name: linx-secrets
+            - secretRef:
+                name: linx-control-secrets
+            - secretRef:
+                name: linx-app-key-secret
+          env:
+            - name: CHIRPSTACK_CA_CERT
+              value: /etc/chirpstack-ca/ca.crt
+            # O agent bridge foi removido (#336); sem gRPC não há exigência de
+            # mTLS server-side neste serviço.
+            - name: GRPC_ENABLED
+              value: "false"
+            - name: RULE_SYNC_WORKER_ENABLED
+              value: "false"
+            - name: ENVIRONMENT
+              value: production
+          volumeMounts:
+            - name: chirpstack-tls
+              mountPath: /etc/chirpstack-ca
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 12
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+      volumes:
+        - name: chirpstack-tls
+          secret:
+            secretName: chirpstack-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-api
+  namespace: linx
+spec:
+  selector:
+    app: control-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

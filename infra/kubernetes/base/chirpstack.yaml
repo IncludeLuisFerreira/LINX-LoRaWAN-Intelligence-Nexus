@@ -1,0 +1,183 @@
+# ChirpStack v4 interno. O identity_api/control_api falam gRPC com TLS em
+# chirpstack.linx.svc.cluster.local:8443 (HAProxy termina TLS e fala h2).
+#
+# Pré-requisitos manuais (não versionados):
+#   - Secret linx-secrets (já usado pelo restante do namespace)
+#   - Secret chirpstack-secrets com CHIRPSTACK_POSTGRES_DSN e CHIRPSTACK_API_SECRET
+#   - Secret chirpstack-tls com ca.crt e tls.pem (certificado do servidor)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chirpstack-config
+  namespace: linx
+data:
+  chirpstack.toml: |
+    [logging]
+    level="info"
+    json=true
+
+    [postgresql]
+    dsn="$CHIRPSTACK_POSTGRES_DSN"
+    max_open_connections=10
+
+    [redis]
+    servers=["redis://redis.linx.svc.cluster.local:6379/2"]
+
+    [api]
+    bind="0.0.0.0:8080"
+    secret="$CHIRPSTACK_API_SECRET"
+
+    [network]
+    net_id="000000"
+    enabled_regions=[]
+
+    [monitoring]
+    bind="0.0.0.0:8090"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chirpstack-tls-proxy
+  namespace: linx
+data:
+  haproxy.cfg: |
+    global
+      log stdout format raw local0
+    defaults
+      log global
+      mode tcp
+      option tcplog
+      timeout connect 5s
+      timeout client 30s
+      timeout server 30s
+    frontend chirpstack_tls
+      bind *:8443 ssl crt /etc/chirpstack-tls/tls.pem alpn h2
+      default_backend chirpstack_grpc
+    backend chirpstack_grpc
+      server chirpstack 127.0.0.1:8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chirpstack
+  namespace: linx
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chirpstack
+  template:
+    metadata:
+      labels:
+        app: chirpstack
+    spec:
+      initContainers:
+        - name: init-db
+          image: postgres:15-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              export PGPASSWORD="$POSTGRES_PASSWORD"
+              until pg_isready -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER"; do
+                sleep 2
+              done
+              if ! psql -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='chirpstack'" | grep -q 1; then
+                psql -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE chirpstack OWNER $POSTGRES_USER"
+              fi
+              psql -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER" -d chirpstack -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+          envFrom:
+            - secretRef:
+                name: linx-secrets
+      containers:
+        - name: chirpstack
+          image: chirpstack/chirpstack:4.19.2
+          imagePullPolicy: IfNotPresent
+          args: ["-c", "/etc/chirpstack"]
+          ports:
+            - name: api
+              containerPort: 8080
+            - name: monitoring
+              containerPort: 8090
+          env:
+            - name: CHIRPSTACK_POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: chirpstack-secrets
+                  key: CHIRPSTACK_POSTGRES_DSN
+            - name: CHIRPSTACK_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: chirpstack-secrets
+                  key: CHIRPSTACK_API_SECRET
+          volumeMounts:
+            - name: config
+              mountPath: /etc/chirpstack
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: monitoring
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: monitoring
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 768Mi
+        - name: tls-proxy
+          image: haproxy:2.9-alpine
+          imagePullPolicy: IfNotPresent
+          args: ["-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+          ports:
+            - name: grpc-tls
+              containerPort: 8443
+          volumeMounts:
+            - name: proxy-config
+              mountPath: /usr/local/etc/haproxy
+              readOnly: true
+            - name: tls
+              mountPath: /etc/chirpstack-tls
+              readOnly: true
+          readinessProbe:
+            tcpSocket:
+              port: grpc-tls
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: chirpstack-config
+        - name: proxy-config
+          configMap:
+            name: chirpstack-tls-proxy
+        - name: tls
+          secret:
+            secretName: chirpstack-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chirpstack
+  namespace: linx
+spec:
+  selector:
+    app: chirpstack
+  ports:
+    - name: grpc-tls
+      port: 8443
+      targetPort: grpc-tls

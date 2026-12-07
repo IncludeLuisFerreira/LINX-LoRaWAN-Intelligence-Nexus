@@ -41,6 +41,11 @@ jobs:
           echo "$out" | grep -A6 "^  name: jobs-status-worker$" \
             | grep -q "^  replicas: 2$"
           ! echo "$out" | grep -q "jobs-status-worker-leader-election"
+          # Control API e gateway de rotas (/api -> identity/control).
+          echo "$out" | grep -q "name: control-api"
+          echo "$out" | grep -q "name: api-gateway"
+          echo "$out" | grep -q "name: chirpstack"
+          echo "$out" | grep -q "name: docker-provisioner"
           # Fluent Bit envia logs dos containers ao CloudWatch (#339).
           echo "$out" | grep -q "^kind: DaemonSet$"
           echo "$out" | grep -q "^  name: fluent-bit$"
@@ -54,6 +59,13 @@ jobs:
         run: |
           out="$(kubectl kustomize infra/kubernetes/overlays/ecr)"
           test -n "$out"
+
+      - name: Render nodeport overlay
+        run: |
+          out="$(kubectl kustomize infra/kubernetes/overlays/nodeport)"
+          test -n "$out"
+          echo "$out" | grep -A8 "^  name: api-gateway$" \
+            | grep -q "nodePort: 30080"
 
       - name: Render platform overlay
         run: |

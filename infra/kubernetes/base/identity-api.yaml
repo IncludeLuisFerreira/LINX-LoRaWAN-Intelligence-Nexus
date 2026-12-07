@@ -126,6 +126,10 @@ spec:
                 name: linx-jwt-secret
             - secretRef:
                 name: linx-app-key-secret
+          volumeMounts:
+            - name: chirpstack-tls
+              mountPath: /etc/chirpstack-ca
+              readOnly: true
           resources:
             requests:
               cpu: 50m
@@ -146,6 +150,13 @@ spec:
             timeoutSeconds: 5
             periodSeconds: 20
             failureThreshold: 3
+      volumes:
+        - name: chirpstack-tls
+          secret:
+            secretName: chirpstack-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
 ---
 apiVersion: v1
 kind: Service

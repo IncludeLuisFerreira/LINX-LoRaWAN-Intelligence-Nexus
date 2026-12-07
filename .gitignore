@@ -10,6 +10,9 @@ configNode.h
 infra/kubernetes/linx-secrets.env
 infra/kubernetes/linx-jwt-secret.env
 infra/kubernetes/linx-app-key-secret.env
+infra/kubernetes/linx-control-secrets.env
+infra/kubernetes/chirpstack-secrets.env
+infra/kubernetes/chirpstack-tls.env
 linx_core/identity_api.env
 linx_core/control_api.env
 linx_core/services/control_api/control_api.env

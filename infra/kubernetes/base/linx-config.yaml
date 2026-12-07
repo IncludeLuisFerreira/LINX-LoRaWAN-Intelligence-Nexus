@@ -5,7 +5,7 @@ metadata:
   namespace: linx
 data:
   # GRPC_HOST/GRPC_PORT removidos (#336): o agent-bridge que os consumia saiu
-  # do cluster; o control_api ainda não tem manifest.
+  # do cluster; o control_api agora tem manifest próprio.
   ENVIRONMENT: "production"
   # Logs estruturados em JSON (linx_shared.logging) para o filtro de métrica
   # do CloudWatch ({ $.level = "ERROR" ... }) e para o Fluent Bit.
@@ -17,12 +17,11 @@ data:
   # tenant, não no startup).
   RABBITMQ_AMQP_HOST: "rabbitmq.linx.svc.cluster.local:5672"
   RABBITMQ_MANAGEMENT_URL: "http://rabbitmq.linx.svc.cluster.local:15672"
-  # ChirpStack não está no cluster; "localhost:8080" aponta para o próprio pod.
-  # Ajuste para um host real antes de usar tenant/application/device no cluster.
-  CHIRPSTACK_HOST: "localhost:8080"
+  # ChirpStack v4 no cluster; TLS terminado pelo HAProxy interno.
+  CHIRPSTACK_HOST: "chirpstack.linx.svc.cluster.local:8443"
+  CHIRPSTACK_CA_CERT: "/etc/chirpstack-ca/ca.crt"
   # jobs_worker (issue #273): eleição de líder e endereço gRPC do provisioner.
-  # PROVISIONER_GRPC_HOST é informativo (docker_provisioner não está no cluster);
-  # o worker só o usa ao processar jobs de provisionamento.
+  # O docker-provisioner sobe pelo base/docker-provisioner.yaml.
   PROVISIONER_GRPC_HOST: "docker-provisioner.linx.svc.cluster.local:50052"
   # Cognito do site (issue #347). Preencha após o apply do Terraform:
   #   terraform -chdir=infra/terraform output -raw cognito_domain

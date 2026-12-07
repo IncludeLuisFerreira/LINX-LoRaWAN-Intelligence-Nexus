@@ -454,9 +454,9 @@ curl -i "http://$(terraform -chdir=infra/terraform output -raw alb_dns_name)/hea
 > por LCU. Para um orçamento de estudante, mantenha `enable_alb = false` e use
 > `kubectl port-forward`/SSH no master. O certificado público no ACM é gratuito.
 >
-> O ALB cobre o `identity-api` via NodePort 30080 e o `frontend` (SPA) via
-> NodePort 30081. Ele **não** expõe um ingress controller (o host gRPC do
-> `agent_bridge` foi removido na #336; o `control_api` ainda não tem manifest).
+> O ALB cobre o `api-gateway` via NodePort 30080 (roteando identity/control) e o
+> `frontend` (SPA) via NodePort 30081. Ele **não** expõe um ingress controller
+> (o host gRPC do `agent_bridge` foi removido na #336).
 
 ## Site estático + Cognito (issue #347)
 
