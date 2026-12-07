@@ -6,7 +6,11 @@ resources:
   - redis.yaml
   - rabbitmq.yaml
   - linx-config.yaml
+  - chirpstack.yaml
   - identity-api.yaml
+  - control-api.yaml
+  - api-gateway.yaml
+  - docker-provisioner.yaml
   - frontend.yaml
   - jobs-worker.yaml
   - jobs-status-worker.yaml

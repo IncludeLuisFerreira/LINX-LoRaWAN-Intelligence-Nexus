@@ -3,6 +3,8 @@
 Manifestos Kubernetes para expor o plano de controle (`identity_api`) internamente via
 CoreDNS do k3s. Namespace `linx`, aplicação via `kubectl apply -k`.
 
+Passo a passo completo de infra + deploy: [`docs/devops/deploy-passo-a-passo.md`](../../docs/devops/deploy-passo-a-passo.md).
+
 No caminho padrão as imagens são públicas no Docker Hub e o cluster as puxa
 automaticamente. Não é necessário buildar nem importar imagens localmente; o
 fallback offline existe apenas para clusters sem acesso a registry.
@@ -33,9 +35,13 @@ kubectl config current-context   # deve mostrar k3d-linx
 | Serviço | Imagem padrão |
 | --- | --- |
 | `identity-api` | `includeluisferreira/identity-api:dev` |
+| `control-api` | `includeluisferreira/control-api:dev` |
 | `frontend` | `includeluisferreira/linx-frontend:dev` |
 | `jobs-worker` | `includeluisferreira/jobs-worker:dev` |
 | `jobs-status-worker` | `includeluisferreira/jobs-status-worker:dev` |
+| `docker-provisioner` | `includeluisferreira/docker-provisioner:dev` |
+| `chirpstack` | `chirpstack/chirpstack:4.19.2` |
+| `api-gateway` | `nginx:1.27-alpine` |
 
 Os repositórios são públicos e a base usa `imagePullPolicy: Always`, porque a tag
 `dev` é mutável. O cluster puxa as imagens no primeiro agendamento; **não há
@@ -227,6 +233,61 @@ chave torna os `app_key` já gravados irrecuperáveis: inclua-a no backup de
 segredos. `infra/kubernetes/linx-app-key-secret.env` está no `.gitignore` —
 nunca versionar.
 
+### Control API (`linx-control-secrets`)
+
+O `control-api` valida os mesmos JWT do `identity-api`, mas recebe apenas a
+chave **pública**:
+
+```bash
+kubectl -n linx get secret linx-jwt-secret \
+  -o jsonpath='{.data.JWT_PRIVATE_KEY}' | base64 -d > /tmp/jwt-private.pem
+openssl pkey -in /tmp/jwt-private.pem -pubout -out /tmp/jwt-public.pem
+
+cp infra/kubernetes/linx-control-secrets.example.env \
+  infra/kubernetes/linx-control-secrets.env
+# preencha JWT_PUBLIC_KEY (uma linha com \n) e AGENT_REPORT_TOKEN
+
+kubectl create secret generic linx-control-secrets -n linx \
+  --from-env-file=infra/kubernetes/linx-control-secrets.env \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+### ChirpStack (`chirpstack-secrets` + `chirpstack-tls`)
+
+O `base/chirpstack.yaml` exige dois Secrets:
+
+```bash
+cp infra/kubernetes/chirpstack-secrets.example.env \
+  infra/kubernetes/chirpstack-secrets.env
+# preencha CHIRPSTACK_POSTGRES_DSN (postgres-0) e CHIRPSTACK_API_SECRET
+
+kubectl create secret generic chirpstack-secrets -n linx \
+  --from-env-file=infra/kubernetes/chirpstack-secrets.env \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+# CA + certificado do servidor para chirpstack.linx.svc.cluster.local
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt \
+  -days 3650 -subj "/CN=linx-chirpstack-ca"
+openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr \
+  -subj "/CN=chirpstack.linx.svc.cluster.local"
+printf 'subjectAltName=DNS:chirpstack.linx.svc.cluster.local,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' > ext.cnf
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+  -out server.crt -days 825 -extfile ext.cnf
+cat server.crt server.key > tls.pem
+
+kubectl create secret generic chirpstack-tls -n linx \
+  --from-file=ca.crt=ca.crt --from-file=tls.pem=tls.pem \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+Depois do primeiro rollout, crie a API key global e atualize
+`CHIRPSTACK_API_TOKEN` em `linx-secrets`:
+
+```bash
+kubectl -n linx exec deploy/chirpstack -c chirpstack -- \
+  chirpstack --config /etc/chirpstack create-api-key --name linx-core
+```
+
 ### Cutover do `PROVISIONER_SERVICE_TOKEN`
 
 O `docker_provisioner` não roda neste cluster; o provisioner externo e os
@@ -307,8 +368,9 @@ Probes do `identity-api`:
 - **Liveness:** `tcpSocket` na porta 8000. Não depende do banco: uma
   indisponibilidade do Postgres não reinicia todos os pods em loop.
 
-`agent-bridge` foi removido (#336); não há manifest do `control_api` ainda.
-não expõe HTTP. O `wait-for-db` cobre a disponibilidade inicial do banco. O
+`agent-bridge` foi removido (#336). O `control-api` tem manifest próprio em
+`base/control-api.yaml`; o `api-gateway` roteia `/api/...` entre `identity-api`
+e `control-api`. O `wait-for-db` cobre a disponibilidade inicial do banco; o
 `postgres` usa `pg_isready` em readiness e liveness.
 
 ## Redis e rate limiting (#79)
@@ -555,32 +617,38 @@ Valide a renderização sem aplicar:
 
 ## Publicação das imagens (GitHub Actions)
 
-Três workflows publicam as imagens a partir de `develop` e `main`, além de
+Cinco workflows publicam as imagens a partir de `develop` e `main`, além de
 `workflow_dispatch` manual:
 
 | Workflow | Publica |
 | --- | --- |
 | `.github/workflows/publish-identity-api-image.yml` | `includeluisferreira/identity-api` |
+| `.github/workflows/publish-control-api.yml` | `includeluisferreira/control-api` |
 | `.github/workflows/publish-jobs-worker-image.yml` | `includeluisferreira/jobs-worker` |
 | `.github/workflows/publish-jobs-status-worker-image.yml` | `includeluisferreira/jobs-status-worker` |
+| `.github/workflows/publish-docker-provisioner-image.yml` | `includeluisferreira/docker-provisioner` |
 
 Todos chamam o workflow reutilizável
 `.github/workflows/publish-linx-core-image.yml`.
 
 ### Matriz de paths
 
-| Caminho alterado | `identity-api` | `jobs-worker` | `jobs-status-worker` |
-| --- | --- | --- | --- |
-| `linx_core/services/identity_api/**` | sim | não | não |
-| `linx_core/services/jobs_worker/**` | não | sim | não |
-| `linx_core/services/jobs_status_worker/**` | não | não | sim |
-| `linx_core/shared/**` | sim | sim | sim |
-| `linx_core/alembic.ini` | sim | não | não |
-| `.github/workflows/publish-identity-api-image.yml` | sim | não | não |
-| `.github/workflows/publish-jobs-worker-image.yml` | não | sim | não |
-| `.github/workflows/publish-jobs-status-worker-image.yml` | não | não | sim |
-| `.github/workflows/publish-linx-core-image.yml` | sim | sim | sim |
-| Demais paths (frontend, docs, routing, middleware etc.) | não | não | não |
+| Caminho alterado | `identity-api` | `control-api` | `jobs-worker` | `jobs-status-worker` | `docker-provisioner` |
+| --- | --- | --- | --- | --- | --- |
+| `linx_core/services/identity_api/**` | sim | não | não | não | não |
+| `linx_core/services/control_api/**` | não | sim | não | não | não |
+| `linx_core/services/jobs_worker/**` | não | não | sim | não | não |
+| `linx_core/services/jobs_status_worker/**` | não | não | não | sim | não |
+| `linx_core/services/docker_provisioner/**` | não | não | não | não | sim |
+| `linx_core/shared/**` | sim | sim | sim | sim | sim |
+| `linx_core/alembic.ini` | sim | não | não | não | não |
+| `.github/workflows/publish-identity-api-image.yml` | sim | não | não | não | não |
+| `.github/workflows/publish-control-api.yml` | não | sim | não | não | não |
+| `.github/workflows/publish-jobs-worker-image.yml` | não | não | sim | não | não |
+| `.github/workflows/publish-jobs-status-worker-image.yml` | não | não | não | sim | não |
+| `.github/workflows/publish-docker-provisioner-image.yml` | não | não | não | não | sim |
+| `.github/workflows/publish-linx-core-image.yml` | sim | sim | sim | sim | sim |
+| Demais paths (frontend, docs, routing, middleware etc.) | não | não | não | não | não |
 
 Os filtros `paths` só valem para `push` em branches; pushes de tag não os
 avaliam. Por isso os workflows ficam restritos a `develop`/`main` e execução
@@ -787,6 +855,10 @@ offline.
 - O RabbitMQ do laboratório sobe pelo `rabbitmq.yaml` (Deployment efêmero, sem
   PVC) e usa `RABBITMQ_ADMIN_USER`/`RABBITMQ_ADMIN_PASSWORD` do Secret. Em
   produção, troque por um broker gerenciado.
-- ChirpStack não existe neste cluster; `CHIRPSTACK_HOST: localhost:8080` aponta
-  para o próprio pod. Operações de tenant/application/device que chamam o
-  ChirpStack vão falhar até que `CHIRPSTACK_HOST` aponte para um host real.
+- ChirpStack v4 sobe em `base/chirpstack.yaml` (Postgres dedicado, HAProxy TLS
+  com ALPN h2 e Service `chirpstack:8443`). Requer os Secrets
+  `chirpstack-secrets` e `chirpstack-tls`; sem eles tenant/application/device
+  falham no startup da API.
+- O `docker-provisioner` usa Docker-in-Docker com `privileged: true` em
+  `base/docker-provisioner.yaml`. Isso é aceitável apenas em laboratório/dev;
+  em produção use um host/instância dedicada.

@@ -12,6 +12,12 @@ images:
   - name: includeluisferreira/jobs-status-worker
     newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/jobs-status-worker
     newTag: sha-<SHORT_SHA>
+  - name: includeluisferreira/control-api
+    newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/control-api
+    newTag: sha-<SHORT_SHA>
+  - name: includeluisferreira/docker-provisioner
+    newName: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/docker-provisioner
+    newTag: sha-<SHORT_SHA>
 # Para registry privado, descomente e crie o secret `regcred` no namespace:
 # patches:
 #   - target:
