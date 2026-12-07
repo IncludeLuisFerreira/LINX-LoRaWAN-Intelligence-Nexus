@@ -57,9 +57,7 @@ def _tenant_or_404(db: Session, tenant_id: UUID4) -> Tenant:
     return tenant
 
 
-def _other_admins_count(
-    db: Session, tenant_id: UUID4, exclude_user_id: UUID4
-) -> int:
+def _other_admins_count(db: Session, tenant_id: UUID4, exclude_user_id: UUID4) -> int:
     return int(
         db.scalar(
             select(func.count())
@@ -160,9 +158,7 @@ def list_tenant_members(
     return [_member_response(membership, user) for membership, user in rows]
 
 
-@router.delete(
-    "/{tenant_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT
-)
+@router.delete("/{tenant_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_tenant_member(
     tenant_id: UUID4,
     user_id: UUID4,
@@ -178,10 +174,7 @@ def delete_tenant_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Membership not found!",
         )
-    if (
-        membership.is_admin
-        and _other_admins_count(db, tenant_id, user_id) == 0
-    ):
+    if membership.is_admin and _other_admins_count(db, tenant_id, user_id) == 0:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=LAST_ADMIN_ERROR,

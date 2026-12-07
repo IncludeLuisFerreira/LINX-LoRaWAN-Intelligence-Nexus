@@ -83,12 +83,8 @@ async def lifespan(_app: FastAPI):
             servicer = ControlAgentServicer(
                 session_factory=SessionLocal, notifier=notifier
             )
-            grpc_server = grpc.server(
-                futures.ThreadPoolExecutor(max_workers=4)
-            )
-            linx_agent_pb2_grpc.add_AgentBridgeServicer_to_server(
-                servicer, grpc_server
-            )
+            grpc_server = grpc.server(futures.ThreadPoolExecutor(max_workers=4))
+            linx_agent_pb2_grpc.add_AgentBridgeServicer_to_server(servicer, grpc_server)
             bind = (
                 f"[{settings.grpc_host}]:{settings.grpc_port}"
                 if ":" in settings.grpc_host

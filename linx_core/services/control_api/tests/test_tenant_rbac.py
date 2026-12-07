@@ -120,10 +120,7 @@ def test_member_reads_own_tenant_and_gets_403_on_other(
     )
 
     assert (
-        client.get(
-            f"/api/v1/tenant/{tenant_a.id}", headers=headers
-        ).status_code
-        == 200
+        client.get(f"/api/v1/tenant/{tenant_a.id}", headers=headers).status_code == 200
     )
 
     for method in ("get", "patch", "delete"):
@@ -163,9 +160,7 @@ def test_member_cannot_write_own_tenant_without_tenant_admin(
     assert delete.status_code == 403
 
 
-def test_device_admin_cannot_update_tenant(
-    db_session: Session, jwt_private_key: str
-):
+def test_device_admin_cannot_update_tenant(db_session: Session, jwt_private_key: str):
     member = _create_user(db_session)
     tenant = _create_tenant(db_session)
     _add_membership(db_session, tenant, member, is_device_admin=True)
@@ -185,9 +180,7 @@ def test_device_admin_cannot_update_tenant(
     )
 
     assert tenant_update.status_code == 403
-    assert tenant_update.json() == {
-        "detail": "Tenant admin privileges required"
-    }
+    assert tenant_update.json() == {"detail": "Tenant admin privileges required"}
 
 
 def test_tenant_admin_claim_can_update_own_tenant(
@@ -215,9 +208,7 @@ def test_tenant_admin_claim_can_update_own_tenant(
     assert response.json()["name"] == "Admin do tenant atualizou"
 
 
-def test_global_admin_accesses_any_tenant(
-    db_session: Session, jwt_private_key: str
-):
+def test_global_admin_accesses_any_tenant(db_session: Session, jwt_private_key: str):
     admin = _create_user(db_session, is_admin=True)
     tenant = _create_tenant(db_session)
     headers = _auth(jwt_private_key, admin, is_admin=True)
@@ -243,9 +234,7 @@ def test_service_token_still_sees_all_tenants_and_creates(
 
     listing = client.get("/api/v1/tenant", headers=service_headers)
     assert listing.status_code == 200
-    assert {tenant_a.id, tenant_b.id} <= {
-        UUID(item["id"]) for item in listing.json()
-    }
+    assert {tenant_a.id, tenant_b.id} <= {UUID(item["id"]) for item in listing.json()}
 
     created = client.post(
         "/api/v1/tenant/",
@@ -282,9 +271,7 @@ def test_admin_manages_membership_and_token_grants_access(
     admin_headers = _auth(jwt_private_key, admin, is_admin=True)
     without_membership = _auth(jwt_private_key, target)
 
-    before = client.get(
-        f"/api/v1/tenant/{tenant.id}", headers=without_membership
-    )
+    before = client.get(f"/api/v1/tenant/{tenant.id}", headers=without_membership)
     forbidden_create = client.post(
         f"/api/v1/tenant/{tenant.id}/members",
         headers=without_membership,
@@ -295,9 +282,7 @@ def test_admin_manages_membership_and_token_grants_access(
         headers=admin_headers,
         json={"user_id": str(target.id), "is_device_admin": True},
     )
-    listed = client.get(
-        f"/api/v1/tenant/{tenant.id}/members", headers=admin_headers
-    )
+    listed = client.get(f"/api/v1/tenant/{tenant.id}/members", headers=admin_headers)
     with_membership = _auth(
         jwt_private_key,
         target,
@@ -341,9 +326,7 @@ def test_tenant_admin_lists_own_members_with_email(
         permissions=[f"tenant:{tenant.id}:admin"],
     )
 
-    response = client.get(
-        f"/api/v1/tenant/{tenant.id}/members", headers=headers
-    )
+    response = client.get(f"/api/v1/tenant/{tenant.id}/members", headers=headers)
 
     assert response.status_code == 200
     assert response.json()[0]["user_id"] == str(admin.id)
@@ -363,9 +346,7 @@ def test_tenant_admin_cannot_list_other_tenant_members(
         permissions=[f"tenant:{tenant_a.id}:admin"],
     )
 
-    response = client.get(
-        f"/api/v1/tenant/{tenant_b.id}/members", headers=headers
-    )
+    response = client.get(f"/api/v1/tenant/{tenant_b.id}/members", headers=headers)
 
     assert response.status_code == 403
     assert response.json() == {"detail": "Tenant access denied"}

@@ -42,9 +42,7 @@ def _create_tenant(db_session: Session) -> Tenant:
     return tenant
 
 
-def _create_user(
-    db_session: Session, email: str, *, is_admin: bool = False
-) -> User:
+def _create_user(db_session: Session, email: str, *, is_admin: bool = False) -> User:
     user = User(
         email=email,
         password_hash=hash_password("secret12345"),
@@ -104,9 +102,7 @@ def test_invite_returns_404_for_unknown_tenant(fake_redis) -> None:
     assert fake_redis.keys("invite:*") == []
 
 
-def test_invite_normalizes_whitespace_email(
-    db_session: Session, fake_redis
-) -> None:
+def test_invite_normalizes_whitespace_email(db_session: Session, fake_redis) -> None:
     tenant = _create_tenant(db_session)
 
     response = client.post(
@@ -121,9 +117,7 @@ def test_invite_normalizes_whitespace_email(
     assert stored["role"] == "admin"
 
 
-def test_invite_rejects_invalid_payload(
-    db_session: Session, fake_redis
-) -> None:
+def test_invite_rejects_invalid_payload(db_session: Session, fake_redis) -> None:
     tenant = _create_tenant(db_session)
     response = client.post(
         f"/api/v1/tenant/{tenant.id}/invite",
@@ -155,9 +149,7 @@ def test_invite_requires_authentication(fake_redis) -> None:
 def test_invite_rejects_non_admin_jwt(db_session: Session, fake_redis) -> None:
     member = _create_user(db_session, "member@example.com")
     tenant = _create_tenant(db_session)
-    db_session.add(
-        TenantUser(tenant_id=tenant.id, user_id=member.id, is_admin=False)
-    )
+    db_session.add(TenantUser(tenant_id=tenant.id, user_id=member.id, is_admin=False))
     db_session.commit()
     token = create_access_token(member)
 
@@ -170,14 +162,10 @@ def test_invite_rejects_non_admin_jwt(db_session: Session, fake_redis) -> None:
     assert response.status_code == 403
 
 
-def test_invite_accepts_tenant_admin_jwt(
-    db_session: Session, fake_redis
-) -> None:
+def test_invite_accepts_tenant_admin_jwt(db_session: Session, fake_redis) -> None:
     admin = _create_user(db_session, "tenant-admin@example.com")
     tenant = _create_tenant(db_session)
-    db_session.add(
-        TenantUser(tenant_id=tenant.id, user_id=admin.id, is_admin=True)
-    )
+    db_session.add(TenantUser(tenant_id=tenant.id, user_id=admin.id, is_admin=True))
     db_session.commit()
     token = create_access_token(admin)
 
@@ -190,15 +178,11 @@ def test_invite_accepts_tenant_admin_jwt(
     assert response.status_code == 201
 
 
-def test_invite_rejects_admin_of_other_tenant(
-    db_session: Session, fake_redis
-) -> None:
+def test_invite_rejects_admin_of_other_tenant(db_session: Session, fake_redis) -> None:
     admin = _create_user(db_session, "tenant-admin@example.com")
     own_tenant = _create_tenant(db_session)
     other_tenant = _create_tenant(db_session)
-    db_session.add(
-        TenantUser(tenant_id=own_tenant.id, user_id=admin.id, is_admin=True)
-    )
+    db_session.add(TenantUser(tenant_id=own_tenant.id, user_id=admin.id, is_admin=True))
     db_session.commit()
     token = create_access_token(admin)
 
