@@ -21,11 +21,16 @@ from linx_shared.schemas.tenant import (
     TenantResponse,
     TenantUpdate,
 )
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from control_api.auth import AUTH_HEADERS, get_current_principal
+from control_api.auth import (
+    AUTH_HEADERS,
+    get_current_principal,
+    require_service_token,
+)
 from control_api.authorization import ensure_tenant_access
 from control_api.chirpstack import ChirpStackClient
 from control_api.dependencies import get_chirpstack_client
@@ -33,6 +38,12 @@ from control_api.dependencies import get_chirpstack_client
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant"])
 
 logger = logging.getLogger(__name__)
+
+
+class TenantProvision(BaseModel):
+    user_id: UUID4
+    name: str = Field(min_length=1, max_length=50)
+    description: str = Field(default="", max_length=100)
 
 
 def _unauthorized() -> HTTPException:
@@ -65,6 +76,68 @@ def _delete_tenant_best_effort(
         )
 
 
+def _user_tenant(db: Session, user_id: UUID) -> Tenant | None:
+    return db.scalars(
+        select(Tenant)
+        .join(TenantUser, TenantUser.tenant_id == Tenant.id)
+        .where(TenantUser.user_id == user_id)
+        .order_by(Tenant.created_at, Tenant.id)
+    ).first()
+
+
+def _create_tenant_record(
+    db: Session,
+    chirpstack: ChirpStackClient,
+    name: str,
+    description: str,
+    owner_user_id: UUID | None = None,
+) -> Tenant:
+    try:
+        chirpstack_tenant_id = chirpstack.create_tenant(name, description)
+    except ExternalServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to create tenant in ChirpStack: {exc.message}",
+        ) from exc
+
+    try:
+        tenant_uuid = ensure_uuid_v4(chirpstack_tenant_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=(
+                "ChirpStack returned invalid tenant ID: "
+                f"{chirpstack_tenant_id}"
+            ),
+        )
+
+    new_tenant = Tenant(
+        id=tenant_uuid,
+        name=name,
+        description=description,
+    )
+    db.add(new_tenant)
+    if owner_user_id is not None:
+        db.add(
+            TenantUser(
+                tenant_id=new_tenant.id,
+                user_id=owner_user_id,
+                is_admin=True,
+            )
+        )
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        _delete_tenant_best_effort(chirpstack, chirpstack_tenant_id)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to persist tenant!",
+        ) from None
+    db.refresh(new_tenant)
+    return new_tenant
+
+
 def get_tenant_or_404(
     tenant_id: UUID4,
     db: Session = Depends(get_db),
@@ -94,60 +167,57 @@ def create_tenant(
     # Valida o ``sub`` antes de criar no ChirpStack para não deixar tenant
     # órfão no serviço externo se o token for inválido.
     user_id = _subject_id(principal) if principal is not None else None
-
-    try:
-        chirpstack_tenant_id = chirpstack.create_tenant(
-            payload.name, payload.description
-        )
-    except ExternalServiceError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to create tenant in ChirpStack: {exc.message}",
-        ) from exc
-
-    try:
-        tenant_uuid = ensure_uuid_v4(chirpstack_tenant_id)
-    except ValueError:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=(
-                "ChirpStack returned invalid tenant ID: "
-                f"{chirpstack_tenant_id}"
-            ),
-        )
-
-    new_tenant = Tenant(
-        id=tenant_uuid,
-        name=payload.name,
-        description=payload.description,
+    owner_user_id = (
+        user_id if user_id is not None and db.get(User, user_id) else None
     )
-    db.add(new_tenant)
-    if principal is not None:
-        # Quem cria o tenant via JWT passa a ser admin dele na mesma
-        # transação; chamadas com token de serviço não têm usuário associado.
-        if user_id is not None and db.get(User, user_id) is not None:
-            db.add(
-                TenantUser(
-                    tenant_id=new_tenant.id,
-                    user_id=user_id,
-                    is_admin=True,
-                )
-            )
-    try:
-        db.commit()
-    except SQLAlchemyError:
-        db.rollback()
-        _delete_tenant_best_effort(chirpstack, chirpstack_tenant_id)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to persist tenant!",
-        ) from None
-    db.refresh(new_tenant)
+    new_tenant = _create_tenant_record(
+        db,
+        chirpstack,
+        payload.name,
+        payload.description,
+        owner_user_id,
+    )
 
     response.headers["Location"] = str(
         request.url_for("get_tenant", tenant_id=new_tenant.id)
     )
     return new_tenant
+
+
+@router.post(
+    "/provision",
+    status_code=status.HTTP_201_CREATED,
+    response_model=TenantResponse,
+    dependencies=[Depends(require_service_token)],
+)
+def provision_tenant(
+    payload: TenantProvision,
+    response: Response,
+    db: Session = Depends(get_db),
+    chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+):
+    """Provisiona o workspace inicial de um usuário recém-criado.
+
+    Chamado pelo ``identity_api`` com ``X-Service-Token`` no signup Cognito.
+    Idempotente: se o usuário já tem vínculo, devolve o primeiro tenant.
+    """
+    user = db.get(User, payload.user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found!",
+        )
+    existing = _user_tenant(db, user.id)
+    if existing is not None:
+        response.status_code = status.HTTP_200_OK
+        return existing
+    return _create_tenant_record(
+        db,
+        chirpstack,
+        payload.name,
+        payload.description,
+        user.id,
+    )
 
 
 @router.get(

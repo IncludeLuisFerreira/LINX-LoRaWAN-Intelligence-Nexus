@@ -7,6 +7,9 @@ import pytest
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
 from linx_shared.core.exceptions import ExternalServiceError
+from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_user import TenantUser
+from linx_shared.models.user import User
 from linx_shared.schemas.tenant import TenantCreate
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -17,6 +20,7 @@ from tests.fakes import FakeChirpStackClient
 
 SERVICE_TOKEN = "test-service-token-0123456789abcdef"
 client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
+anonymous_client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
@@ -316,3 +320,70 @@ def test_create_tenant_persist_failure_compensates_in_chirpstack(chirpstack):
 
     assert exc_info.value.status_code == 500
     assert chirpstack.deleted_tenants == [chirpstack.tenants[0]["id"]]
+
+
+def test_provision_tenant_requires_service_token():
+    response = anonymous_client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(uuid4()), "name": "Tenant"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_provision_tenant_creates_admin_membership(db_session, chirpstack):
+    user = User(
+        email=f"provision-{uuid4()}@example.com",
+        password_hash="unused",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={
+            "user_id": str(user.id),
+            "name": "Workspace Novo",
+            "description": "Criado no signup",
+        },
+    )
+
+    assert response.status_code == 201
+    data = response.json()
+    tenant = db_session.get(Tenant, data["id"])
+    membership = db_session.get(TenantUser, (tenant.id, user.id))
+
+    assert tenant is not None
+    assert membership is not None
+    assert membership.is_admin is True
+    assert chirpstack.tenants[0]["name"] == "Workspace Novo"
+
+
+def test_provision_tenant_missing_user_returns_404(chirpstack):
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(uuid4()), "name": "Tenant"},
+    )
+
+    assert response.status_code == 404
+    assert chirpstack.tenants == []
+
+
+def test_provision_tenant_is_idempotent_for_same_user(db_session, chirpstack):
+    user = User(
+        email=f"provision-idem-{uuid4()}@example.com",
+        password_hash="unused",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    payload = {"user_id": str(user.id), "name": "Workspace"}
+
+    first = client.post("/api/v1/tenant/provision", json=payload)
+    second = client.post("/api/v1/tenant/provision", json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 200
+    assert second.json()["id"] == first.json()["id"]
+    assert len(chirpstack.tenants) == 1

@@ -12,8 +12,6 @@ _VALID_ENCRYPTION_KEY = "22" * 32
 
 def _valid_env(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", _VALID_DB)
-    monkeypatch.setenv("RABBITMQ_ADMIN_PASSWORD", "real-admin-pass")
-    monkeypatch.setenv("RABBITMQ_TENANT_SECRET", "real-tenant-secret")
     monkeypatch.setenv("JWT_PRIVATE_KEY", os.environ["JWT_PRIVATE_KEY"])
     monkeypatch.setenv("APP_KEY_ENCRYPTION_KEY", _VALID_ENCRYPTION_KEY)
 
@@ -22,9 +20,7 @@ def test_startup_accepts_full_config(monkeypatch):
     _valid_env(monkeypatch)
     settings = IdentitySettings(_env_file=None)
     assert settings.database_url == _VALID_DB
-    assert settings.rabbitmq_admin_password == "real-admin-pass"
-    assert settings.rabbitmq_tenant_secret == "real-tenant-secret"
-    assert settings.job_max_attempts == 3
+    assert settings.control_api_url == "http://control_api:8000"
 
 
 def test_startup_accepts_jwt_private_key(monkeypatch):
@@ -193,27 +189,6 @@ def test_startup_rejects_small_rsa_jwt_private_key(monkeypatch):
         IdentitySettings(_env_file=None)
 
 
-def test_startup_rejects_missing_rabbitmq_admin_password(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.delenv("RABBITMQ_ADMIN_PASSWORD", raising=False)
-    with pytest.raises(ValidationError, match="RABBITMQ_ADMIN_PASSWORD"):
-        IdentitySettings(_env_file=None)
-
-
-def test_startup_rejects_placeholder_rabbitmq_admin_password(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("RABBITMQ_ADMIN_PASSWORD", "changeme")
-    with pytest.raises(ValidationError, match="RABBITMQ_ADMIN_PASSWORD"):
-        IdentitySettings(_env_file=None)
-
-
-def test_startup_rejects_missing_tenant_secret(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.delenv("RABBITMQ_TENANT_SECRET", raising=False)
-    with pytest.raises(ValidationError, match="RABBITMQ_TENANT_SECRET"):
-        IdentitySettings(_env_file=None)
-
-
 def test_startup_rejects_missing_database_url(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.delenv("DATABASE_URL", raising=False)
@@ -231,33 +206,6 @@ def test_startup_rejects_default_database_credentials(monkeypatch):
         IdentitySettings(_env_file=None)
 
 
-def test_chirpstack_tls_is_enabled_by_default(monkeypatch):
-    _valid_env(monkeypatch)
-
-    settings = IdentitySettings(_env_file=None)
-
-    assert settings.chirpstack_use_tls is True
-
-
-def test_production_rejects_chirpstack_without_tls(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.setenv("CHIRPSTACK_USE_TLS", "false")
-
-    with pytest.raises(ValidationError, match="CHIRPSTACK_USE_TLS"):
-        IdentitySettings(_env_file=None)
-
-
-@pytest.mark.parametrize("environment", ["Production", " production "])
-def test_production_guard_ignores_case_and_spaces(monkeypatch, environment):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("ENVIRONMENT", environment)
-    monkeypatch.setenv("CHIRPSTACK_USE_TLS", "false")
-
-    with pytest.raises(ValidationError, match="CHIRPSTACK_USE_TLS"):
-        IdentitySettings(_env_file=None)
-
-
 def test_startup_rejects_unknown_environment(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "prod")
@@ -266,124 +214,29 @@ def test_startup_rejects_unknown_environment(monkeypatch):
         IdentitySettings(_env_file=None)
 
 
-def test_development_allows_chirpstack_without_tls(monkeypatch):
+def test_startup_accepts_control_api_url(monkeypatch):
     _valid_env(monkeypatch)
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.setenv("CHIRPSTACK_USE_TLS", "false")
+    monkeypatch.setenv("CONTROL_API_URL", " https://control.internal/ ")
 
     settings = IdentitySettings(_env_file=None)
 
-    assert settings.chirpstack_use_tls is False
+    assert settings.control_api_url == "https://control.internal"
 
 
-def test_startup_rejects_non_positive_job_max_attempts(monkeypatch):
+def test_startup_rejects_invalid_control_api_url(monkeypatch):
     _valid_env(monkeypatch)
-    monkeypatch.setenv("JOB_MAX_ATTEMPTS", "0")
+    monkeypatch.setenv("CONTROL_API_URL", "control_api:8000")
 
-    with pytest.raises(ValidationError, match="JOB_MAX_ATTEMPTS"):
+    with pytest.raises(ValidationError, match="CONTROL_API_URL"):
         IdentitySettings(_env_file=None)
 
 
-def test_startup_accepts_provisioner_token_when_host_set(monkeypatch):
+def test_startup_rejects_non_positive_control_api_timeout(monkeypatch):
     _valid_env(monkeypatch)
-    monkeypatch.setenv("PROVISIONER_GRPC_HOST", "docker_provisioner:50052")
-    monkeypatch.setenv(
-        "PROVISIONER_SERVICE_TOKEN", "test-provisioner-token-0123456789abcdef"
-    )
-    settings = IdentitySettings(_env_file=None)
-    assert (
-        settings.provisioner_service_token
-        == "test-provisioner-token-0123456789abcdef"
-    )
+    monkeypatch.setenv("CONTROL_API_TIMEOUT_SECONDS", "0")
 
-
-def test_startup_rejects_missing_provisioner_token_when_host_set(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("PROVISIONER_GRPC_HOST", "docker_provisioner:50052")
-    with pytest.raises(ValidationError, match="PROVISIONER_SERVICE_TOKEN"):
+    with pytest.raises(ValidationError, match="CONTROL_API_TIMEOUT_SECONDS"):
         IdentitySettings(_env_file=None)
-
-
-def test_startup_rejects_short_provisioner_token_when_host_set(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("PROVISIONER_GRPC_HOST", "docker_provisioner:50052")
-    monkeypatch.setenv("PROVISIONER_SERVICE_TOKEN", "short-token")
-
-    with pytest.raises(ValidationError, match="PROVISIONER_SERVICE_TOKEN"):
-        IdentitySettings(_env_file=None)
-
-
-def test_startup_rejects_placeholder_provisioner_token_when_host_set(
-    monkeypatch,
-):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("PROVISIONER_GRPC_HOST", "docker_provisioner:50052")
-    monkeypatch.setenv("PROVISIONER_SERVICE_TOKEN", "changeme")
-
-    with pytest.raises(ValidationError, match="placeholder"):
-        IdentitySettings(_env_file=None)
-
-
-def test_startup_strips_provisioner_token_when_host_set(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("PROVISIONER_GRPC_HOST", "docker_provisioner:50052")
-    monkeypatch.setenv("PROVISIONER_SERVICE_TOKEN", f"  {'x' * 32}  ")
-
-    settings = IdentitySettings(_env_file=None)
-
-    assert settings.provisioner_service_token == "x" * 32
-
-
-def test_startup_allows_empty_provisioner_token_when_host_unset(monkeypatch):
-    _valid_env(monkeypatch)  # provisioner_grpc_host default ""
-    settings = IdentitySettings(_env_file=None)
-    assert settings.provisioner_service_token == ""
-
-
-def test_docker_provisioner_client_uses_provisioner_service_token(monkeypatch):
-    _valid_env(monkeypatch)
-    monkeypatch.setenv("PROVISIONER_GRPC_HOST", "provisioner:50052")
-    monkeypatch.setenv("SERVICE_TOKEN", "s" * 40)
-    monkeypatch.setenv("PROVISIONER_SERVICE_TOKEN", "p" * 40)
-
-    from identity_api import dependencies
-
-    captured: dict[str, object] = {}
-
-    class RecordingClient:
-        def __init__(self, **kwargs) -> None:
-            captured.update(kwargs)
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr(
-        dependencies, "DockerProvisionerClient", RecordingClient
-    )
-    monkeypatch.setattr(
-        dependencies, "settings", IdentitySettings(_env_file=None)
-    )
-
-    dependency = dependencies.get_docker_provisioner_client()
-    try:
-        client = next(dependency)
-        assert isinstance(client, RecordingClient)
-        assert captured["target"] == "provisioner:50052"
-        assert captured["provisioner_service_token"] == "p" * 40
-    finally:
-        dependency.close()
-
-
-def test_docker_provisioner_client_is_none_when_host_unset(monkeypatch):
-    _valid_env(monkeypatch)
-
-    from identity_api import dependencies
-
-    monkeypatch.setattr(
-        dependencies, "settings", IdentitySettings(_env_file=None)
-    )
-
-    assert list(dependencies.get_docker_provisioner_client()) == [None]
 
 
 def test_startup_accepts_memory_rate_limit_in_development(monkeypatch):

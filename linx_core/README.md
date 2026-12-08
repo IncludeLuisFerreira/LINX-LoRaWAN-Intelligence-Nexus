@@ -254,7 +254,7 @@ Serviço interno que cria e reaproveita containers Docker por aplicação. É o
 | RPC | Direção | Uso |
 | --- | ------- | --- |
 | `ProvisionApplication` | jobs_worker → docker_provisioner | Cria/reaproveita o container da aplicação e devolve porta/rede. |
-| `DeprovisionApplication` | identity_api → docker_provisioner | Remove o container e a rede dedicada no delete da aplicação. |
+| `DeprovisionApplication` | control_api → docker_provisioner | Remove o container e a rede dedicada no delete da aplicação. |
 
 Contrato em `proto/linx_docker_provisioner.proto`. A chamada exige o metadado
 `authorization: Bearer <PROVISIONER_SERVICE_TOKEN>` e a porta não é publicada no host.
@@ -273,7 +273,7 @@ com `Location` e deixa a execução para o `jobs_worker`.
 
 Fluxo:
 
-1. `identity_api` valida o `tenant_id` e a `application_id` no Postgres.
+1. `control_api` valida o `tenant_id` e a `application_id` no Postgres.
 2. Cria (ou reaproveita um job ativo com a mesma `deduplication_key`) e grava a
    mensagem na tabela `job_outbox`.
 3. O relay da outbox publica o comando em `linx.jobs.provisioning` no RabbitMQ.

@@ -6,7 +6,6 @@ from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 
 from identity_api.config import settings
-from identity_api.dependencies import get_chirpstack_client
 from identity_api.main import app
 from identity_api.redis_client import get_redis
 from identity_api.security import (
@@ -14,7 +13,6 @@ from identity_api.security import (
     create_website_session,
     hash_password,
 )
-from tests.fakes import FakeChirpStackClient
 
 client = TestClient(app)
 
@@ -50,6 +48,23 @@ def _user(db_session, email: str = "user@example.com") -> User:
     db_session.commit()
     db_session.refresh(user)
     return user
+
+
+def _fake_provision(db_session):
+    def provision(user_id, name: str, description: str):
+        tenant = Tenant(id=uuid4(), name=name, description=description)
+        db_session.add(tenant)
+        db_session.add(
+            TenantUser(
+                tenant_id=tenant.id,
+                user_id=user_id,
+                is_admin=True,
+            )
+        )
+        db_session.flush()
+        return tenant.id
+
+    return provision
 
 
 def test_me_requires_session():
@@ -212,34 +227,28 @@ def test_platform_error_redirects_to_spa(monkeypatch):
 
 def test_callback_rejects_unverified_email(db_session, monkeypatch):
     _configure(monkeypatch)
-    app.dependency_overrides[get_chirpstack_client] = (
-        lambda: FakeChirpStackClient()
+    login = client.get("/api/auth/login", follow_redirects=False)
+    state = login.cookies["linx_oauth_state"]
+    nonce = login.cookies["linx_oauth_nonce"]
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth.cognito.exchange_code",
+        lambda code, verifier: {"id_token": "id-token"},
     )
-    try:
-        login = client.get("/api/auth/login", follow_redirects=False)
-        state = login.cookies["linx_oauth_state"]
-        nonce = login.cookies["linx_oauth_nonce"]
-        monkeypatch.setattr(
-            "identity_api.routes.cognito_auth.cognito.exchange_code",
-            lambda code, verifier: {"id_token": "id-token"},
-        )
-        monkeypatch.setattr(
-            "identity_api.routes.cognito_auth.cognito.verify_id_token",
-            lambda token, expected_nonce: {
-                "sub": str(uuid4()),
-                "email": "unverified@example.com",
-                "email_verified": False,
-                "nonce": nonce,
-            },
-        )
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth.cognito.verify_id_token",
+        lambda token, expected_nonce: {
+            "sub": str(uuid4()),
+            "email": "unverified@example.com",
+            "email_verified": False,
+            "nonce": nonce,
+        },
+    )
 
-        response = client.get(
-            f"/api/auth/callback?code=abc&state={state}",
-            cookies=login.cookies,
-            follow_redirects=False,
-        )
-    finally:
-        app.dependency_overrides.pop(get_chirpstack_client, None)
+    response = client.get(
+        f"/api/auth/callback?code=abc&state={state}",
+        cookies=login.cookies,
+        follow_redirects=False,
+    )
 
     assert response.status_code == 302
     assert "auth_error=unverified_email" in response.headers["location"]
@@ -267,49 +276,83 @@ def test_login_redirects_to_hosted_ui(monkeypatch):
 
 def test_callback_creates_user_and_tenant(db_session, monkeypatch):
     _configure(monkeypatch)
-    app.dependency_overrides[get_chirpstack_client] = (
-        lambda: FakeChirpStackClient()
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth._provision_tenant",
+        _fake_provision(db_session),
     )
-    try:
-        login = client.get("/api/auth/login", follow_redirects=False)
-        state = login.cookies["linx_oauth_state"]
-        nonce = login.cookies["linx_oauth_nonce"]
+    login = client.get("/api/auth/login", follow_redirects=False)
+    state = login.cookies["linx_oauth_state"]
+    nonce = login.cookies["linx_oauth_nonce"]
 
-        monkeypatch.setattr(
-            "identity_api.routes.cognito_auth.cognito.exchange_code",
-            lambda code, verifier: {"id_token": "id-token"},
-        )
-        monkeypatch.setattr(
-            "identity_api.routes.cognito_auth.cognito.verify_id_token",
-            lambda token, expected_nonce: {
-                "sub": str(uuid4()),
-                "email": "signup@example.com",
-                "email_verified": True,
-                "name": "Signup",
-                "nonce": nonce,
-            },
-        )
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth.cognito.exchange_code",
+        lambda code, verifier: {"id_token": "id-token"},
+    )
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth.cognito.verify_id_token",
+        lambda token, expected_nonce: {
+            "sub": str(uuid4()),
+            "email": "signup@example.com",
+            "email_verified": True,
+            "name": "Signup",
+            "nonce": nonce,
+        },
+    )
 
-        response = client.get(
-            f"/api/auth/callback?code=abc&state={state}",
-            cookies=login.cookies,
-            follow_redirects=False,
-        )
+    response = client.get(
+        f"/api/auth/callback?code=abc&state={state}",
+        cookies=login.cookies,
+        follow_redirects=False,
+    )
 
-        assert response.status_code == 302
-        assert response.headers["location"] == "/"
-        assert response.cookies.get("linx_session")
+    assert response.status_code == 302
+    assert response.headers["location"] == "/"
+    assert response.cookies.get("linx_session")
 
-        user = (
-            db_session.query(User)
-            .filter(User.email == "signup@example.com")
-            .one()
-        )
-        membership = (
-            db_session.query(TenantUser)
-            .filter(TenantUser.user_id == user.id)
-            .one()
-        )
-        assert membership.is_admin is True
-    finally:
-        app.dependency_overrides.pop(get_chirpstack_client, None)
+    user = (
+        db_session.query(User).filter(User.email == "signup@example.com").one()
+    )
+    membership = (
+        db_session.query(TenantUser)
+        .filter(TenantUser.user_id == user.id)
+        .one()
+    )
+    assert membership.is_admin is True
+
+
+def test_callback_redirects_when_provisioning_fails(db_session, monkeypatch):
+    _configure(monkeypatch)
+
+    def fail(user_id, name: str, description: str):
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=502, detail="down")
+
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth._provision_tenant", fail
+    )
+    login = client.get("/api/auth/login", follow_redirects=False)
+    state = login.cookies["linx_oauth_state"]
+    nonce = login.cookies["linx_oauth_nonce"]
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth.cognito.exchange_code",
+        lambda code, verifier: {"id_token": "id-token"},
+    )
+    monkeypatch.setattr(
+        "identity_api.routes.cognito_auth.cognito.verify_id_token",
+        lambda token, expected_nonce: {
+            "sub": str(uuid4()),
+            "email": "provision-fail@example.com",
+            "email_verified": True,
+            "nonce": nonce,
+        },
+    )
+
+    response = client.get(
+        f"/api/auth/callback?code=abc&state={state}",
+        cookies=login.cookies,
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 302
+    assert "auth_error=provisioning_failed" in response.headers["location"]
