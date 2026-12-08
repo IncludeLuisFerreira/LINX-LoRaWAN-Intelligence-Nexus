@@ -360,6 +360,25 @@ def test_provision_tenant_creates_admin_membership(db_session, chirpstack):
     assert chirpstack.tenants[0]["name"] == "Workspace Novo"
 
 
+def test_provision_tenant_accepts_long_workspace_name(db_session, chirpstack):
+    user = User(
+        email=f"long-{uuid4()}@example.com",
+        password_hash="unused",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    name = "Workspace " + "a" * 64
+
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(user.id), "name": name},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["name"] == name
+
+
 def test_provision_tenant_missing_user_returns_404(chirpstack):
     response = client.post(
         "/api/v1/tenant/provision",

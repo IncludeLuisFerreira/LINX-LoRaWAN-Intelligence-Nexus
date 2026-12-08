@@ -22,6 +22,7 @@ class TenantUpdate(BaseModel):
 class TenantResponse(TenantBase):
     model_config = ConfigDict(from_attributes=True)
 
+    name: str = Field(min_length=1, max_length=100)
     id: UUID4
     created_at: datetime
     updated_at: datetime

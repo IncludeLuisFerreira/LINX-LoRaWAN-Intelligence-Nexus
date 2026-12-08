@@ -453,6 +453,10 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `PROVISION_IMAGE`        | `docker_provisioner`       | `linx-tenant-app:latest`                   | Imagem provisionada por aplicação.                               |
 | `PROVISION_PORT_MIN` / `PROVISION_PORT_MAX` | `docker_provisioner` | `8100` / `9100`                    | Range de portas publicado no host.                               |
 
+> `SERVICE_TOKEN` precisa ser **idêntico** em `identity_api` e `control_api`;
+> o signup Cognito falha com 401 se os valores divergirem. O startup não
+> compara os segredos entre serviços, então valide isso no deploy/runbook.
+
 > Em containers, os hosts são **nomes de serviço do Compose** (`db`, `control_api`,
 > `telemetry_consumer`, `mosquitto`, `rabbitmq`), não `localhost`.
 

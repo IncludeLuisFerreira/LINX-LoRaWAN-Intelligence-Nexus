@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 class TenantProvision(BaseModel):
     user_id: UUID4
-    name: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=100)
 
 
@@ -201,7 +201,11 @@ def provision_tenant(
     Chamado pelo ``identity_api`` com ``X-Service-Token`` no signup Cognito.
     Idempotente: se o usuário já tem vínculo, devolve o primeiro tenant.
     """
-    user = db.get(User, payload.user_id)
+    # Serializa provisionamentos concorrentes do mesmo usuário: o lock na
+    # linha de User é mantido até o commit que grava tenant + membership.
+    user = db.scalars(
+        select(User).where(User.id == payload.user_id).with_for_update()
+    ).first()
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

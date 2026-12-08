@@ -1,5 +1,6 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import httpx
 from fastapi.testclient import TestClient
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
@@ -8,6 +9,7 @@ from linx_shared.models.user import User
 from identity_api.config import settings
 from identity_api.main import app
 from identity_api.redis_client import get_redis
+from identity_api.routes.cognito_auth import _provision_tenant
 from identity_api.security import (
     create_cognito_exchange_token,
     create_website_session,
@@ -318,6 +320,33 @@ def test_callback_creates_user_and_tenant(db_session, monkeypatch):
         .one()
     )
     assert membership.is_admin is True
+
+
+def test_provision_tenant_retries_timeout(monkeypatch):
+    tenant_id = uuid4()
+    calls: list[dict] = []
+
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"id": str(tenant_id)}
+
+    def post(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            raise httpx.TimeoutException("timeout")
+        return _Response()
+
+    monkeypatch.setattr("identity_api.routes.cognito_auth.httpx.post", post)
+
+    result = _provision_tenant(uuid4(), "Workspace", "")
+
+    assert result == tenant_id
+    assert isinstance(result, UUID)
+    assert len(calls) == 2
+    assert calls[0]["headers"]["X-Service-Token"] == settings.service_token
 
 
 def test_callback_redirects_when_provisioning_fails(db_session, monkeypatch):

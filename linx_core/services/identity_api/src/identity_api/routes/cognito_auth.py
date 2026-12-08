@@ -170,25 +170,48 @@ def _find_tenant(db: Session, user: User) -> Tenant | None:
 
 def _provision_tenant(user_id: UUID, name: str, description: str) -> UUID:
     url = f"{settings.control_api_url.rstrip('/')}/api/v1/tenant/provision"
-    try:
-        response = httpx.post(
-            url,
-            json={
-                "user_id": str(user_id),
-                "name": name,
-                "description": description,
-            },
-            headers={"X-Service-Token": settings.service_token},
-            timeout=settings.control_api_timeout_seconds,
-        )
-        response.raise_for_status()
-        return UUID(str(response.json()["id"]))
-    except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
-        logger.exception("cognito.tenant_provision_failed user=%s", user_id)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Não foi possível provisionar o tenant.",
-        ) from exc
+    timeout_error: httpx.TimeoutException | None = None
+    for attempt in range(2):
+        try:
+            response = httpx.post(
+                url,
+                json={
+                    "user_id": str(user_id),
+                    "name": name,
+                    "description": description,
+                },
+                headers={"X-Service-Token": settings.service_token},
+                timeout=settings.control_api_timeout_seconds,
+            )
+            response.raise_for_status()
+            return UUID(response.json()["id"])
+        except httpx.TimeoutException as exc:
+            if attempt == 0:
+                logger.warning(
+                    "cognito.tenant_provision_timeout user=%s; retrying",
+                    user_id,
+                )
+                continue
+            timeout_error = exc
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            logger.exception(
+                "cognito.tenant_provision_failed user=%s", user_id
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Não foi possível provisionar o tenant.",
+            ) from exc
+
+    assert timeout_error is not None
+    logger.exception(
+        "cognito.tenant_provision_failed user=%s",
+        user_id,
+        exc_info=timeout_error,
+    )
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="Não foi possível provisionar o tenant.",
+    ) from timeout_error
 
 
 def _resolve_identity(
@@ -217,6 +240,9 @@ def _resolve_identity(
             note="cognito",
         )
         db.add(user)
+        # O commit é necessário para o control_api enxergar o usuário na
+        # chamada de provisionamento. Se falhar, o usuário fica sem tenant;
+        # o próximo login tenta de novo (provisão idempotente).
         try:
             db.commit()
         except IntegrityError:
