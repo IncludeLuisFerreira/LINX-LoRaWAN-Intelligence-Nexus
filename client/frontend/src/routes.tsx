@@ -21,7 +21,7 @@ const DashboardSelectPage = lazy(
 );
 const Dashboard = lazy(() => import('./pages/dashboard/Dashboard'));
 const Login = lazy(() => import('./pages/Login'));
-const CognitoCallback = lazy(() => import('./pages/CognitoCallback'));
+const AuthCallback = lazy(() => import('./pages/AuthCallback'));
 const NotFound = lazy(() => import('./pages/NotFound'));
 
 export function AppRoutes() {
@@ -36,7 +36,7 @@ export function AppRoutes() {
       <Routes>
         <Route path="/" element={<Navigate to="/tenants" replace />} />
         <Route path="/login" element={<Login />} />
-        <Route path="/auth/callback" element={<CognitoCallback />} />
+        <Route path="/auth/callback" element={<AuthCallback />} />
 
         <Route
           element={
