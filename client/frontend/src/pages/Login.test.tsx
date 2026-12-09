@@ -75,7 +75,15 @@ describe('Login page (Auth0)', () => {
     render(<Login />);
 
     const link = await screen.findByRole('link', { name: 'Criar conta' });
-    const url = new URL(link.getAttribute('href') ?? '');
+    link.click();
+
+    await waitFor(() =>
+      expect(window.location.assign).toHaveBeenCalledTimes(1),
+    );
+    const url = new URL(
+      (window.location.assign as ReturnType<typeof vi.fn>).mock
+        .calls[0][0] as string,
+    );
 
     expect(url.searchParams.get('screen_hint')).toBe('signup');
   });
