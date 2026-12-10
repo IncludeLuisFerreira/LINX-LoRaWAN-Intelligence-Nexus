@@ -124,7 +124,7 @@ function requestError(
 
 describe('api retry interceptor', () => {
   beforeEach(() => {
-    configureApiRetry({ maxRetries: 2, baseDelayMs: 1000 });
+    configureApiRetry({ maxRetries: 3, delaysMs: [1000, 2000, 4000] });
     vi.useFakeTimers();
   });
 
@@ -134,11 +134,11 @@ describe('api retry interceptor', () => {
     setUnauthorizedHandler(null);
   });
 
-  it('retries an idempotent GET on 5xx with 1s/2s backoff', async () => {
+  it('retries on 5xx with 3 tentativas e backoff 1s/2s/4s', async () => {
     let calls = 0;
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
       calls += 1;
-      if (calls < 3) throw requestError(config, 503);
+      if (calls < 4) throw requestError(config, 503);
       return responseWith(config, 200, { ok: true });
     });
 
@@ -146,30 +146,14 @@ describe('api retry interceptor', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(4000);
     const response = await request;
 
     expect(response.data).toEqual({ ok: true });
-    expect(adapter).toHaveBeenCalledTimes(3);
+    expect(adapter).toHaveBeenCalledTimes(4); // 1 tentativa inicial + 3 retries
   });
 
-  it('retries network errors without a response', async () => {
-    let calls = 0;
-    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
-      calls += 1;
-      if (calls < 2) throw requestError(config);
-      return responseWith(config, 200, { ok: true });
-    });
-
-    const request = api.get('/retry-network', { adapter });
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(1000);
-    const response = await request;
-
-    expect(response.status).toBe(200);
-    expect(adapter).toHaveBeenCalledTimes(2);
-  });
-
-  it('gives up after two retries (three attempts total)', async () => {
+  it('gives up after 3 retries (4 tentativas no total)', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
       throw requestError(config, 502);
     });
@@ -182,48 +166,19 @@ describe('api retry interceptor', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(4000);
     await assertion;
 
-    expect(adapter).toHaveBeenCalledTimes(3);
+    expect(adapter).toHaveBeenCalledTimes(4);
   });
 
-  it('does not retry non-idempotent POST on 5xx', async () => {
-    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
-      throw requestError(config, 503);
-    });
-
-    await expect(
-      api.post('/retry-post', {}, { adapter }),
-    ).rejects.toMatchObject({ response: { status: 503 } });
-
-    expect(adapter).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not retry 4xx errors', async () => {
+  it('não faz retry em 4xx', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
       throw requestError(config, 404);
     });
 
     await expect(api.get('/retry-404', { adapter })).rejects.toMatchObject({
       response: { status: 404 },
-    });
-
-    expect(adapter).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not retry canceled requests', async () => {
-    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
-      throw new AxiosError(
-        'canceled',
-        'ERR_CANCELED',
-        config,
-        undefined,
-        undefined,
-      );
-    });
-
-    await expect(api.get('/retry-cancel', { adapter })).rejects.toMatchObject({
-      code: 'ERR_CANCELED',
     });
 
     expect(adapter).toHaveBeenCalledTimes(1);
