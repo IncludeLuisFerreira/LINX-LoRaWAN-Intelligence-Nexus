@@ -23,6 +23,8 @@ export interface TelemetryPoint {
 export interface HistoryQuery {
   limit?: number;
   before?: string;
+  from?: string;
+  to?: string;
 }
 
 export const DEFAULT_TELEMETRY_LIMIT = 100;
@@ -37,9 +39,19 @@ export const telemetryService = {
         dev_eui: devEui,
         limit: query.limit ?? DEFAULT_TELEMETRY_LIMIT,
         before: query.before,
+        from: query.from,
+        to: query.to,
       },
     });
     return response.data;
+  },
+
+  /** Atalho explícito do critério da issue (#89). */
+  historyByDevEui: async (
+    devEui: string,
+    query: { from?: string; to?: string; limit?: number } = {},
+  ): Promise<TelemetryHistory> => {
+    return telemetryService.history(devEui, query);
   },
 };
 
@@ -52,6 +64,23 @@ export function numericMetrics(items: TelemetryItem[]): string[] {
     }
   }
   return [...keys];
+}
+
+/** Filtra itens por janela de tempo [from, to] (ISO). Limites ausentes são ignorados. */
+export function filterItemsByRange(
+  items: TelemetryItem[],
+  from?: string,
+  to?: string,
+): TelemetryItem[] {
+  const fromMs = from ? Date.parse(from) : NaN;
+  const toMs = to ? Date.parse(to) : NaN;
+  return items.filter((item) => {
+    const ms = Date.parse(item.time);
+    if (Number.isNaN(ms)) return false;
+    if (!Number.isNaN(fromMs) && ms < fromMs) return false;
+    if (!Number.isNaN(toMs) && ms > toMs) return false;
+    return true;
+  });
 }
 
 /** Converte itens de telemetria em série `{ time, value }` ordenada por tempo. */

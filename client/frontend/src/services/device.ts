@@ -30,6 +30,15 @@ export const deviceService = {
       return response.data;
     }),
 
+  /** Lista devices acessíveis ao usuário (todas as apps). */
+  listAll: (): Promise<DeviceOutput[]> =>
+    fetchAllPages(async (skip, limit) => {
+      const response = await api.get<DeviceOutput[]>('/devices', {
+        params: { skip, limit },
+      });
+      return response.data;
+    }),
+
   create: async (payload: CreateDeviceInput): Promise<DeviceOutput> => {
     const response = await api.post<DeviceOutput>('/devices', payload);
     return response.data;

@@ -1,10 +1,19 @@
-import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from 'vitest';
 import { api } from './api';
 import {
   telemetryService,
   numericMetrics,
   buildSeries,
   mergeSeries,
+  filterItemsByRange,
   buildTelemetrySocketUrl,
   fetchWsTicket,
   parseTelemetryMessage,
@@ -67,8 +76,26 @@ describe('telemetryService', () => {
         dev_eui: 'aabbccddeeff0011',
         limit: 25,
         before: '2026-01-01T00:00:00Z',
+        from: undefined,
+        to: undefined,
       },
     });
+  });
+});
+
+describe('filterItemsByRange', () => {
+  it('filters items by from/to inclusive bounds', () => {
+    const items = [
+      item('2026-01-01T10:00:00Z', { t: 1 }),
+      item('2026-01-01T11:00:00Z', { t: 2 }),
+      item('2026-01-01T12:00:00Z', { t: 3 }),
+    ];
+    const filtered = filterItemsByRange(
+      items,
+      '2026-01-01T10:30:00Z',
+      '2026-01-01T11:30:00Z',
+    );
+    expect(filtered.map((i) => i.payload.t)).toEqual([2]);
   });
 });
 
@@ -307,7 +334,10 @@ describe('capItems', () => {
   });
 
   it('returns the same reference when already within the limit', () => {
-    const items = [point('2026-01-01T00:00:00Z'), point('2026-01-02T00:00:00Z')];
+    const items = [
+      point('2026-01-01T00:00:00Z'),
+      point('2026-01-02T00:00:00Z'),
+    ];
     expect(capItems(items, 5)).toBe(items);
   });
 
