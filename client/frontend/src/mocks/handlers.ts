@@ -430,6 +430,18 @@ export const handlers = [
     );
   }),
 
+  // --- Downlinks (UC07) ---
+  http.post('*/api/v1/downlinks', async ({ request }) => {
+    const body = (await request.json()) as {
+      dev_eui?: string;
+      payload?: string;
+    };
+    if (!body.dev_eui || !body.payload) {
+      return HttpResponse.json({ detail: 'Payload inválido' }, { status: 422 });
+    }
+    return HttpResponse.json({ status: 'queued' }, { status: 202 });
+  }),
+
   http.post('*/api/v1/devices', async ({ request }) => {
     const body = (await request.json()) as {
       dev_eui: string;

@@ -16,7 +16,8 @@ import { Spinner } from '../../components/ui/Spinner';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { UuidDisplay } from '../../components/ui/UuidDisplay';
-import { Edit, Plus, Trash } from '../../components/ui/icons';
+import { Edit, Plus, Rules, Trash } from '../../components/ui/icons';
+import { DownlinkModal } from '../../components/DownlinkModal';
 import { DeviceNicknameModal } from './DeviceNicknameModal';
 
 interface DeviceRow {
@@ -62,6 +63,7 @@ export default function DeviceListPage() {
   const { data, error, loading, reload } = useAsyncData(loadDevices, []);
   const [deleting, setDeleting] = useState<DeviceRow | null>(null);
   const [editing, setEditing] = useState<DeviceRow | null>(null);
+  const [commandTarget, setCommandTarget] = useState<DeviceRow | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [query, setQuery] = useState('');
@@ -125,6 +127,14 @@ export default function DeviceListPage() {
       className: 'text-right',
       render: (row) => (
         <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            title="Enviar Comando"
+            aria-label={`Enviar Comando ${row.device.dev_eui}`}
+            onClick={() => setCommandTarget(row)}
+          >
+            <Rules className="h-4 w-4 text-slate-500" />
+          </Button>
           <Button
             variant="ghost"
             aria-label={`Editar nickname ${row.device.dev_eui}`}
@@ -234,6 +244,12 @@ export default function DeviceListPage() {
           setEditing(null);
           reload();
         }}
+      />
+
+      <DownlinkModal
+        open={commandTarget !== null}
+        devEui={commandTarget?.device.dev_eui ?? null}
+        onClose={() => setCommandTarget(null)}
       />
     </div>
   );
