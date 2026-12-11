@@ -264,6 +264,19 @@ def refresh(
 
 
 @router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={204: {"description": "Refresh cookie cleared"}},
+)
+def logout(response: Response) -> None:
+    """Apaga o cookie httpOnly de refresh; o access token é só em memória."""
+    response.delete_cookie(
+        key=REFRESH_COOKIE_NAME,
+        path=REFRESH_COOKIE_PATH,
+    )
+
+
+@router.post(
     "/ws-ticket",
     response_model=WsTicketResponse,
     responses={

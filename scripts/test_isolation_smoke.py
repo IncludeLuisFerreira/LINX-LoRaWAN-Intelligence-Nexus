@@ -46,6 +46,34 @@ def test_broker_denial() -> None:
     assert iso.check_broker_namespace_denied(None, True) is not None
 
 
+def test_broker_denial_only_accepts_explicit_permission_codes() -> None:
+    denied = iso.BrokerDeniedError("PUBACK not authorized (Not authorized)")
+    assert iso.check_broker_namespace_denied(denied, False) is None
+    # Falha de conexao generica nao pode ser confundida com denegacao.
+    failure = iso.check_broker_namespace_denied(
+        RuntimeError("CONNACK recusado: Not authorized"), False
+    )
+    assert failure is not None and "NAO VERIFICADO" in failure
+
+
+def test_paho_probe_recognizes_not_authorized_reason() -> None:
+    class Reason:
+        def __init__(self, value: int) -> None:
+            self.value = value
+
+        def __str__(self) -> str:
+            return "Not authorized" if self.value == 135 else "Success"
+
+    assert iso.PahoDeniedProbe._is_not_authorized(Reason(135))
+    assert not iso.PahoDeniedProbe._is_not_authorized(Reason(16))
+
+
+def test_mqtt_password_differs_from_rabbitmq_password() -> None:
+    assert iso.derive_mqtt_tenant_password(
+        "app-1", "secret"
+    ) != iso.derive_tenant_password("app-1", "secret")
+
+
 def test_namespace_regex() -> None:
     regex = iso.tenant_namespace_regex("abc")
     assert iso.re.match(regex, "linx.telemetry.abc")

@@ -29,6 +29,7 @@ client = TestClient(app)
 LOGIN_URL = "/api/v1/auth/login"
 TOKEN_URL = "/api/v1/auth/token"
 REFRESH_URL = "/api/v1/auth/refresh"
+LOGOUT_URL = "/api/v1/auth/logout"
 INVALID = {"detail": "Invalid email or password"}
 INVALID_REFRESH = {"detail": "Invalid refresh token"}
 WEAK_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
@@ -722,3 +723,25 @@ def test_login_and_token_share_the_same_limit(rate_limiter_enabled):
     )
 
     assert response.status_code == 429
+
+
+def test_logout_clears_refresh_cookie():
+    user = _create_user()
+    client.cookies.clear()
+
+    login = client.post(
+        LOGIN_URL,
+        json={"email": user["email"], "password": "secret12345"},
+    )
+    assert login.status_code == 200
+    assert client.cookies.get("refresh_token")
+
+    response = client.post(LOGOUT_URL)
+
+    assert response.status_code == 204
+    assert response.content == b""
+    set_cookie = response.headers["set-cookie"].lower()
+    assert set_cookie.startswith("refresh_token=")
+    assert "path=/api/v1/auth" in set_cookie
+    assert "max-age=0" in set_cookie or "expires=" in set_cookie
+    assert "refresh_token" not in client.cookies

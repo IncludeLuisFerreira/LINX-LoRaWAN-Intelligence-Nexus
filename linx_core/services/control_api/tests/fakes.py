@@ -45,6 +45,23 @@ class FakeRabbitMQClient:
         self.deleted_users.append(user)
 
 
+class FakeMqttAdminClient:
+    def __init__(self) -> None:
+        self.provisioned: list[tuple[str, str]] = []
+        self.deleted: list[str] = []
+        self.error: ExternalServiceError | None = None
+
+    def provision_tenant(self, app_id: str, password: str) -> None:
+        if self.error is not None:
+            raise self.error
+        self.provisioned.append((app_id, password))
+
+    def delete_tenant(self, app_id: str) -> None:
+        if self.error is not None:
+            raise self.error
+        self.deleted.append(app_id)
+
+
 class FakeChirpStackClient:
     def __init__(self) -> None:
         self.tenants: list[dict] = []

@@ -190,6 +190,21 @@
         }
       }
     },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Logout",
+        "description": "Apaga o cookie httpOnly de refresh; o access token \u00e9 s\u00f3 em mem\u00f3ria.",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Refresh cookie cleared"
+          }
+        }
+      }
+    },
     "/api/v1/auth/ws-ticket": {
       "post": {
         "tags": [
