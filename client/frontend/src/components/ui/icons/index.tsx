@@ -93,3 +93,10 @@ export const Rules = (p: IconProps) => (
     <circle cx="9" cy="17" r="2" />
   </Base>
 );
+
+export const Bell = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M6 8a6 6 0 1 1 12 0c0 7 3 7 3 7H3s3 0 3-7" />
+    <path d="M10 19a2 2 0 0 0 4 0" />
+  </Base>
+);
