@@ -3,7 +3,29 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 // O access token vive apenas em memória (nunca em localStorage/sessionStorage),
 // reduzindo a superfície de ataque de XSS. O refresh token fica em cookie
 // httpOnly controlado pelo backend.
+//
+// Este módulo é a fonte única de verdade do token: `setAccessToken` e
+// `clearAccessToken` são as únicas mutações e notificam os assinantes. O
+// AuthContext consome via `useSyncExternalStore`, evitando estado duplicado.
 let accessToken: string | null = null;
+const accessTokenListeners = new Set<() => void>();
+
+function notifyAccessTokenChange(): void {
+  for (const listener of accessTokenListeners) listener();
+}
+
+/** Assina mudanças no access token. Retorna a função de cleanup. */
+export function subscribeAccessToken(listener: () => void): () => void {
+  accessTokenListeners.add(listener);
+  return () => {
+    accessTokenListeners.delete(listener);
+  };
+}
+
+/** Snapshot atual para `useSyncExternalStore`. */
+export function getAccessTokenSnapshot(): string | null {
+  return accessToken;
+}
 
 /** Métodos idempotentes que podem ser retentados sem risco de duplicar efeito. */
 const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options']);
@@ -73,6 +95,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  notifyAccessTokenChange();
 }
 
 export function getAccessToken(): string | null {
@@ -80,7 +103,7 @@ export function getAccessToken(): string | null {
 }
 
 export function clearAccessToken() {
-  accessToken = null;
+  setAccessToken(null);
 }
 
 export const api = axios.create({

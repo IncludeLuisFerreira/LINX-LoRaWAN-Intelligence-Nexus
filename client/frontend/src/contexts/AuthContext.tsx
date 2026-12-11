@@ -4,15 +4,17 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { login as loginRequest, type LoginResponse } from '../services/auth';
 import {
   clearAccessToken,
+  getAccessTokenSnapshot,
   setAccessToken,
   setUnauthorizedHandler,
+  subscribeAccessToken,
 } from '../services/api';
 import { decodeToken, getPermissions } from '../utils/jwt';
 
@@ -33,27 +35,29 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  // O access token é mantido somente em memória (estado do React + módulo api).
+  // O access token é mantido somente em memória e `services/api.ts` é a fonte
+  // única de verdade; aqui apenas observamos o snapshot do módulo.
   // Recarregar a página encerra a sessão até um refresh futuro via cookie.
-  const [accessToken, setToken] = useState<string | null>(null);
+  const accessToken = useSyncExternalStore(
+    subscribeAccessToken,
+    getAccessTokenSnapshot,
+    getAccessTokenSnapshot,
+  );
 
   const login = useCallback(async (email: string, password: string) => {
     const session = await loginRequest(email, password);
 
     setAccessToken(session.access_token);
-    setToken(session.access_token);
 
     return session;
   }, []);
 
   const loginWithToken = useCallback((accessToken: string) => {
     setAccessToken(accessToken);
-    setToken(accessToken);
   }, []);
 
   const logout = useCallback(() => {
     clearAccessToken();
-    setToken(null);
   }, []);
 
   useEffect(() => {
