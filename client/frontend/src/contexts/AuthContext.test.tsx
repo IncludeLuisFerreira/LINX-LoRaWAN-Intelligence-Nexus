@@ -265,7 +265,7 @@ describe('AuthContext', () => {
       calls += 1;
       if (calls === 1) {
         return new Promise((_, reject) => {
-          config.signal?.addEventListener(
+          config.signal?.addEventListener?.(
             'abort',
             () => reject(new AxiosError('canceled', 'ERR_CANCELED', config)),
             { once: true },

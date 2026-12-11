@@ -467,7 +467,7 @@ describe('api 401 refresh', () => {
             cancel();
             return;
           }
-          config.signal?.addEventListener('abort', cancel, { once: true });
+          config.signal?.addEventListener?.('abort', cancel, { once: true });
         });
       }
       throw requestError(config, 401);
@@ -565,7 +565,7 @@ describe('refresh session generation', () => {
       calls += 1;
       if (calls === 1) {
         return new Promise<AxiosResponse>((_, reject) => {
-          config.signal?.addEventListener(
+          config.signal?.addEventListener?.(
             'abort',
             () => reject(new AxiosError('canceled', 'ERR_CANCELED', config)),
             { once: true },
