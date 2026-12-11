@@ -2,6 +2,11 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from linx_shared.auth import (
+    ACCESS_TOKEN_AUDIENCE,
+    JWT_ISSUER,
+    decode_access_token,
+)
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 
@@ -9,6 +14,7 @@ from identity_api import auth0
 from identity_api.config import settings
 from identity_api.dependencies import get_chirpstack_client
 from identity_api.main import app
+from identity_api.security import JWT_PUBLIC_KEY
 from tests.fakes import FakeChirpStackClient
 
 client = TestClient(app)
@@ -89,6 +95,22 @@ def test_exchange_returns_platform_token_and_creates_user(
     )
     assert membership.is_admin is True
     assert user.note == "auth0"
+
+    # O token devolvido é o MESMO contrato validado pelo control_api e usado
+    # pelo /auth/ws-ticket — não é um token do Auth0.
+    claims = decode_access_token(body["access_token"], JWT_PUBLIC_KEY)
+    assert claims["type"] == "access"
+    assert claims["iss"] == JWT_ISSUER
+    assert claims["aud"] == ACCESS_TOKEN_AUDIENCE
+    assert claims["sub"] == str(user.id)
+
+    ticket = client.post(
+        "/api/v1/auth/ws-ticket",
+        json={"app_id": str(uuid4())},
+        headers={"Authorization": f"Bearer {body['access_token']}"},
+    )
+    assert ticket.status_code == 200
+    assert ticket.json()["ticket"]
 
 
 def test_exchange_rejects_invalid_auth0_token(db_session, monkeypatch) -> None:
