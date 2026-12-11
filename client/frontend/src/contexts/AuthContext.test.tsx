@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
+import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
-import { clearAccessToken, getAccessToken } from '../services/api';
+import {
+  api,
+  clearAccessToken,
+  getAccessToken,
+  setUnauthorizedHandler,
+} from '../services/api';
 
 const authService = vi.hoisted(() => ({ login: vi.fn() }));
 
@@ -45,7 +51,9 @@ describe('AuthContext', () => {
 
   afterEach(() => {
     cleanup();
+    setUnauthorizedHandler(null);
     clearAccessToken();
+    window.history.replaceState({}, '', '/');
   });
 
   it('popula accessToken e isAuthenticated após o login', async () => {
@@ -116,6 +124,43 @@ describe('AuthContext', () => {
     expect(result.current.accessToken).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.userId).toBeNull();
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it('sincroniza o 401 mesmo sem unauthorizedHandler registrado', async () => {
+    authService.login.mockResolvedValue({ access_token: makeAccessToken() });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await result.current.login('user@example.com', 'secret');
+    });
+
+    expect(result.current.isAuthenticated).toBe(true);
+
+    // Simula a janela sem handler (provider desmontado ou ainda não registrado).
+    act(() => {
+      setUnauthorizedHandler(null);
+    });
+    window.history.replaceState({}, '', '/login');
+
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError(
+        'Request failed with status code 401',
+        'ERR_BAD_REQUEST',
+        config,
+        undefined,
+        { data: {}, status: 401, statusText: '401', headers: {}, config },
+      );
+    });
+
+    await act(async () => {
+      await expect(api.get('/protected', { adapter })).rejects.toMatchObject({
+        response: { status: 401 },
+      });
+    });
+
+    expect(result.current.accessToken).toBeNull();
+    expect(result.current.isAuthenticated).toBe(false);
     expect(getAccessToken()).toBeNull();
   });
 });

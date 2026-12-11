@@ -9,9 +9,11 @@ import {
   clearAccessToken,
   configureApiRetry,
   getAccessToken,
+  getAccessTokenSnapshot,
   getErrorMessage,
   setAccessToken,
   setUnauthorizedHandler,
+  subscribeAccessToken,
 } from './api';
 
 // O token vive no módulo api.ts; sem este reset ele vazaria entre os casos.
@@ -227,5 +229,69 @@ describe('api retry interceptor', () => {
     });
 
     expect(adapter).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('api access token store', () => {
+  afterEach(() => {
+    clearAccessToken();
+    setUnauthorizedHandler(null);
+    vi.unstubAllGlobals();
+  });
+
+  it('notifica os assinantes em set/clear e o unsubscribe interrompe', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAccessToken(listener);
+
+    setAccessToken('memory-jwt');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(getAccessTokenSnapshot()).toBe('memory-jwt');
+
+    clearAccessToken();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(getAccessTokenSnapshot()).toBeNull();
+
+    unsubscribe();
+    setAccessToken('outro-jwt');
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('zera o token e notifica assinantes em 401', async () => {
+    vi.stubGlobal('window', {
+      location: { pathname: '/login', href: '/login' },
+    });
+    const listener = vi.fn();
+    const unsubscribe = subscribeAccessToken(listener);
+    setAccessToken('jwt');
+    listener.mockClear();
+
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 401);
+    });
+
+    await expect(api.get('/secured', { adapter })).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+
+    expect(getAccessToken()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it('não deixa token residual em 401 com unauthorizedHandler nulo', async () => {
+    vi.stubGlobal('window', { location: { pathname: '/app', href: '/app' } });
+    setUnauthorizedHandler(null);
+    setAccessToken('residual-jwt');
+
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 401);
+    });
+
+    await expect(api.get('/secured', { adapter })).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+
+    expect(getAccessToken()).toBeNull();
+    expect(getAccessTokenSnapshot()).toBeNull();
   });
 });
