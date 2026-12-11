@@ -18,6 +18,8 @@ PLACEHOLDER_SECRETS = frozenset(
         "password",
         "secret",
         "todo",
+        "linx-admin-dev-change-me",
+        "mosquitto-tenant-dev-change-me",
     }
 )
 

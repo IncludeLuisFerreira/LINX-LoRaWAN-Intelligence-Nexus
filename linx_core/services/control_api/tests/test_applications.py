@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.clients.docker_provisioner import ProvisionerClientError
 from linx_shared.core.exceptions import ExternalServiceError
+from linx_shared.core.mqtt import derive_mqtt_tenant_password
 from linx_shared.core.rabbitmq import (
     derive_tenant_password,
     tenant_namespace_regex,
@@ -486,7 +487,7 @@ def test_delete_application_chirpstack_failure_returns_502(
 
 
 def test_create_application_persist_failure_compensates_in_chirpstack(
-    chirpstack, rabbitmq
+    chirpstack, rabbitmq, mqtt_admin
 ):
     class _StubDb:
         def get(self, model, pk):
@@ -519,6 +520,7 @@ def test_create_application_persist_failure_compensates_in_chirpstack(
             db=_StubDb(),
             chirpstack=chirpstack,
             rabbitmq=rabbitmq,
+            mqtt_admin=mqtt_admin,
             principal=None,
         )
 
@@ -545,6 +547,46 @@ def test_create_application_provisions_rabbitmq_tenant(rabbitmq):
         app_id, settings.rabbitmq_tenant_secret
     )
     assert rabbitmq.permissions[user] == tenant_namespace_regex(app_id)
+
+
+def test_create_application_provisions_mqtt_tenant(mqtt_admin):
+    tenant_id = _create_tenant()
+
+    created = client.post(
+        _applications_url(tenant_id), json={"name": "Fazenda"}
+    ).json()
+
+    app_id = created["id"]
+    assert mqtt_admin.provisioned == [
+        (
+            app_id,
+            derive_mqtt_tenant_password(
+                app_id, settings.mosquitto_tenant_secret
+            ),
+        )
+    ]
+
+
+def test_create_application_mqtt_failure_returns_502_and_compensates(
+    chirpstack, rabbitmq, mqtt_admin
+):
+    tenant_id = _create_tenant()
+    mqtt_admin.error = ExternalServiceError(
+        "mosquitto", "provision_tenant", "boom"
+    )
+
+    response = client.post(
+        _applications_url(tenant_id), json={"name": "Fazenda"}
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "detail": "Failed to provision MQTT tenant: boom"
+    }
+    app_id = chirpstack.applications[0]["id"]
+    assert chirpstack.deleted_applications == [app_id]
+    assert rabbitmq.deleted_users == [f"tenant.{app_id}"]
+    assert client.get(_applications_url(tenant_id)).json() == []
 
 
 def test_create_application_rabbitmq_failure_returns_502_and_compensates(
@@ -578,6 +620,58 @@ def test_delete_application_removes_rabbitmq_user(rabbitmq, db_session):
 
     assert response.status_code == 204
     assert rabbitmq.deleted_users == [tenant_user(created["id"])]
+
+
+def test_delete_application_removes_mqtt_tenant(mqtt_admin, db_session):
+    tenant_id = _create_tenant()
+    created = client.post(
+        _applications_url(tenant_id), json={"name": "Fazenda"}
+    ).json()
+
+    response = _delete_application(db_session, tenant_id, created["id"])
+
+    assert response.status_code == 204
+    assert mqtt_admin.deleted == [created["id"]]
+
+
+def test_delete_application_mqtt_failure_is_best_effort(
+    mqtt_admin, db_session
+):
+    tenant_id = _create_tenant()
+    created = client.post(
+        _applications_url(tenant_id), json={"name": "Fazenda"}
+    ).json()
+    mqtt_admin.error = ExternalServiceError(
+        "mosquitto", "delete_tenant", "boom"
+    )
+
+    response = _delete_application(db_session, tenant_id, created["id"])
+
+    assert response.status_code == 204
+    assert mqtt_admin.deleted == []
+    assert (
+        client.get(
+            f"{_applications_url(tenant_id)}/{created['id']}"
+        ).status_code
+        == 404
+    )
+
+
+def test_create_application_without_mqtt_admin_succeeds(chirpstack):
+    from control_api.dependencies import get_mqtt_admin_client
+
+    tenant_id = _create_tenant()
+    original = app.dependency_overrides[get_mqtt_admin_client]
+    app.dependency_overrides[get_mqtt_admin_client] = lambda: None
+    try:
+        response = client.post(
+            _applications_url(tenant_id), json={"name": "Fazenda"}
+        )
+    finally:
+        app.dependency_overrides[get_mqtt_admin_client] = original
+
+    assert response.status_code == 201
+    assert len(chirpstack.applications) == 1
 
 
 def test_delete_application_deprovisions_container_and_network(

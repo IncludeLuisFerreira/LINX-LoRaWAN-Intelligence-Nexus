@@ -6,11 +6,16 @@ import { AuthGuard } from './AuthGuard';
 
 const auth = vi.hoisted(() => ({
   accessToken: null as string | null,
+  isInitializing: false,
   logout: vi.fn(),
 }));
 
 vi.mock('../contexts/AuthContext', () => ({
-  useAuth: () => ({ accessToken: auth.accessToken, logout: auth.logout }),
+  useAuth: () => ({
+    accessToken: auth.accessToken,
+    isInitializing: auth.isInitializing,
+    logout: auth.logout,
+  }),
 }));
 
 function tokenWithExp(exp: number): string {
@@ -39,6 +44,7 @@ function renderGuardedRoute() {
 describe('AuthGuard', () => {
   beforeEach(() => {
     auth.accessToken = null;
+    auth.isInitializing = false;
     auth.logout.mockReset();
   });
 
@@ -51,6 +57,17 @@ describe('AuthGuard', () => {
 
     expect(screen.getByText('Página de login')).toBeTruthy();
     expect(screen.queryByText('Conteúdo protegido')).toBeNull();
+  });
+
+  it('mostra loading sem redirecionar enquanto inicializa a sessão', () => {
+    auth.isInitializing = true;
+
+    renderGuardedRoute();
+
+    expect(screen.getByRole('status')).toBeTruthy();
+    expect(screen.queryByText('Página de login')).toBeNull();
+    expect(screen.queryByText('Conteúdo protegido')).toBeNull();
+    expect(auth.logout).not.toHaveBeenCalled();
   });
 
   it('redireciona para /login e faz logout quando o token expirou', () => {
