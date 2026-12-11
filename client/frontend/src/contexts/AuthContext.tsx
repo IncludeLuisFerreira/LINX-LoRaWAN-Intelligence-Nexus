@@ -11,6 +11,7 @@ import { useNavigate } from 'react-router-dom';
 import { login as loginRequest, type LoginResponse } from '../services/auth';
 import {
   clearAccessToken,
+  refreshAccessToken,
   setAccessToken,
   setUnauthorizedHandler,
 } from '../services/api';
@@ -18,6 +19,8 @@ import { decodeToken, getPermissions } from '../utils/jwt';
 
 interface AuthContextValue {
   accessToken: string | null;
+  /** `true` até a tentativa inicial de refresh terminar (evita flicker de login). */
+  isInitializing: boolean;
   isAuthenticated: boolean;
   permissions: string[];
   /** `sub` do JWT — identifica o usuário autenticado (ex.: guard de auto-desativação). */
@@ -34,8 +37,9 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   // O access token é mantido somente em memória (estado do React + módulo api).
-  // Recarregar a página encerra a sessão até um refresh futuro via cookie.
+  // No reload, o cookie httpOnly de refresh restaura a sessão na montagem.
   const [accessToken, setToken] = useState<string | null>(null);
+  const [isInitializing, setIsInitializing] = useState(true);
 
   const login = useCallback(async (email: string, password: string) => {
     const session = await loginRequest(email, password);
@@ -67,6 +71,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [logout, navigate]);
 
+  // Restaura a sessão no reload usando o cookie httpOnly. A Promise é
+  // compartilhada (single-flight) e o flag evita setState após o cleanup do
+  // StrictMode.
+  useEffect(() => {
+    let cancelled = false;
+
+    refreshAccessToken()
+      .then((token) => {
+        if (!cancelled) setToken(token);
+      })
+      .catch(() => {
+        // Sem cookie válido: permanece deslogado; o AuthGuard redireciona.
+      })
+      .finally(() => {
+        if (!cancelled) setIsInitializing(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // As permissões vêm da claim `permissions` do access token (RBAC).
   const permissions = useMemo(
     () => (accessToken ? getPermissions(accessToken) : []),
@@ -85,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       accessToken,
+      isInitializing,
       isAuthenticated: Boolean(accessToken),
       permissions,
       ...identity,
@@ -92,7 +119,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       loginWithToken,
       logout,
     }),
-    [accessToken, permissions, identity, login, loginWithToken, logout],
+    [
+      accessToken,
+      isInitializing,
+      permissions,
+      identity,
+      login,
+      loginWithToken,
+      logout,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
