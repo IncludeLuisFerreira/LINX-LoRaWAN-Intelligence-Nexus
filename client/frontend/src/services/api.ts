@@ -29,6 +29,8 @@ export function configureApiRetry(
 
 type RetryableRequestConfig = InternalAxiosRequestConfig & {
   __retryCount?: number;
+  /** Impede novas tentativas de refresh após o primeiro reenvio autenticado. */
+  _retry?: boolean;
 };
 
 function isRetryableError(error: AxiosError): boolean {
@@ -90,6 +92,115 @@ export const api = axios.create({
   withCredentials: true,
 });
 
+/** Rotas públicas de auth, relativas ao `baseURL` da API. */
+export const PUBLIC_AUTH_PATHS: ReadonlySet<string> = new Set([
+  '/auth/login',
+  '/auth/refresh',
+  '/auth/token',
+  '/auth/cognito/exchange',
+]);
+
+function normalizePathname(pathname: string): string {
+  const trimmed = pathname.replace(/\/+$/, '');
+  if (!trimmed) return '/';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+function stripQueryAndHash(url: string): string {
+  return url.split(/[?#]/, 1)[0] ?? '';
+}
+
+/**
+ * Resolve o pathname de `url` como o axios o combina com `baseURL`, sem
+ * query/hash. Comparar apenas o pathname evita falsos positivos por
+ * substring (ex.: `/users/auth/login-history`).
+ */
+function requestPathname(url: string | undefined): string {
+  if (!url) return '/';
+
+  const baseURL = String(api.defaults.baseURL ?? '/');
+  const basePathname = normalizePathname(
+    baseURL.startsWith('/')
+      ? stripQueryAndHash(baseURL)
+      : new URL(baseURL, 'http://localhost').pathname,
+  );
+
+  const raw = stripQueryAndHash(url);
+  const isAbsolute =
+    /^[a-z][a-z\d+\-.]*:\/\//i.test(raw) || raw.startsWith('//');
+  let pathname: string;
+
+  if (isAbsolute) {
+    pathname = normalizePathname(new URL(raw, 'http://localhost').pathname);
+  } else if (
+    basePathname !== '/' &&
+    normalizePathname(raw).startsWith(`${basePathname}/`)
+  ) {
+    pathname = normalizePathname(raw);
+  } else if (basePathname === '/') {
+    pathname = normalizePathname(raw);
+  } else {
+    pathname = normalizePathname(
+      `${basePathname}/${raw.replace(/^\/+/, '')}`,
+    );
+  }
+
+  if (basePathname !== '/' && pathname.startsWith(`${basePathname}/`)) {
+    pathname = pathname.slice(basePathname.length) || '/';
+  }
+
+  return pathname;
+}
+
+export function isPublicAuthPath(url: string | undefined): boolean {
+  return PUBLIC_AUTH_PATHS.has(requestPathname(url));
+}
+
+interface RefreshResponse {
+  access_token: string;
+}
+
+let refreshPromise: Promise<string> | null = null;
+
+/**
+ * Renova o access token usando o cookie httpOnly. Chamadas concorrentes
+ * compartilham a mesma Promise (single-flight), preservando a rotação do
+ * refresh token no backend.
+ */
+export function refreshAccessToken(): Promise<string> {
+  if (!refreshPromise) {
+    refreshPromise = api
+      .post<RefreshResponse>('/auth/refresh', undefined, {
+        withCredentials: true,
+      })
+      .then(({ data }) => {
+        setAccessToken(data.access_token);
+        return data.access_token;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+
+  return refreshPromise;
+}
+
+/**
+ * Encerra a sessão uma única vez. Sem token em memória não há estado a
+ * limpar; o AuthGuard já cuida do redirect para /login.
+ */
+function handleSessionExpired(): void {
+  if (!accessToken) return;
+
+  clearAccessToken();
+
+  if (unauthorizedHandler) {
+    unauthorizedHandler();
+  } else if (window.location.pathname !== '/login') {
+    window.location.href = '/login';
+  }
+}
+
 // Interceptor de Requisição: Injeta o token Bearer em memória no Header
 api.interceptors.request.use((config) => {
   if (accessToken) {
@@ -98,25 +209,48 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Interceptor de Resposta: trata 401 e retenta falhas transitórias de métodos
-// idempotentes com backoff exponencial (1s/2s).
+// Interceptor de Resposta: renova a sessão em 401 (single-flight) e retenta
+// falhas transitórias de métodos idempotentes com backoff exponencial (1s/2s).
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
     if (error.response?.status === 401) {
-      const requestUrl = String(error.config?.url ?? '');
-      const isLoginRequest = requestUrl.includes('/auth/login');
+      const config = error.config as RetryableRequestConfig | undefined;
 
-      // Credenciais inválidas no próprio login: não tratar como sessão expirada.
-      if (!isLoginRequest) {
-        clearAccessToken();
+      if (!config) {
+        handleSessionExpired();
+        return Promise.reject(error);
+      }
 
-        if (unauthorizedHandler) {
-          unauthorizedHandler();
-        } else if (window.location.pathname !== '/login') {
-          // Fallback sem provider/router (ex.: fora da árvore React).
-          window.location.href = '/login';
+      const requestUrl = String(config.url ?? '');
+
+      // Rotas públicas de auth não entram no fluxo de renovação.
+      if (isPublicAuthPath(requestUrl)) {
+        if (requestPathname(requestUrl) === '/auth/refresh') {
+          // Refresh inválido = sessão morta; logout único, sem novo refresh.
+          handleSessionExpired();
         }
+        return Promise.reject(error);
+      }
+
+      // Sem token e sem renovação em andamento não há o que renovar.
+      if (!accessToken && !refreshPromise) {
+        return Promise.reject(error);
+      }
+
+      if (config._retry) {
+        // O token renovado também foi rejeitado: encerra sem loop.
+        handleSessionExpired();
+        return Promise.reject(error);
+      }
+
+      config._retry = true;
+      try {
+        const token = await refreshAccessToken();
+        config.headers.Authorization = `Bearer ${token}`;
+        return api.request(config);
+      } catch (refreshError) {
+        return Promise.reject(refreshError);
       }
     }
 

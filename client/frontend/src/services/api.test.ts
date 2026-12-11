@@ -10,6 +10,7 @@ import {
   configureApiRetry,
   getAccessToken,
   getErrorMessage,
+  isPublicAuthPath,
   setAccessToken,
   setUnauthorizedHandler,
 } from './api';
@@ -227,5 +228,135 @@ describe('api retry interceptor', () => {
     });
 
     expect(adapter).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('isPublicAuthPath', () => {
+  it('recognizes public auth routes by exact pathname', () => {
+    expect(isPublicAuthPath('/auth/login')).toBe(true);
+    expect(isPublicAuthPath('/auth/refresh?x=1')).toBe(true);
+    expect(isPublicAuthPath('/api/v1/auth/cognito/exchange')).toBe(true);
+    expect(isPublicAuthPath('/auth/login/')).toBe(true);
+  });
+
+  it('does not match auth substrings or query values', () => {
+    expect(isPublicAuthPath('/users/auth/login-history')).toBe(false);
+    expect(isPublicAuthPath('/tenants?next=/auth/login')).toBe(false);
+    expect(isPublicAuthPath('/auth/login-history')).toBe(false);
+    expect(isPublicAuthPath(undefined)).toBe(false);
+  });
+});
+
+describe('api 401 refresh', () => {
+  const originalAdapter = api.defaults.adapter;
+  const unauthorized = vi.fn();
+
+  function installAdapter(
+    handler: (
+      config: InternalAxiosRequestConfig,
+    ) => Promise<AxiosResponse>,
+  ) {
+    api.defaults.adapter = handler as typeof api.defaults.adapter;
+  }
+
+  beforeEach(() => {
+    configureApiRetry({ maxRetries: 0 });
+    setUnauthorizedHandler(unauthorized);
+    setAccessToken('expired-token');
+  });
+
+  afterEach(() => {
+    api.defaults.adapter = originalAdapter;
+    setUnauthorizedHandler(null);
+    clearAccessToken();
+    unauthorized.mockReset();
+  });
+
+  it('refreshes once and retries all concurrent requests', async () => {
+    const refreshCalls = vi.fn();
+    installAdapter(async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCalls();
+        return responseWith(config, 200, { access_token: 'fresh-token' });
+      }
+      if (config.headers.Authorization === 'Bearer fresh-token') {
+        return responseWith(config, 200, { url: config.url });
+      }
+      throw requestError(config, 401);
+    });
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, (_, index) =>
+        api.get(`/resource-${index}`),
+      ),
+    );
+
+    expect(refreshCalls).toHaveBeenCalledTimes(1);
+    expect(responses.map((response) => response.data.url)).toEqual([
+      '/resource-0',
+      '/resource-1',
+      '/resource-2',
+      '/resource-3',
+      '/resource-4',
+    ]);
+    expect(getAccessToken()).toBe('fresh-token');
+  });
+
+  it('logs out once and rejects the queue when refresh returns 401', async () => {
+    const refreshCalls = vi.fn();
+    installAdapter(async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCalls();
+      }
+      throw requestError(config, 401);
+    });
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 5 }, (_, index) => api.get(`/expired-${index}`)),
+    );
+
+    expect(refreshCalls).toHaveBeenCalledTimes(1);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+    expect(getAccessToken()).toBeNull();
+    expect(results.every((result) => result.status === 'rejected')).toBe(true);
+  });
+
+  it('does not refresh without an in-memory token', async () => {
+    clearAccessToken();
+    const refreshCalls = vi.fn();
+    installAdapter(async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCalls();
+      }
+      throw requestError(config, 401);
+    });
+
+    await expect(api.get('/no-session')).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+
+    expect(refreshCalls).not.toHaveBeenCalled();
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+
+  it('ends the session without looping when the retry also gets 401', async () => {
+    const refreshCalls = vi.fn();
+    const resourceCalls = vi.fn();
+    installAdapter(async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCalls();
+        return responseWith(config, 200, { access_token: 'fresh-token' });
+      }
+      resourceCalls();
+      throw requestError(config, 401);
+    });
+
+    await expect(api.get('/always-401')).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+
+    expect(refreshCalls).toHaveBeenCalledTimes(1);
+    expect(resourceCalls).toHaveBeenCalledTimes(2);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
   });
 });
