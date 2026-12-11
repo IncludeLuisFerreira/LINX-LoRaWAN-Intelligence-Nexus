@@ -1,3 +1,5 @@
+import base64
+import json
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
@@ -20,6 +22,7 @@ from identity_api.security import (
     create_access_token,
     create_refresh_token,
     create_ws_ticket,
+    decode_access_token,
     decode_refresh_token,
     ensure_service_token_configured,
     hash_password,
@@ -55,6 +58,27 @@ def _encode_refresh(
     if include_exp:
         claims["exp"] = now + expires_in
     return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
+
+
+def _base64url_json(value: dict) -> str:
+    raw = json.dumps(value, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _encode_alg_none(token_type: str = "refresh") -> str:
+    """Token forjado com header alg:none e assinatura vazia."""
+    now = _now()
+    header = {"alg": "none", "typ": "JWT"}
+    claims = {
+        "sub": str(uuid4()),
+        "type": token_type,
+        "jti": str(uuid4()),
+        "iat": now,
+        "exp": now + 604800,
+        "iss": JWT_ISSUER,
+        "aud": REFRESH_TOKEN_AUDIENCE,
+    }
+    return f"{_base64url_json(header)}.{_base64url_json(claims)}."
 
 
 def _public_key() -> str:
@@ -299,6 +323,19 @@ def test_decode_refresh_token_rejects_hs256_token():
 
 def test_decode_refresh_token_rejects_non_uuid_subject():
     token = _encode_refresh("not-a-uuid")
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
+
+
+def test_decode_access_token_rejects_alg_none():
+    token = _encode_alg_none(token_type="access")
+    with pytest.raises(HTTPException) as exc_info:
+        decode_access_token(token)
+    assert exc_info.value.status_code == 401
+
+
+def test_decode_refresh_token_rejects_alg_none():
+    token = _encode_alg_none()
     with pytest.raises(ValueError):
         decode_refresh_token(token)
 

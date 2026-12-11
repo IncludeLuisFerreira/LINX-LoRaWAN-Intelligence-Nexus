@@ -1,3 +1,5 @@
+import base64
+import json
 from collections.abc import Generator
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
@@ -139,6 +141,27 @@ def _encode_refresh(
     return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
 
 
+def _base64url_json(value: dict) -> str:
+    raw = json.dumps(value, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _encode_alg_none(token_type: str = "refresh") -> str:
+    """Token forjado com header alg:none e assinatura vazia."""
+    now = int(datetime.now(timezone.utc).timestamp())
+    header = {"alg": "none", "typ": "JWT"}
+    claims = {
+        "sub": str(uuid4()),
+        "type": token_type,
+        "jti": str(uuid4()),
+        "iat": now,
+        "exp": now + 604800,
+        "iss": JWT_ISSUER,
+        "aud": REFRESH_TOKEN_AUDIENCE,
+    }
+    return f"{_base64url_json(header)}.{_base64url_json(claims)}."
+
+
 def _set_password_hash(connection, user_id, password_hash: str) -> None:
     connection.execute(
         text('UPDATE "user" SET password_hash = :hash WHERE id = :id'),
@@ -153,12 +176,13 @@ def _get_password_hash(connection, user_id) -> str:
     ).scalar_one()
 
 
-def _post_refresh(cookie: str | None):
+def _post_refresh(cookie: str | None, *, csrf_header: bool = True):
     """Chama o refresh com um cookie controlado, sem lixo no cookie jar."""
     client.cookies.clear()
     if cookie is not None:
         client.cookies.set("refresh_token", cookie)
-    return client.post(REFRESH_URL)
+    headers = {"X-Requested-With": "XMLHttpRequest"} if csrf_header else {}
+    return client.post(REFRESH_URL, headers=headers)
 
 
 def _assert_refresh_unauthorized(response) -> None:
@@ -358,7 +382,25 @@ def test_refresh_cookie_is_secure_in_production(monkeypatch):
         LOGIN_URL,
         json={"email": "user@example.com", "password": "secret12345"},
     )
-    assert "secure" in response.headers["set-cookie"].lower()
+    set_cookie = response.headers["set-cookie"].lower()
+    assert "secure" in set_cookie
+    assert "samesite=strict" in set_cookie
+
+
+def test_refresh_cookie_is_lax_without_secure_outside_production(
+    monkeypatch,
+):
+    from identity_api.config import settings as identity_settings
+
+    monkeypatch.setattr(identity_settings, "environment", "development")
+    _create_user()
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "secret12345"},
+    )
+    set_cookie = response.headers["set-cookie"].lower()
+    assert "samesite=lax" in set_cookie
+    assert "secure" not in set_cookie
 
 
 def test_refresh_jti_is_unique_across_logins():
@@ -514,6 +556,32 @@ def test_refresh_without_cookie_returns_401():
 
 def test_refresh_with_invalid_token_returns_401():
     _assert_refresh_unauthorized(_post_refresh("not-a-jwt"))
+
+
+def test_refresh_without_csrf_header_returns_403():
+    _create_user()
+    refresh_token, _ = _login()
+
+    response = _post_refresh(refresh_token, csrf_header=False)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Missing or invalid anti-CSRF header"}
+    assert "set-cookie" not in response.headers
+
+
+def test_refresh_with_wrong_csrf_header_returns_403():
+    _create_user()
+    refresh_token, _ = _login()
+    client.cookies.clear()
+    client.cookies.set("refresh_token", refresh_token)
+
+    response = client.post(REFRESH_URL, headers={"X-Requested-With": "fetch"})
+
+    assert response.status_code == 403
+
+
+def test_refresh_with_alg_none_token_returns_401():
+    _assert_refresh_unauthorized(_post_refresh(_encode_alg_none()))
 
 
 def test_refresh_with_access_token_returns_401():
