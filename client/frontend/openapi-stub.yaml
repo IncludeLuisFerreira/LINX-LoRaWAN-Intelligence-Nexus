@@ -411,6 +411,48 @@ paths:
         '422':
           description: Dados inválidos
 
+  /alerts:
+    get:
+      summary: Listar alertas disparados
+      operationId: listAlerts
+      description: >
+        Lista os alertas do motor de regras, ordenados por `triggered_at`
+        desc. Contrato previsto para a tela da issue #87; a rota ainda não
+        existe no `control_api`. O backend deve escopar os alertas ao tenant
+        do JWT fazendo join de `Alert` -> `Rule` -> `Application` e aplicar
+        `ensure_tenant_access`. A paginação é por `skip`/`limit`.
+      parameters:
+        - name: skip
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+      responses:
+        '200':
+          description: Lista de alertas, do mais recente ao mais antigo
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AlertOut'
+        '401':
+          description: Access token ausente ou inválido
+        '403':
+          description: Sem acesso ao tenant do alerta
+        '422':
+          description: Parâmetros de paginação inválidos
+
 components:
   securitySchemes:
     BearerAuth:
@@ -749,3 +791,28 @@ components:
           type: string
           maxLength: 50
           nullable: true
+
+    AlertOut:
+      type: object
+      required:
+        - id
+        - rule_id
+        - dev_eui
+        - triggered_at
+        - message
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Identificador canônico do alerta (model `Alert.id`).
+        rule_id:
+          type: string
+          format: uuid
+        dev_eui:
+          type: string
+          description: DevEUI (16 caracteres hexadecimais).
+        triggered_at:
+          type: string
+          format: date-time
+        message:
+          type: string

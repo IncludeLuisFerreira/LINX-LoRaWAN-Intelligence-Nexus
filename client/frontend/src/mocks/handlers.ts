@@ -140,6 +140,33 @@ interface MockRule {
 
 const mockRules: MockRule[] = [];
 
+interface MockAlert {
+  id: string;
+  rule_id: string;
+  dev_eui: string;
+  triggered_at: string;
+  message: string;
+}
+
+// Alertas de exemplo para demonstrar a tela (#87) enquanto o endpoint REST
+// ainda não existe no control_api.
+const mockAlerts: MockAlert[] = [
+  {
+    id: crypto.randomUUID(),
+    rule_id: crypto.randomUUID(),
+    dev_eui: '0011223344556677',
+    triggered_at: new Date(Date.now() - 60_000).toISOString(),
+    message: 'Temperatura acima de 40 °C',
+  },
+  {
+    id: crypto.randomUUID(),
+    rule_id: crypto.randomUUID(),
+    dev_eui: '8899aabbccddeeff',
+    triggered_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+    message: 'Umidade abaixo de 30%',
+  },
+];
+
 const mockDeviceProfiles = [{ id: crypto.randomUUID(), name: 'Perfil Teste' }];
 
 function findTenant(tenantId: string): MockTenant | undefined {
@@ -527,6 +554,27 @@ export const handlers = [
     };
     mockRules.push(rule);
     return HttpResponse.json(rule, { status: 201 });
+  }),
+
+  // --- ALERTS (#87) ---
+  // Contrato previsto: GET /alerts paginado por skip/limit e escopado ao
+  // tenant do JWT no backend. Enquanto a rota não existe no control_api, o
+  // MSW permite demonstrar e testar a tela.
+  http.get('*/api/v1/alerts', ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    const requestedSkip = Number(params.get('skip') ?? '0');
+    const requestedLimit = Number(params.get('limit') ?? '100');
+    const skip = Number.isFinite(requestedSkip)
+      ? Math.max(0, requestedSkip)
+      : 0;
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(Math.max(1, requestedLimit), 100)
+      : 100;
+
+    const sorted = [...mockAlerts].sort(
+      (a, b) => Date.parse(b.triggered_at) - Date.parse(a.triggered_at),
+    );
+    return HttpResponse.json(sorted.slice(skip, skip + limit));
   }),
 
   // --- TELEMETRY ---
