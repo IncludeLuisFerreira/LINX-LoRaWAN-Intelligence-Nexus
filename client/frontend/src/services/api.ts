@@ -5,6 +5,14 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 // httpOnly controlado pelo backend.
 let accessToken: string | null = null;
 
+/**
+ * Geração da sessão. Incrementada em qualquer login/logout/expiração; um
+ * refresh em voo só aplica o token se a geração capturada no início ainda for
+ * a atual. Impede que um refresh lento "ressuscite" uma sessão já encerrada
+ * (ou sobrescreva um login mais recente).
+ */
+let sessionGeneration = 0;
+
 /** Métodos idempotentes que podem ser retentados sem risco de duplicar efeito. */
 const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options']);
 
@@ -87,6 +95,9 @@ export function setTokenRefreshedHandler(
 }
 
 export function setAccessToken(token: string | null) {
+  sessionGeneration += 1;
+  refreshCooldownUntil = 0;
+  invalidateRefresh();
   accessToken = token;
 }
 
@@ -95,6 +106,8 @@ export function getAccessToken(): string | null {
 }
 
 export function clearAccessToken() {
+  sessionGeneration += 1;
+  invalidateRefresh();
   accessToken = null;
 }
 
@@ -108,6 +121,7 @@ export const api = axios.create({
 /** Rotas públicas de auth, relativas ao `baseURL` da API. */
 export const PUBLIC_AUTH_PATHS: ReadonlySet<string> = new Set([
   '/auth/login',
+  '/auth/logout',
   '/auth/refresh',
   '/auth/token',
   '/auth/cognito/exchange',
@@ -123,45 +137,40 @@ function stripQueryAndHash(url: string): string {
   return url.split(/[?#]/, 1)[0] ?? '';
 }
 
+function isAbsoluteUrl(url: string): boolean {
+  return /^[a-z][a-z\d+\-.]*:\/\//i.test(url) || url.startsWith('//');
+}
+
+/** Reproduz o `combineURLs` do axios: concatena base + URL relativa. */
+function combineUrls(baseURL: string, url: string): string {
+  return `${baseURL.replace(/\/+$/, '')}/${url.replace(/^\/+/, '')}`;
+}
+
+function toPathname(url: string): string {
+  return normalizePathname(
+    isAbsoluteUrl(url)
+      ? new URL(url, 'http://localhost').pathname
+      : stripQueryAndHash(url),
+  );
+}
+
 /**
- * Resolve o pathname de `url` como o axios o combina com `baseURL`, sem
- * query/hash. Comparar apenas o pathname evita falsos positivos por
- * substring (ex.: `/users/auth/login-history`).
+ * Resolve o pathname da requisição como o axios monta a URL final a partir de
+ * `baseURL` + `url` (`combineURLs` para URLs relativas), removendo o prefixo do
+ * `baseURL` para comparar com as rotas públicas. Uma URL absoluta mantém seu
+ * próprio pathname/origin — o `baseURL` não é concatenado nela.
  */
 function requestPathname(url: string | undefined): string {
   if (!url) return '/';
 
   const baseURL = String(api.defaults.baseURL ?? '/');
-  const basePathname = normalizePathname(
-    baseURL.startsWith('/')
-      ? stripQueryAndHash(baseURL)
-      : new URL(baseURL, 'http://localhost').pathname,
-  );
-
-  const raw = stripQueryAndHash(url);
-  const isAbsolute =
-    /^[a-z][a-z\d+\-.]*:\/\//i.test(raw) || raw.startsWith('//');
-  let pathname: string;
-
-  if (isAbsolute) {
-    pathname = normalizePathname(new URL(raw, 'http://localhost').pathname);
-  } else if (
-    basePathname !== '/' &&
-    normalizePathname(raw).startsWith(`${basePathname}/`)
-  ) {
-    pathname = normalizePathname(raw);
-  } else if (basePathname === '/') {
-    pathname = normalizePathname(raw);
-  } else {
-    pathname = normalizePathname(
-      `${basePathname}/${raw.replace(/^\/+/, '')}`,
-    );
-  }
+  const combined = isAbsoluteUrl(url) ? url : combineUrls(baseURL, url);
+  const pathname = toPathname(combined);
+  const basePathname = toPathname(baseURL);
 
   if (basePathname !== '/' && pathname.startsWith(`${basePathname}/`)) {
-    pathname = pathname.slice(basePathname.length) || '/';
+    return pathname.slice(basePathname.length) || '/';
   }
-
   return pathname;
 }
 
@@ -173,30 +182,75 @@ interface RefreshResponse {
   access_token: string;
 }
 
+export const REFRESH_TIMEOUT_MS = 10_000;
+const REFRESH_COOLDOWN_MS = 5_000;
+
 let refreshPromise: Promise<string> | null = null;
+let refreshAbortController: AbortController | null = null;
+/** Evita rajada de refresh quando o backend está degradado (falha não-401). */
+let refreshCooldownUntil = 0;
+
+/**
+ * Invalida um refresh em voo (aborta a requisição e libera o single-flight).
+ * Chamado em login/logout/expiração para que a resposta atrasada de um refresh
+ * antigo não aplique um token de uma sessão já encerrada.
+ */
+export function invalidateRefresh(): void {
+  refreshAbortController?.abort();
+  refreshAbortController = null;
+  refreshPromise = null;
+}
 
 /**
  * Renova o access token usando o cookie httpOnly. Chamadas concorrentes
- * compartilham a mesma Promise (single-flight), preservando a rotação do
- * refresh token no backend.
+ * compartilham a mesma Promise (single-flight). O backend não rotaciona o
+ * refresh token; o cookie é reemitido com o mesmo TTL e o access token é novo.
  */
 export function refreshAccessToken(): Promise<string> {
-  if (!refreshPromise) {
-    refreshPromise = api
-      .post<RefreshResponse>('/auth/refresh', undefined, {
-        withCredentials: true,
-      })
-      .then(({ data }) => {
-        setAccessToken(data.access_token);
-        tokenRefreshedHandler?.(data.access_token);
-        return data.access_token;
-      })
-      .finally(() => {
-        refreshPromise = null;
-      });
-  }
+  if (refreshPromise) return refreshPromise;
 
-  return refreshPromise;
+  const generation = sessionGeneration;
+  const controller = new AbortController();
+  refreshAbortController = controller;
+
+  const request = api
+    .post<RefreshResponse>('/auth/refresh', undefined, {
+      withCredentials: true,
+      signal: controller.signal,
+    })
+    .then(({ data }) => {
+      if (generation !== sessionGeneration) {
+        throw new Error('refresh invalidado por uma sessão mais nova');
+      }
+      // Token renovado pertence à mesma sessão: não incrementa a geração.
+      accessToken = data.access_token;
+      refreshCooldownUntil = 0;
+      tokenRefreshedHandler?.(data.access_token);
+      return data.access_token;
+    });
+
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      controller.abort();
+      reject(new Error('refresh expirou'));
+    }, REFRESH_TIMEOUT_MS);
+  });
+
+  const promise: Promise<string> = Promise.race([request, timeout]).finally(
+    () => {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+      if (refreshAbortController === controller) {
+        refreshAbortController = null;
+      }
+      if (refreshPromise === promise) {
+        refreshPromise = null;
+      }
+    },
+  );
+
+  refreshPromise = promise;
+  return promise;
 }
 
 /**
@@ -215,9 +269,12 @@ function handleSessionExpired(): void {
   }
 }
 
-// Interceptor de Requisição: Injeta o token Bearer em memória no Header
+// Interceptor de Requisição: injeta o token Bearer em memória no Header. Rotas
+// públicas de auth (login/refresh/logout/...) nunca carregam um token expirado.
 api.interceptors.request.use((config) => {
-  if (accessToken) {
+  if (isPublicAuthPath(config.url)) {
+    delete config.headers.Authorization;
+  } else if (accessToken) {
     config.headers.Authorization = `Bearer ${accessToken}`;
   }
   return config;
@@ -252,8 +309,24 @@ api.interceptors.response.use(
         return Promise.reject(error);
       }
 
+      // O 401 pode ser de um token antigo: se o token atual já mudou (ex.:
+      // refresh concluído enquanto a requisição estava em voo), basta retentar
+      // com o token atual, sem disparar outra renovação.
+      const sentAuthorization = String(config.headers?.Authorization ?? '');
+      if (accessToken && sentAuthorization !== `Bearer ${accessToken}`) {
+        config.headers.Authorization = `Bearer ${accessToken}`;
+        return api.request(config);
+      }
+
       if (config._retry) {
         // O token renovado também foi rejeitado: encerra sem loop.
+        handleSessionExpired();
+        return Promise.reject(error);
+      }
+
+      // Backend acabou de falhar a renovação por motivo transitório: não
+      // insiste a cada requisição durante o cooldown.
+      if (Date.now() < refreshCooldownUntil) {
         handleSessionExpired();
         return Promise.reject(error);
       }
@@ -264,6 +337,13 @@ api.interceptors.response.use(
         config.headers.Authorization = `Bearer ${token}`;
         return api.request(config);
       } catch (refreshError) {
+        const status = (refreshError as AxiosError).response?.status;
+        if (status !== 401) {
+          // Falha de rede/timeout/5xx: não deixa `isAuthenticated=true` com um
+          // token sem validade conhecida e evita storm de refreshes.
+          refreshCooldownUntil = Date.now() + REFRESH_COOLDOWN_MS;
+          handleSessionExpired();
+        }
         return Promise.reject(refreshError);
       }
     }

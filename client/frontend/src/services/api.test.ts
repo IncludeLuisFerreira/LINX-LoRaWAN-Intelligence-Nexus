@@ -11,6 +11,7 @@ import {
   getAccessToken,
   getErrorMessage,
   isPublicAuthPath,
+  REFRESH_TIMEOUT_MS,
   refreshAccessToken,
   setAccessToken,
   setUnauthorizedHandler,
@@ -235,8 +236,9 @@ describe('api retry interceptor', () => {
 describe('isPublicAuthPath', () => {
   it('recognizes public auth routes by exact pathname', () => {
     expect(isPublicAuthPath('/auth/login')).toBe(true);
+    expect(isPublicAuthPath('/auth/logout')).toBe(true);
     expect(isPublicAuthPath('/auth/refresh?x=1')).toBe(true);
-    expect(isPublicAuthPath('/api/v1/auth/cognito/exchange')).toBe(true);
+    expect(isPublicAuthPath('/auth/cognito/exchange')).toBe(true);
     expect(isPublicAuthPath('/auth/login/')).toBe(true);
   });
 
@@ -245,6 +247,19 @@ describe('isPublicAuthPath', () => {
     expect(isPublicAuthPath('/tenants?next=/auth/login')).toBe(false);
     expect(isPublicAuthPath('/auth/login-history')).toBe(false);
     expect(isPublicAuthPath(undefined)).toBe(false);
+  });
+
+  it('combines relative URLs with the baseURL like axios', () => {
+    const originalBaseURL = api.defaults.baseURL;
+    try {
+      api.defaults.baseURL = '/api/v1';
+
+      // `combineURLs` duplica o prefixo quando ele já vem no `url` relativo.
+      expect(isPublicAuthPath('/auth/login')).toBe(true);
+      expect(isPublicAuthPath('/api/v1/auth/cognito/exchange')).toBe(false);
+    } finally {
+      api.defaults.baseURL = originalBaseURL;
+    }
   });
 
   it('matches public routes when the API baseURL is absolute', () => {
@@ -272,9 +287,7 @@ describe('api 401 refresh', () => {
   const unauthorized = vi.fn();
 
   function installAdapter(
-    handler: (
-      config: InternalAxiosRequestConfig,
-    ) => Promise<AxiosResponse>,
+    handler: (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>,
   ) {
     api.defaults.adapter = handler as typeof api.defaults.adapter;
   }
@@ -306,9 +319,7 @@ describe('api 401 refresh', () => {
     });
 
     const responses = await Promise.all(
-      Array.from({ length: 5 }, (_, index) =>
-        api.get(`/resource-${index}`),
-      ),
+      Array.from({ length: 5 }, (_, index) => api.get(`/resource-${index}`)),
     );
 
     expect(refreshCalls).toHaveBeenCalledTimes(1);
@@ -391,5 +402,154 @@ describe('api 401 refresh', () => {
     expect(refreshCalls).toHaveBeenCalledTimes(1);
     expect(resourceCalls).toHaveBeenCalledTimes(2);
     expect(unauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('retenta direto com o token atual quando o 401 veio de um token antigo', async () => {
+    let refreshCalls = 0;
+    let resourceCalls = 0;
+    let releaseFirst!: () => void;
+    let startFirst!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      startFirst = resolve;
+    });
+    const firstRelease = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    installAdapter(async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCalls += 1;
+        return responseWith(config, 200, { access_token: 'refreshed-token' });
+      }
+      resourceCalls += 1;
+      if (resourceCalls === 1) {
+        startFirst();
+        await firstRelease;
+        throw requestError(config, 401);
+      }
+      if (config.headers.Authorization === 'Bearer newer-token') {
+        return responseWith(config, 200, { ok: true });
+      }
+      throw requestError(config, 401);
+    });
+
+    const request = api.get('/stale-token');
+    await firstStarted;
+
+    // O token mudou enquanto a requisição estava em voo (ex.: refresh já
+    // concluído em outra chamada). Não deve disparar outro refresh.
+    setAccessToken('newer-token');
+    releaseFirst();
+
+    const response = await request;
+
+    expect(response.data).toEqual({ ok: true });
+    expect(refreshCalls).toBe(0);
+    expect(resourceCalls).toBe(2);
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+});
+
+describe('refresh session generation', () => {
+  const originalAdapter = api.defaults.adapter;
+
+  afterEach(() => {
+    api.defaults.adapter = originalAdapter;
+    clearAccessToken();
+    vi.useRealTimers();
+  });
+
+  function installAdapter(
+    handler: (config: InternalAxiosRequestConfig) => Promise<AxiosResponse>,
+  ) {
+    api.defaults.adapter = handler as typeof api.defaults.adapter;
+  }
+
+  it('não ressuscita o token quando logout ocorre durante o refresh pendente', async () => {
+    let refreshConfig!: InternalAxiosRequestConfig;
+    let release!: () => void;
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const releasePromise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    installAdapter(async (config) => {
+      refreshConfig = config;
+      started();
+      await releasePromise;
+      return responseWith(config, 200, { access_token: 'stale-token' });
+    });
+
+    const pending = refreshAccessToken();
+    await startedPromise;
+
+    clearAccessToken();
+    release();
+
+    await expect(pending).rejects.toBeTruthy();
+    expect(getAccessToken()).toBeNull();
+    expect(refreshConfig).toBeDefined();
+  });
+
+  it('login durante o refresh pendente prevalece sobre o token antigo', async () => {
+    let release!: () => void;
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const releasePromise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    installAdapter(async (config) => {
+      started();
+      await releasePromise;
+      return responseWith(config, 200, { access_token: 'stale-token' });
+    });
+
+    const pending = refreshAccessToken();
+    await startedPromise;
+
+    setAccessToken('login-token');
+    release();
+
+    await expect(pending).rejects.toBeTruthy();
+    expect(getAccessToken()).toBe('login-token');
+  });
+
+  it('rejeita no timeout e libera o single-flight para uma nova tentativa', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+
+    installAdapter((config) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<AxiosResponse>((_, reject) => {
+          config.signal?.addEventListener(
+            'abort',
+            () => reject(new AxiosError('canceled', 'ERR_CANCELED', config)),
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(
+        responseWith(config, 200, { access_token: 'fresh-after-timeout' }),
+      );
+    });
+
+    const pending = refreshAccessToken();
+    const rejection = expect(pending).rejects.toBeTruthy();
+
+    await vi.advanceTimersByTimeAsync(REFRESH_TIMEOUT_MS);
+    await rejection;
+
+    expect(getAccessToken()).toBeNull();
+
+    const token = await refreshAccessToken();
+    expect(token).toBe('fresh-after-timeout');
+    expect(calls).toBe(2);
   });
 });

@@ -11,10 +11,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
 import { clearAccessToken, getAccessToken } from '../services/api';
 
-const authService = vi.hoisted(() => ({ login: vi.fn() }));
+const authService = vi.hoisted(() => ({
+  login: vi.fn(),
+  logout: vi.fn(),
+}));
 const apiService = vi.hoisted(() => ({ refreshAccessToken: vi.fn() }));
 
-vi.mock('../services/auth', () => ({ login: authService.login }));
+vi.mock('../services/auth', () => ({
+  login: authService.login,
+  logout: authService.logout,
+}));
 vi.mock('../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/api')>();
   return { ...actual, refreshAccessToken: apiService.refreshAccessToken };
@@ -79,16 +85,20 @@ function requestError(
 describe('AuthContext', () => {
   beforeEach(() => {
     authService.login.mockReset();
+    authService.logout.mockReset();
+    authService.logout.mockResolvedValue(undefined);
     apiService.refreshAccessToken.mockReset();
     apiService.refreshAccessToken.mockRejectedValue(
       new Error('no refresh cookie'),
     );
     clearAccessToken();
+    window.history.replaceState({}, '', '/');
   });
 
   afterEach(() => {
     cleanup();
     clearAccessToken();
+    window.history.replaceState({}, '', '/');
   });
 
   it('popula accessToken e isAuthenticated após o login', async () => {
@@ -156,6 +166,7 @@ describe('AuthContext', () => {
       result.current.logout();
     });
 
+    expect(authService.logout).toHaveBeenCalledTimes(1);
     expect(result.current.accessToken).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.userId).toBeNull();
@@ -171,9 +182,7 @@ describe('AuthContext', () => {
     expect(result.current.isInitializing).toBe(true);
     expect(result.current.accessToken).toBeNull();
 
-    await waitFor(() =>
-      expect(result.current.isInitializing).toBe(false),
-    );
+    await waitFor(() => expect(result.current.isInitializing).toBe(false));
 
     expect(apiService.refreshAccessToken).toHaveBeenCalledTimes(1);
     expect(result.current.accessToken).toBe(token);
@@ -185,9 +194,7 @@ describe('AuthContext', () => {
   it('permanece deslogado quando o refresh inicial falha', async () => {
     const { result } = renderHook(() => useAuth(), { wrapper });
 
-    await waitFor(() =>
-      expect(result.current.isInitializing).toBe(false),
-    );
+    await waitFor(() => expect(result.current.isInitializing).toBe(false));
 
     expect(result.current.accessToken).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
@@ -195,13 +202,76 @@ describe('AuthContext', () => {
     expect(result.current.email).toBeNull();
   });
 
+  it.each(['/login', '/auth/callback'])(
+    'não dispara o refresh inicial na rota pública %s',
+    async (pathname) => {
+      window.history.replaceState({}, '', pathname);
+
+      const { result } = renderHook(() => useAuth(), { wrapper });
+
+      await waitFor(() => expect(result.current.isInitializing).toBe(false));
+
+      expect(apiService.refreshAccessToken).not.toHaveBeenCalled();
+      expect(result.current.accessToken).toBeNull();
+    },
+  );
+
+  it('finaliza isInitializing no timeout do refresh e não trava a fila', async () => {
+    const actual =
+      await vi.importActual<typeof import('../services/api')>(
+        '../services/api',
+      );
+    apiService.refreshAccessToken.mockImplementation(actual.refreshAccessToken);
+
+    const originalAdapter = actual.api.defaults.adapter;
+    const freshToken = makeAccessToken();
+    let calls = 0;
+    actual.api.defaults.adapter = ((config) => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((_, reject) => {
+          config.signal?.addEventListener(
+            'abort',
+            () => reject(new AxiosError('canceled', 'ERR_CANCELED', config)),
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(
+        responseWith(config, 200, { access_token: freshToken }),
+      );
+    }) as typeof actual.api.defaults.adapter;
+
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      expect(result.current.isInitializing).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(actual.REFRESH_TIMEOUT_MS);
+      });
+
+      expect(result.current.isInitializing).toBe(false);
+      expect(result.current.accessToken).toBeNull();
+
+      // O single-flight foi liberado: uma nova tentativa não fica presa.
+      await act(async () => {
+        const token = await actual.refreshAccessToken();
+        expect(token).toBe(freshToken);
+      });
+      expect(calls).toBe(2);
+    } finally {
+      actual.api.defaults.adapter = originalAdapter;
+      vi.useRealTimers();
+    }
+  });
+
   it('não duplica o POST de refresh no double-mount do StrictMode', async () => {
-    const actual = await vi.importActual<typeof import('../services/api')>(
-      '../services/api',
-    );
-    apiService.refreshAccessToken.mockImplementation(
-      actual.refreshAccessToken,
-    );
+    const actual =
+      await vi.importActual<typeof import('../services/api')>(
+        '../services/api',
+      );
+    apiService.refreshAccessToken.mockImplementation(actual.refreshAccessToken);
 
     const originalAdapter = actual.api.defaults.adapter;
     const token = makeAccessToken();
@@ -235,9 +305,7 @@ describe('AuthContext', () => {
         wrapper: strictWrapper,
       });
 
-      await waitFor(() =>
-        expect(result.current.isInitializing).toBe(false),
-      );
+      await waitFor(() => expect(result.current.isInitializing).toBe(false));
 
       expect(refreshCalls).toBe(1);
       expect(result.current.accessToken).toBe(token);
@@ -248,12 +316,11 @@ describe('AuthContext', () => {
   });
 
   it('sincroniza com o estado React o token renovado pelo interceptor', async () => {
-    const actual = await vi.importActual<typeof import('../services/api')>(
-      '../services/api',
-    );
-    apiService.refreshAccessToken.mockImplementation(
-      actual.refreshAccessToken,
-    );
+    const actual =
+      await vi.importActual<typeof import('../services/api')>(
+        '../services/api',
+      );
+    apiService.refreshAccessToken.mockImplementation(actual.refreshAccessToken);
 
     const originalAdapter = actual.api.defaults.adapter;
     const expiredToken = makeAccessToken(-60);
@@ -279,9 +346,7 @@ describe('AuthContext', () => {
 
     try {
       const { result } = renderHook(() => useAuth(), { wrapper });
-      await waitFor(() =>
-        expect(result.current.isInitializing).toBe(false),
-      );
+      await waitFor(() => expect(result.current.isInitializing).toBe(false));
       expect(result.current.accessToken).toBeNull();
 
       // Token expirado em memória: um 401 mid-session dispara o refresh.
@@ -290,9 +355,7 @@ describe('AuthContext', () => {
 
       expect(response.data).toEqual({ ok: true });
       expect(refreshCalls).toBe(2);
-      await waitFor(() =>
-        expect(result.current.accessToken).toBe(freshToken),
-      );
+      await waitFor(() => expect(result.current.accessToken).toBe(freshToken));
     } finally {
       actual.api.defaults.adapter = originalAdapter;
       actual.clearAccessToken();

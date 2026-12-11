@@ -3,14 +3,15 @@
 ## Intenção
 
 Restaurar a sessão após F5/nova aba usando o cookie httpOnly de refresh e
-garantir que uma rajada de `401` dispare **uma única** renovação, compatível com
-Refresh Token Rotation. Sem flicker da tela de login e sem loop de logout.
+garantir que uma rajada de `401` dispare **uma única** renovação. Sem flicker da
+tela de login e sem loop de logout.
 
 ## Contexto verificado
 
 - Backend já expõe `POST /api/v1/auth/refresh` (`identity_api/routes/auth.py`),
-  devolvendo `{ access_token, token_type, expires_in }` e renovando o cookie
-  `refresh_token` (`Path=/api/v1/auth`, httpOnly).
+  devolvendo `{ access_token, token_type, expires_in }` e reemitindo o cookie
+  `refresh_token` (`Path=/api/v1/auth`, httpOnly) com o mesmo valor/TTL — o
+  refresh token **não é rotacionado**.
 - `AuthProvider` mantém o access token apenas em memória e não tenta refresh na
   montagem; `AuthGuard` redireciona para `/login` sem esperar.
 - Interceptor de resposta trata qualquer `401` como sessão morta, exceto
@@ -40,9 +41,12 @@ Refresh Token Rotation. Sem flicker da tela de login e sem loop de logout.
 ## Escopo
 
 - `client/frontend/src/services/api.ts`
+- `client/frontend/src/services/auth.ts`
 - `client/frontend/src/contexts/AuthContext.tsx`
 - `client/frontend/src/components/AuthGuard.tsx`
-- testes: `api.test.ts`, `AuthContext.test.tsx`, `AuthGuard.test.tsx`
+- `client/frontend/src/mocks/handlers.ts` (refresh/logout no modo demo)
+- `linx_core/services/identity_api/.../routes/auth.py` (`POST /auth/logout`)
+- testes: `api.test.ts`, `AuthContext.test.tsx`, `AuthGuard.test.tsx`,
+  `identity_api/tests/test_auth.py`
 
-Fora de escopo: alterações no backend, persistência de token em storage,
-handler MSW de refresh para modo demo.
+Fora de escopo: persistência de token em storage e logout do provedor OAuth.

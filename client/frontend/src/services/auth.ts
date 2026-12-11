@@ -30,6 +30,14 @@ export function authBaseUrl(): string {
   return import.meta.env.VITE_AUTH_URL ?? '/api/auth';
 }
 
+/**
+ * Invalida o refresh token no backend (apaga o cookie httpOnly). Best-effort:
+ * o chamador deve limpar o estado local mesmo se esta requisição falhar.
+ */
+export async function logout(): Promise<void> {
+  await api.post('/auth/logout');
+}
+
 /** URL da Hosted UI via identity_api; volta para `redirectTo` com um code. */
 export function buildCognitoLoginUrl(
   redirectTo: string,
