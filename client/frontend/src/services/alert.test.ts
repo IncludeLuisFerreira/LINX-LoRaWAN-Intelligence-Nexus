@@ -104,6 +104,63 @@ describe('alertService', () => {
     expect(result.map((item) => item.alert_id)).toEqual(['a1']);
   });
 
+  it('prefers the canonical id over the legacy alert_id', async () => {
+    mocked.get.mockResolvedValue({
+      data: [
+        {
+          id: 'canonical',
+          alert_id: 'legacy',
+          rule_id: 'r1',
+          dev_eui: '0011223344556677',
+          triggered_at: '2026-01-01T10:00:00Z',
+          message: 'temp alta',
+        },
+      ],
+    });
+
+    const result = await alertService.list();
+
+    expect(result.map((item) => item.alert_id)).toEqual(['canonical']);
+  });
+
+  it('polls incrementally with a single since request', async () => {
+    mocked.get.mockResolvedValue({
+      data: [
+        {
+          id: 'old',
+          rule_id: 'r1',
+          dev_eui: '0011223344556677',
+          triggered_at: '2026-01-01T10:00:00Z',
+          message: 'antigo',
+        },
+        {
+          id: 'new',
+          rule_id: 'r1',
+          dev_eui: '0011223344556677',
+          triggered_at: '2026-01-01T12:00:00Z',
+          message: 'novo',
+        },
+      ],
+    });
+
+    const result = await alertService.listSince('2026-01-01T11:00:00Z');
+
+    expect(mocked.get).toHaveBeenCalledTimes(1);
+    expect(mocked.get).toHaveBeenCalledWith('/alerts', {
+      params: { since: '2026-01-01T11:00:00Z', skip: 0, limit: 100 },
+      signal: undefined,
+    });
+    expect(result.map((item) => item.alert_id)).toEqual(['new']);
+  });
+
+  it('rejects a non-array payload instead of paginating forever', async () => {
+    mocked.get.mockResolvedValue({ data: { items: [] } });
+
+    await expect(alertService.list()).rejects.toThrow(
+      'Resposta inválida do servidor ao listar alertas.',
+    );
+  });
+
   it('sorts alerts by triggered_at desc', () => {
     const sorted = sortAlertsDesc([
       alert('old', '2026-01-01T10:00:00Z'),
@@ -111,5 +168,15 @@ describe('alertService', () => {
     ]);
 
     expect(sorted.map((a) => a.alert_id)).toEqual(['new', 'old']);
+  });
+
+  it('places alerts with an invalid triggered_at at the end', () => {
+    const sorted = sortAlertsDesc([
+      alert('invalid', 'not-a-date'),
+      alert('new', '2026-01-01T11:00:00Z'),
+      alert('old', '2026-01-01T10:00:00Z'),
+    ]);
+
+    expect(sorted.map((a) => a.alert_id)).toEqual(['new', 'old', 'invalid']);
   });
 });

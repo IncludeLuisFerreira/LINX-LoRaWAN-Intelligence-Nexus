@@ -4,14 +4,27 @@ import { Card } from '../../components/ui/Card';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Spinner } from '../../components/ui/Spinner';
 import { Table, type Column } from '../../components/ui/Table';
+import { UuidDisplay } from '../../components/ui/UuidDisplay';
 import { useAlerts } from '../../hooks/useAlerts';
 import type { AlertEvent } from '../../services/alert';
 import { formatDate } from '../../utils/format';
 
 const columns: Column<AlertEvent>[] = [
-  { key: 'alert_id', header: 'Alert ID' },
-  { key: 'rule_id', header: 'Rule ID' },
-  { key: 'dev_eui', header: 'DevEUI' },
+  {
+    key: 'alert_id',
+    header: 'Alert ID',
+    render: (row) => <UuidDisplay value={row.alert_id} />,
+  },
+  {
+    key: 'rule_id',
+    header: 'Rule ID',
+    render: (row) => <UuidDisplay value={row.rule_id} />,
+  },
+  {
+    key: 'dev_eui',
+    header: 'DevEUI',
+    render: (row) => <span className="font-mono text-xs">{row.dev_eui}</span>,
+  },
   {
     key: 'triggered_at',
     header: 'Disparado em',

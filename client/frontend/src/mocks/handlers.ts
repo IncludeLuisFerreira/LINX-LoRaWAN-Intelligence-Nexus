@@ -557,9 +557,9 @@ export const handlers = [
   }),
 
   // --- ALERTS (#87) ---
-  // Contrato previsto: GET /alerts paginado por skip/limit e escopado ao
-  // tenant do JWT no backend. Enquanto a rota não existe no control_api, o
-  // MSW permite demonstrar e testar a tela.
+  // Contrato previsto: GET /alerts paginado por skip/limit, com cursor
+  // incremental `since` e escopo ao tenant do JWT no backend. Enquanto a rota
+  // não existe no control_api, o MSW permite demonstrar e testar a tela.
   http.get('*/api/v1/alerts', ({ request }) => {
     const params = new URL(request.url).searchParams;
     const requestedSkip = Number(params.get('skip') ?? '0');
@@ -570,9 +570,23 @@ export const handlers = [
     const limit = Number.isFinite(requestedLimit)
       ? Math.min(Math.max(1, requestedLimit), 100)
       : 100;
+    const since = params.get('since');
+    const sinceTime = since ? Date.parse(since) : Number.NaN;
 
-    const sorted = [...mockAlerts].sort(
-      (a, b) => Date.parse(b.triggered_at) - Date.parse(a.triggered_at),
+    if (since && Number.isNaN(sinceTime)) {
+      return validationError('since must be a valid ISO 8601 date-time');
+    }
+
+    const filtered = since
+      ? mockAlerts.filter(
+          (alert) => Date.parse(alert.triggered_at) >= sinceTime,
+        )
+      : mockAlerts;
+
+    const sorted = [...filtered].sort((a, b) =>
+      since
+        ? Date.parse(a.triggered_at) - Date.parse(b.triggered_at)
+        : Date.parse(b.triggered_at) - Date.parse(a.triggered_at),
     );
     return HttpResponse.json(sorted.slice(skip, skip + limit));
   }),
