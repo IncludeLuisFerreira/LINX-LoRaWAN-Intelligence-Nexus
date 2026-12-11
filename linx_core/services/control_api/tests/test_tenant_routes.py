@@ -3,10 +3,15 @@ from datetime import datetime, timedelta, timezone
 from time import sleep
 from uuid import uuid4
 
+import jwt
 import pytest
 from fastapi import HTTPException, Response
 from fastapi.testclient import TestClient
+from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.core.exceptions import ExternalServiceError
+from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_user import TenantUser
+from linx_shared.models.user import User
 from linx_shared.schemas.tenant import TenantCreate
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -17,6 +22,24 @@ from tests.fakes import FakeChirpStackClient
 
 SERVICE_TOKEN = "test-service-token-0123456789abcdef"
 client = TestClient(app, headers={"X-Service-Token": SERVICE_TOKEN})
+anonymous_client = TestClient(app)
+
+
+def _access_token(private_key: str, *, is_admin: bool) -> str:
+    now = datetime.now(timezone.utc)
+    return jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "type": "access",
+            "is_admin": is_admin,
+            "iss": JWT_ISSUER,
+            "aud": ACCESS_TOKEN_AUDIENCE,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=5)).timestamp()),
+        },
+        private_key,
+        algorithm="RS256",
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -316,3 +339,167 @@ def test_create_tenant_persist_failure_compensates_in_chirpstack(chirpstack):
 
     assert exc_info.value.status_code == 500
     assert chirpstack.deleted_tenants == [chirpstack.tenants[0]["id"]]
+
+
+def test_provision_tenant_requires_service_token():
+    response = anonymous_client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(uuid4()), "name": "Tenant"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_provision_tenant_rejects_wrong_service_token():
+    response = anonymous_client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(uuid4()), "name": "Tenant"},
+        headers={"X-Service-Token": "wrong-service-token"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_provision_tenant_returns_503_without_configured_service_token(
+    monkeypatch,
+):
+    from control_api import auth as auth_module
+
+    monkeypatch.setattr(auth_module.settings, "service_token", "")
+
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(uuid4()), "name": "Tenant"},
+    )
+
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize("is_admin", [False, True])
+def test_provision_tenant_rejects_user_jwt(jwt_private_key, is_admin):
+    token = _access_token(jwt_private_key, is_admin=is_admin)
+
+    response = anonymous_client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(uuid4()), "name": "Tenant"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_provision_tenant_creates_admin_membership(db_session, chirpstack):
+    user = User(
+        email=f"provision-{uuid4()}@example.com",
+        password_hash="unused",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={
+            "user_id": str(user.id),
+            "name": "Workspace Novo",
+            "description": "Criado no signup",
+        },
+    )
+
+    assert response.status_code == 201
+    data = response.json()
+    tenant = db_session.get(Tenant, data["id"])
+    membership = db_session.get(TenantUser, (tenant.id, user.id))
+
+    assert tenant is not None
+    assert membership is not None
+    assert membership.is_admin is True
+    assert chirpstack.tenants[0]["name"] == "Workspace Novo"
+
+
+def test_provision_tenant_accepts_name_at_100_chars(db_session, chirpstack):
+    user = User(
+        email=f"long-{uuid4()}@example.com",
+        password_hash="unused",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    name = "Workspace " + "a" * 90
+    assert len(name) == 100
+
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(user.id), "name": name},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["name"] == name
+
+
+def test_provision_tenant_rejects_name_over_100_chars(db_session, chirpstack):
+    user = User(
+        email=f"too-long-{uuid4()}@example.com",
+        password_hash="unused",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(user.id), "name": "a" * 101},
+    )
+
+    assert response.status_code == 422
+    assert chirpstack.tenants == []
+
+
+def test_create_tenant_rejects_name_over_100_chars(chirpstack):
+    response = client.post("/api/v1/tenant/", json={"name": "a" * 101})
+
+    assert response.status_code == 422
+    assert chirpstack.tenants == []
+
+
+def test_patch_tenant_accepts_name_longer_than_50(chirpstack):
+    name = "Workspace " + "a" * 64
+    assert 50 < len(name) <= 100
+    created = client.post("/api/v1/tenant/", json={"name": name}).json()
+
+    response = client.patch(
+        f"/api/v1/tenant/{created['id']}",
+        json={"name": "W" * 100},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["name"] == "W" * 100
+
+
+def test_provision_tenant_missing_user_returns_404(chirpstack):
+    response = client.post(
+        "/api/v1/tenant/provision",
+        json={"user_id": str(uuid4()), "name": "Tenant"},
+    )
+
+    assert response.status_code == 404
+    assert chirpstack.tenants == []
+
+
+def test_provision_tenant_is_idempotent_for_same_user(db_session, chirpstack):
+    user = User(
+        email=f"provision-idem-{uuid4()}@example.com",
+        password_hash="unused",
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    payload = {"user_id": str(user.id), "name": "Workspace"}
+
+    first = client.post("/api/v1/tenant/provision", json=payload)
+    second = client.post("/api/v1/tenant/provision", json=payload)
+
+    assert first.status_code == 201
+    assert second.status_code == 200
+    assert second.json()["id"] == first.json()["id"]
+    assert len(chirpstack.tenants) == 1

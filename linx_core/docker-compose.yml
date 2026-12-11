@@ -44,14 +44,9 @@ services:
       - identity_api.env
     environment:
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
-      - CHIRPSTACK_HOST=${CHIRPSTACK_HOST:-localhost:8080}
-      - CHIRPSTACK_API_TOKEN=${CHIRPSTACK_API_TOKEN:?CHIRPSTACK_API_TOKEN must be set}
       - SERVICE_TOKEN=${SERVICE_TOKEN:?SERVICE_TOKEN must be set}
-      - PROVISIONER_SERVICE_TOKEN=${PROVISIONER_SERVICE_TOKEN:?PROVISIONER_SERVICE_TOKEN must be set}
-      - JOB_MAX_ATTEMPTS=${JOB_MAX_ATTEMPTS:-3}
-      # Deprovisionamento dos containers/redes no DELETE de aplicação.
-      - PROVISIONER_GRPC_HOST=${PROVISIONER_GRPC_HOST:-docker_provisioner:50052}
-      - PROVISIONER_GRPC_TIMEOUT_SECONDS=${PROVISIONER_GRPC_TIMEOUT_SECONDS:-10}
+      # Signup Cognito delega o provisionamento de tenant ao control_api.
+      - CONTROL_API_URL=${CONTROL_API_URL:-http://control_api:8000}
       - RATE_LIMIT_STORAGE_URI=redis://redis:6379/0
       - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-100/minute}
       - RATE_LIMIT_LOGIN=${RATE_LIMIT_LOGIN:-10/minute}

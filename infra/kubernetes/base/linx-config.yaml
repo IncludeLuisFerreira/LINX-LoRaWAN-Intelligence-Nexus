@@ -39,6 +39,10 @@ data:
   # URL da SPA (issue #357). O identity_api usa o valor como destino padrão do
   # callback em mode=platform; vazio faz o login da plataforma responder 503.
   PLATFORM_APP_URL: ""
+  # Signup Cognito: o identity_api chama a rota interna do control_api.
+  # Use o nome do Service (control-api), não o nome do container.
+  CONTROL_API_URL: "http://control-api.linx.svc.cluster.local:8000"
+  CONTROL_API_TIMEOUT_SECONDS: "10"
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"
   LEADER_ELECTION_NAMESPACE: "linx"

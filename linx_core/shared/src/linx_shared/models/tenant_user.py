@@ -28,6 +28,7 @@ class TenantUser(Base):
         UUID(as_uuid=True),
         ForeignKey("user.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
 
     created_at: Mapped[datetime] = mapped_column(
