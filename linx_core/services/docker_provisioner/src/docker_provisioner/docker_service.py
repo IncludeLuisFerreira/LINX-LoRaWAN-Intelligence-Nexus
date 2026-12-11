@@ -18,6 +18,10 @@ PORT_COLLISION_FRAGMENTS = (
     "port is already allocated",
     "address already in use",
 )
+NAME_CONFLICT_FRAGMENTS = (
+    "conflict",
+    "already in use",
+)
 MAX_PORT_ATTEMPTS = 5
 
 # Locks por aplicação: duas chamadas concorrentes para o mesmo app não podem
@@ -310,6 +314,70 @@ def _find_containers(client: docker.DockerClient, app_id: str) -> list[Any]:
         ) from exc
 
 
+def _find_app_containers(
+    client: docker.DockerClient,
+    app_id: str,
+) -> list[Any]:
+    """Lista todos os containers da aplicação, gerenciados ou não.
+
+    Diferente de `_find_containers`, não aplica a label `linx.managed-by`: aqui
+    queremos detectar containers criados à mão para o mesmo app (que podem
+    colidir com o nome do nosso container) antes de tentar criar um segundo.
+    """
+    try:
+        return client.containers.list(
+            all=True,
+            filters={"label": f"{APP_LABEL}={app_id}"},
+        )
+    except docker.errors.DockerException as exc:
+        raise ProvisioningError(
+            f"Docker daemon indisponível: {exc}",
+            status=grpc.StatusCode.UNAVAILABLE,
+        ) from exc
+
+
+def _container_labels(container: Any) -> dict[str, str]:
+    attrs = getattr(container, "attrs", {}) or {}
+    return (attrs.get("Config") or {}).get("Labels") or {}
+
+
+def _container_name(container: Any) -> str:
+    name = getattr(container, "name", None)
+    if name:
+        return str(name)
+    attrs = getattr(container, "attrs", {}) or {}
+    return str(attrs.get("Name") or container.id)
+
+
+def _reject_unmanaged_containers(
+    client: docker.DockerClient, app_id: str
+) -> None:
+    """Falha explícita se houver container não gerenciado para o mesmo app.
+
+    Criar um segundo container colidiria no nome ou deixaria dois processos
+    disputando a mesma aplicação. O operador precisa remover/rotular o
+    container existente antes de o provisioner assumir.
+    """
+    unmanaged = [
+        container
+        for container in _find_app_containers(client, app_id)
+        if _container_labels(container).get(MANAGED_LABEL) != MANAGED_BY
+    ]
+    if not unmanaged:
+        return
+
+    details = ", ".join(
+        f"{container.id} ({_container_name(container)})"
+        for container in unmanaged
+    )
+    raise ProvisioningError(
+        f"Container(s) não gerenciado(s) para a aplicação {app_id}: "
+        f"{details}. Remova o container ou adicione a label "
+        f"{MANAGED_LABEL}={MANAGED_BY} antes de provisionar.",
+        status=grpc.StatusCode.FAILED_PRECONDITION,
+    )
+
+
 def _published_port(container: Any, container_port: int) -> int:
     ports = container.attrs.get("NetworkSettings", {}).get("Ports") or {}
     mappings = ports.get(f"{container_port}/tcp") or []
@@ -358,6 +426,11 @@ def _result_from_existing(
 def _is_port_collision(exc: docker.errors.APIError) -> bool:
     message = str(exc).lower()
     return any(fragment in message for fragment in PORT_COLLISION_FRAGMENTS)
+
+
+def _is_name_conflict(exc: docker.errors.APIError) -> bool:
+    message = str(exc).lower()
+    return any(fragment in message for fragment in NAME_CONFLICT_FRAGMENTS)
 
 
 def _app_lock(app_id: str) -> threading.Lock:
@@ -426,6 +499,10 @@ def _provision_application_locked(
             app_id=app_id,
         )
 
+    # Não há container gerenciado, mas pode existir um container criado à mão
+    # para o mesmo app: criar outro colidiria no nome ou duplicaria o processo.
+    _reject_unmanaged_containers(client, app_id)
+
     network = ensure_network(client, app_id, network_prefix)
     environment = {
         "APP_ID": app_id,
@@ -471,6 +548,16 @@ def _provision_application_locked(
             # run; nesse caso vale tentar a próxima porta.
             if _is_port_collision(exc):
                 continue
+            # O nome do container é derivado do app; se já existir um
+            # container com esse nome que não é o nosso, é falha de
+            # pré-condição, não bug.
+            if _is_name_conflict(exc):
+                raise ProvisioningError(
+                    "Já existe um container com o nome "
+                    f"{network_prefix}-{app_id}: {exc}. Remova o container "
+                    "conflitante antes de provisionar.",
+                    status=grpc.StatusCode.FAILED_PRECONDITION,
+                ) from exc
             raise ProvisioningError(
                 f"Falha ao criar container: {exc}",
                 status=grpc.StatusCode.INTERNAL,

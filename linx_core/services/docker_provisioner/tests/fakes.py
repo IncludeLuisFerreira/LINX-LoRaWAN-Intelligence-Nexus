@@ -7,9 +7,23 @@ usa, mantendo os testes rápidos e independentes de um daemon real.
 
 from __future__ import annotations
 
-import builtins
 import time
 from typing import Any
+
+
+def _labels_match(
+    container: FakeContainer,
+    pairs: list[tuple[str, str, str]],
+) -> bool:
+    """Avalia filtros de label aceitando `chave` ou `chave=valor`."""
+    labels = container.attrs["Config"]["Labels"]
+    for key, separator, expected in pairs:
+        if separator:
+            if labels.get(key) != expected:
+                return False
+        elif key not in labels:
+            return False
+    return True
 
 
 class FakeContainer:
@@ -19,20 +33,24 @@ class FakeContainer:
         self,
         container_id: str,
         *,
+        name: str | None = None,
         status: str = "running",
         labels: dict[str, str] | None = None,
         ports: dict[str, list[dict[str, str]]] | None = None,
         environment: dict[str, str] | None = None,
     ) -> None:
         self.id = container_id
+        self.name = name or container_id
         self.status = status
         self.environment = environment or {}
         self.started = False
         self.removed = False
+        self.forced = False
         self.remove_error: Exception | None = None
         self._network: FakeNetwork | None = None
         self.attrs: dict[str, Any] = {
             "Id": container_id,
+            "Name": f"/{self.name}",
             "Config": {"Labels": labels or {}},
             "NetworkSettings": {"Ports": ports or {}},
             "State": {"Running": status == "running"},
@@ -49,10 +67,11 @@ class FakeContainer:
     def remove(self, *, force: bool = False) -> None:
         if self.remove_error is not None:
             raise self.remove_error
-        self.removed = force
+        self.removed = True
+        self.forced = force
         self.status = "removed"
         if self._network is not None:
-            self._network.attrs["Containers"].pop(self.id, None)
+            (self._network.attrs.get("Containers") or {}).pop(self.id, None)
             self._network = None
 
 
@@ -102,7 +121,11 @@ class FakeContainers:
         self.run_delay = 0.0
         self._networks = networks
 
-    def list(self, all: bool = False, filters: dict[str, str] | None = None):
+    def list(
+        self,
+        all: bool = False,
+        filters: dict[str, Any] | None = None,
+    ) -> list[FakeContainer]:
         if self.list_error is not None:
             raise self.list_error
         # Containers removidos não aparecem mais na listagem.
@@ -122,12 +145,7 @@ class FakeContainers:
         if not pairs:
             return items
         return [
-            container
-            for container in items
-            if builtins.all(
-                container.attrs["Config"]["Labels"].get(key) == expected
-                for key, _, expected in pairs
-            )
+            container for container in items if _labels_match(container, pairs)
         ]
 
     def run(self, image: str, **kwargs: Any) -> FakeContainer:
@@ -137,8 +155,20 @@ class FakeContainers:
         if self.run_errors:
             raise self.run_errors.pop(0)
 
-        labels = kwargs.get("labels", {})
-        ports = kwargs.get("ports", {})
+        name = kwargs.get("name")
+        if name and any(
+            container.name == name and not container.removed
+            for container in self.items
+        ):
+            import docker
+
+            raise docker.errors.APIError(
+                "Conflict. The container name "
+                f'"/{name}" is already in use by another container.'
+            )
+
+        labels = dict(kwargs.get("labels") or {})
+        ports = dict(kwargs.get("ports") or {})
         published = {
             container_port: [
                 {"HostIp": host_ip, "HostPort": str(host_port)}
@@ -148,16 +178,17 @@ class FakeContainers:
         }
         container = FakeContainer(
             f"container-{len(self.items) + 1}",
+            name=name,
             labels=labels,
             ports=published,
-            environment=kwargs.get("environment", {}),
+            environment=dict(kwargs.get("environment") or {}),
         )
         self.items.append(container)
 
         network_name = kwargs.get("network")
         if network_name and self._networks is not None:
             network = self._networks.items.get(network_name)
-            if network is not None and hasattr(network, "attrs"):
+            if network is not None:
                 network.attrs.setdefault("Containers", {})[container.id] = {
                     "Name": container.id,
                 }
