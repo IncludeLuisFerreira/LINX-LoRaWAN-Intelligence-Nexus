@@ -122,6 +122,22 @@ def docker_provisioner():
     app.dependency_overrides.pop(get_docker_provisioner_client, None)
 
 
+@pytest.fixture(autouse=True)
+def mqtt_admin():
+    from control_api.dependencies import get_mqtt_admin_client
+    from control_api.main import app
+    from tests.fakes import FakeMqttAdminClient
+
+    fake = FakeMqttAdminClient()
+
+    def override() -> FakeMqttAdminClient:
+        return fake
+
+    app.dependency_overrides[get_mqtt_admin_client] = override
+    yield fake
+    app.dependency_overrides.pop(get_mqtt_admin_client, None)
+
+
 @pytest.fixture
 def jwt_private_key() -> str:
     return JWT_PRIVATE_KEY
