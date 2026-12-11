@@ -181,7 +181,10 @@ def test_provision_is_idempotent_for_existing_container():
     client = FakeDockerClient()
     existing = FakeContainer(
         "existing-container",
-        labels={"linx.application.id": APP_ID},
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
         ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
     )
     client.containers.items.append(existing)
@@ -199,7 +202,10 @@ def test_provision_reports_actual_image_and_network_of_existing_container():
     client = FakeDockerClient()
     existing = FakeContainer(
         "existing-container",
-        labels={"linx.application.id": APP_ID},
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
         ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
     )
     existing.attrs["Config"]["Image"] = "actual-image:1.2.3"
@@ -217,7 +223,10 @@ def test_provision_starts_stopped_container():
     existing = FakeContainer(
         "stopped-container",
         status="exited",
-        labels={"linx.application.id": APP_ID},
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
         ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
     )
     client.containers.items.append(existing)
@@ -235,7 +244,10 @@ def test_provision_rejects_multiple_containers():
         client.containers.items.append(
             FakeContainer(
                 f"duplicate-{index}",
-                labels={"linx.application.id": APP_ID},
+                labels={
+                    "linx.managed-by": "linx-core",
+                    "linx.application.id": APP_ID,
+                },
                 ports={
                     "8000/tcp": [
                         {"HostIp": "0.0.0.0", "HostPort": str(8200 + index)}
@@ -417,6 +429,94 @@ def test_deprovision_refuses_network_with_attached_containers():
             "linx.application.id": APP_ID,
         },
     )
+    network.attrs["Containers"] = {"foreign-container": {}}
+    client.networks.items[network.name] = network
+
+    with pytest.raises(ProvisioningError) as exc_info:
+        _deprovision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
+    assert network.removed is False
+
+
+def test_deprovision_ignores_container_without_managed_label():
+    client = FakeDockerClient()
+    foreign = FakeContainer(
+        "manual-container",
+        labels={"linx.application.id": APP_ID},
+        ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+    )
+    client.containers.items.append(foreign)
+    network = client.networks.create(
+        f"linx-app-{APP_ID}",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+    )
+
+    result = _deprovision(client)
+
+    assert result.containers_removed == 0
+    assert foreign.removed is False
+    assert network.removed is True
+
+
+def test_deprovision_detaches_containers_before_removing_network():
+    client = FakeDockerClient()
+    with _patch_socket():
+        _provision(client)
+    network = client.networks.items[f"linx-app-{APP_ID}"]
+    assert network.attrs["Containers"], "provisioning deve anexar o container"
+
+    _deprovision(client)
+
+    assert network.attrs["Containers"] == {}
+    assert network.removed is True
+
+
+def test_deprovision_network_get_docker_error_maps_unavailable():
+    client = FakeDockerClient()
+    client.networks.get_error = docker.errors.DockerException("daemon down")
+
+    with pytest.raises(ProvisioningError) as exc_info:
+        _deprovision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.UNAVAILABLE
+
+
+def test_deprovision_network_remove_docker_error_maps_internal():
+    client = FakeDockerClient()
+    network = client.networks.create(
+        f"linx-app-{APP_ID}",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+    )
+    network.remove_error = docker.errors.APIError("cannot remove network")
+
+    with pytest.raises(ProvisioningError) as exc_info:
+        _deprovision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.INTERNAL
+    assert network.removed is False
+
+
+def test_deprovision_removes_legacy_unlabeled_network_when_empty():
+    client = FakeDockerClient()
+    network = FakeNetwork(f"linx-app-{APP_ID}")
+    client.networks.items[network.name] = network
+
+    result = _deprovision(client)
+
+    assert result.removed is True
+    assert network.removed is True
+
+
+def test_deprovision_preserves_legacy_unlabeled_network_with_containers():
+    client = FakeDockerClient()
+    network = FakeNetwork(f"linx-app-{APP_ID}")
     network.attrs["Containers"] = {"foreign-container": {}}
     client.networks.items[network.name] = network
 

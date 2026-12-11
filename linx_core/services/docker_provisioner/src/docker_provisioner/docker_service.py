@@ -288,10 +288,20 @@ def deprovision_application(
 
 
 def _find_containers(client: docker.DockerClient, app_id: str) -> list[Any]:
+    # Guarda de ownership simétrica à das redes: só containers rotulados como
+    # nossos E da aplicação são alvo de reuse/remoção. Container criado à mão
+    # apenas com `linx.application.id` (sem `linx.managed-by=linx-core`) não
+    # é sequestrado nem force-removido. O Docker trata múltiplos filtros de
+    # label como AND.
     try:
         return client.containers.list(
             all=True,
-            filters={"label": f"{APP_LABEL}={app_id}"},
+            filters={
+                "label": [
+                    f"{MANAGED_LABEL}={MANAGED_BY}",
+                    f"{APP_LABEL}={app_id}",
+                ]
+            },
         )
     except docker.errors.DockerException as exc:
         raise ProvisioningError(
