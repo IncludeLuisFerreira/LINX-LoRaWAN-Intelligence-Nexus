@@ -11,6 +11,7 @@ import {
   getAccessToken,
   getErrorMessage,
   isPublicAuthPath,
+  refreshAccessToken,
   setAccessToken,
   setUnauthorizedHandler,
 } from './api';
@@ -245,6 +246,25 @@ describe('isPublicAuthPath', () => {
     expect(isPublicAuthPath('/auth/login-history')).toBe(false);
     expect(isPublicAuthPath(undefined)).toBe(false);
   });
+
+  it('matches public routes when the API baseURL is absolute', () => {
+    const originalBaseURL = api.defaults.baseURL;
+    try {
+      api.defaults.baseURL = 'https://api.example.com/api/v1/';
+
+      expect(isPublicAuthPath('/auth/login')).toBe(true);
+      expect(
+        isPublicAuthPath('https://api.example.com/api/v1/auth/refresh'),
+      ).toBe(true);
+      expect(
+        isPublicAuthPath(
+          'https://api.example.com/api/v1/users/auth/login-history',
+        ),
+      ).toBe(false);
+    } finally {
+      api.defaults.baseURL = originalBaseURL;
+    }
+  });
 });
 
 describe('api 401 refresh', () => {
@@ -336,6 +356,19 @@ describe('api 401 refresh', () => {
     });
 
     expect(refreshCalls).not.toHaveBeenCalled();
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
+
+  it('refresh 401 without a token does not trigger logout', async () => {
+    clearAccessToken();
+    installAdapter(async (config) => {
+      throw requestError(config, 401);
+    });
+
+    await expect(refreshAccessToken()).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+
     expect(unauthorized).not.toHaveBeenCalled();
   });
 

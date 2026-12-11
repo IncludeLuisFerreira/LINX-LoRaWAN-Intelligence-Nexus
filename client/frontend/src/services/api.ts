@@ -64,6 +64,9 @@ async function retryWithBackoff(error: AxiosError) {
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 
+type TokenRefreshedHandler = (token: string) => void;
+let tokenRefreshedHandler: TokenRefreshedHandler | null = null;
+
 /**
  * Registra o handler global de sessão expirada/inválida (401). O AuthProvider
  * deve registrar um callback que limpe o estado de auth e navegue para /login
@@ -71,6 +74,16 @@ let unauthorizedHandler: UnauthorizedHandler | null = null;
  */
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   unauthorizedHandler = handler;
+}
+
+/**
+ * Notifica o consumidor (AuthProvider) quando o interceptor renova o token,
+ * mantendo o estado React em sincronia com o token em memória.
+ */
+export function setTokenRefreshedHandler(
+  handler: TokenRefreshedHandler | null,
+) {
+  tokenRefreshedHandler = handler;
 }
 
 export function setAccessToken(token: string | null) {
@@ -175,6 +188,7 @@ export function refreshAccessToken(): Promise<string> {
       })
       .then(({ data }) => {
         setAccessToken(data.access_token);
+        tokenRefreshedHandler?.(data.access_token);
         return data.access_token;
       })
       .finally(() => {

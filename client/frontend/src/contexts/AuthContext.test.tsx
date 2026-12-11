@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { StrictMode, type ReactNode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import {
+  AxiosError,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
+} from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
@@ -31,7 +36,7 @@ async function renderAuth() {
   return rendered;
 }
 
-function makeAccessToken(): string {
+function makeAccessToken(expOffsetSeconds = 3600): string {
   const encode = (value: object) =>
     btoa(JSON.stringify(value))
       .replace(/\+/g, '-')
@@ -44,10 +49,31 @@ function makeAccessToken(): string {
       sub: 'user-1',
       email: 'user@example.com',
       permissions: ['user:read'],
-      exp: Math.floor(Date.now() / 1000) + 3600,
+      exp: Math.floor(Date.now() / 1000) + expOffsetSeconds,
     }),
     'signature',
   ].join('.');
+}
+
+function responseWith(
+  config: InternalAxiosRequestConfig,
+  status: number,
+  data: unknown,
+): AxiosResponse {
+  return { data, status, statusText: String(status), headers: {}, config };
+}
+
+function requestError(
+  config: InternalAxiosRequestConfig,
+  status: number,
+): AxiosError {
+  return new AxiosError(
+    `Request failed with status code ${status}`,
+    'ERR_BAD_RESPONSE',
+    config,
+    undefined,
+    responseWith(config, status, {}),
+  );
 }
 
 describe('AuthContext', () => {
@@ -215,6 +241,58 @@ describe('AuthContext', () => {
 
       expect(refreshCalls).toBe(1);
       expect(result.current.accessToken).toBe(token);
+    } finally {
+      actual.api.defaults.adapter = originalAdapter;
+      actual.clearAccessToken();
+    }
+  });
+
+  it('sincroniza com o estado React o token renovado pelo interceptor', async () => {
+    const actual = await vi.importActual<typeof import('../services/api')>(
+      '../services/api',
+    );
+    apiService.refreshAccessToken.mockImplementation(
+      actual.refreshAccessToken,
+    );
+
+    const originalAdapter = actual.api.defaults.adapter;
+    const expiredToken = makeAccessToken(-60);
+    const freshToken = makeAccessToken();
+    let refreshCalls = 0;
+
+    actual.api.defaults.adapter = (async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCalls += 1;
+        // A primeira tentativa (mount) não tem sessão; a segunda renova.
+        if (refreshCalls === 1) throw requestError(config, 401);
+        return responseWith(config, 200, {
+          access_token: freshToken,
+          token_type: 'bearer',
+          expires_in: 900,
+        });
+      }
+      if (config.headers.Authorization === `Bearer ${freshToken}`) {
+        return responseWith(config, 200, { ok: true });
+      }
+      throw requestError(config, 401);
+    }) as typeof actual.api.defaults.adapter;
+
+    try {
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() =>
+        expect(result.current.isInitializing).toBe(false),
+      );
+      expect(result.current.accessToken).toBeNull();
+
+      // Token expirado em memória: um 401 mid-session dispara o refresh.
+      actual.setAccessToken(expiredToken);
+      const response = await actual.api.get('/protected');
+
+      expect(response.data).toEqual({ ok: true });
+      expect(refreshCalls).toBe(2);
+      await waitFor(() =>
+        expect(result.current.accessToken).toBe(freshToken),
+      );
     } finally {
       actual.api.defaults.adapter = originalAdapter;
       actual.clearAccessToken();

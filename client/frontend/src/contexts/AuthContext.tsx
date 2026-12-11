@@ -13,6 +13,7 @@ import {
   clearAccessToken,
   refreshAccessToken,
   setAccessToken,
+  setTokenRefreshedHandler,
   setUnauthorizedHandler,
 } from '../services/api';
 import { decodeToken, getPermissions } from '../utils/jwt';
@@ -70,6 +71,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUnauthorizedHandler(null);
     };
   }, [logout, navigate]);
+
+  // Mantém o estado React em sincronia quando o interceptor renova o token.
+  useEffect(() => {
+    setTokenRefreshedHandler((token) => setToken(token));
+
+    return () => {
+      setTokenRefreshedHandler(null);
+    };
+  }, []);
 
   // Restaura a sessão no reload usando o cookie httpOnly. A Promise é
   // compartilhada (single-flight) e o flag evita setState após o cleanup do
