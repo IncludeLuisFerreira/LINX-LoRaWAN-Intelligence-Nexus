@@ -71,7 +71,12 @@ def create_app() -> FastAPI:
             allow_origins=identity_settings.allowed_origins_list,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "Accept"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "X-Requested-With",
+            ],
         )
 
     admin = [Depends(require_admin)]

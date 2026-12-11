@@ -5,6 +5,7 @@ from fastapi import (
     APIRouter,
     Cookie,
     Depends,
+    Header,
     HTTPException,
     Request,
     Response,
@@ -49,6 +50,9 @@ REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 INVALID_CREDENTIALS = "Invalid email or password"
 INVALID_REFRESH_TOKEN = "Invalid refresh token"
+CSRF_HEADER = "X-Requested-With"
+CSRF_HEADER_VALUE = "XMLHttpRequest"
+CSRF_REJECTED = "Missing or invalid anti-CSRF header"
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
 
 
@@ -155,13 +159,19 @@ def _issue_session(
 ) -> TokenResponse:
     """Emite access token e define o refresh token em cookie httpOnly."""
     token_response = _token_response(user, response, db)
+    is_production = (
+        identity_settings.environment.strip().lower() == "production"
+    )
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
         value=create_refresh_token(user),
         max_age=int(REFRESH_TOKEN_TTL.total_seconds()),
         httponly=True,
-        secure=identity_settings.environment.strip().lower() == "production",
-        samesite="lax",
+        # Secure só em produção: em dev/test o frontend usa http e o browser
+        # descartaria o cookie. SameSite=Strict em produção; em dev/test a
+        # API (:8000) e o Vite (:5173) são origens distintas.
+        secure=is_production,
+        samesite="strict" if is_production else "lax",
         path=REFRESH_COOKIE_PATH,
     )
     logger.info("auth.login_succeeded user_id=%s", user.id)
@@ -217,13 +227,25 @@ def token(
 @router.post(
     "/refresh",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid refresh token"}},
+    responses={
+        401: {"description": "Invalid refresh token"},
+        403: {"description": "Missing or invalid anti-CSRF header"},
+    },
 )
 def refresh(
     response: Response,
+    x_requested_with: Annotated[str | None, Header(alias=CSRF_HEADER)] = None,
     refresh_token: Annotated[str | None, Cookie()] = None,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
+    # Defesa anti-CSRF: exige um header customizado, que formulários HTML
+    # simples não conseguem definir em requisições cross-site.
+    if x_requested_with != CSRF_HEADER_VALUE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=CSRF_REJECTED,
+        )
+
     if not refresh_token:
         _refresh_unauthorized()
 
