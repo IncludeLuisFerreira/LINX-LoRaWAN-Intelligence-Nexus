@@ -11,6 +11,21 @@ import time
 from typing import Any
 
 
+def _labels_match(
+    container: FakeContainer,
+    pairs: list[tuple[str, str, str]],
+) -> bool:
+    """Avalia filtros de label aceitando `chave` ou `chave=valor`."""
+    labels = container.attrs["Config"]["Labels"]
+    for key, separator, expected in pairs:
+        if separator:
+            if labels.get(key) != expected:
+                return False
+        elif key not in labels:
+            return False
+    return True
+
+
 class FakeContainer:
     """Container mínimo com os atributos consultados pelo provisioner."""
 
@@ -18,19 +33,24 @@ class FakeContainer:
         self,
         container_id: str,
         *,
+        name: str | None = None,
         status: str = "running",
         labels: dict[str, str] | None = None,
         ports: dict[str, list[dict[str, str]]] | None = None,
         environment: dict[str, str] | None = None,
     ) -> None:
         self.id = container_id
+        self.name = name or container_id
         self.status = status
         self.environment = environment or {}
         self.started = False
         self.removed = False
+        self.forced = False
         self.remove_error: Exception | None = None
+        self._network: FakeNetwork | None = None
         self.attrs: dict[str, Any] = {
             "Id": container_id,
+            "Name": f"/{self.name}",
             "Config": {"Labels": labels or {}},
             "NetworkSettings": {"Ports": ports or {}},
             "State": {"Running": status == "running"},
@@ -47,8 +67,12 @@ class FakeContainer:
     def remove(self, *, force: bool = False) -> None:
         if self.remove_error is not None:
             raise self.remove_error
-        self.removed = force
+        self.removed = True
+        self.forced = force
         self.status = "removed"
+        if self._network is not None:
+            (self._network.attrs.get("Containers") or {}).pop(self.id, None)
+            self._network = None
 
 
 class FakeNetwork:
@@ -71,34 +95,57 @@ class FakeNetwork:
     def remove(self) -> None:
         if self.remove_error is not None:
             raise self.remove_error
+        if self.attrs.get("Containers"):
+            import docker
+
+            raise docker.errors.APIError(
+                f"network {self.name} has active endpoints"
+            )
         self.removed = True
 
 
 class FakeContainers:
-    """Coleção de containers que simula list/run do docker-py."""
+    """Coleção de containers que simula list/run do docker-py.
 
-    def __init__(self) -> None:
+    Mantém a anexação container↔rede coerente: `run(..., network=...)` liga o
+    container à `FakeNetwork` correspondente e `remove()` desliga. Assim um
+    teste que remova a rede antes dos containers falha (a rede ainda tem
+    endpoints), exercitando a ordem correta do deprovisionamento.
+    """
+
+    def __init__(self, networks: FakeNetworks | None = None) -> None:
         self.items: list[FakeContainer] = []
         self.run_calls: list[dict[str, Any]] = []
         self.list_error: Exception | None = None
         self.run_errors: list[Exception] = []
         self.run_delay = 0.0
+        self._networks = networks
 
-    def list(self, all: bool = False, filters: dict[str, str] | None = None):
+    def list(
+        self,
+        all: bool = False,
+        filters: dict[str, Any] | None = None,
+    ) -> list[FakeContainer]:
         if self.list_error is not None:
             raise self.list_error
+        # Containers removidos não aparecem mais na listagem.
+        items = [
+            container for container in self.items if not container.removed
+        ]
         if not filters:
-            return list(self.items)
+            return items
 
-        label = filters.get("label", "")
+        label = filters.get("label")
         if not label:
-            return list(self.items)
+            return items
 
-        key, _, expected = label.partition("=")
+        # O docker-py aceita `label` como string única ou lista (AND lógico).
+        labels = [label] if isinstance(label, str) else list(label)
+        pairs = [entry.partition("=") for entry in labels if entry]
+        if not pairs:
+            return items
         return [
-            container
-            for container in self.items
-            if container.attrs["Config"]["Labels"].get(key) == expected
+            container for container in items if _labels_match(container, pairs)
         ]
 
     def run(self, image: str, **kwargs: Any) -> FakeContainer:
@@ -108,8 +155,20 @@ class FakeContainers:
         if self.run_errors:
             raise self.run_errors.pop(0)
 
-        labels = kwargs.get("labels", {})
-        ports = kwargs.get("ports", {})
+        name = kwargs.get("name")
+        if name and any(
+            container.name == name and not container.removed
+            for container in self.items
+        ):
+            import docker
+
+            raise docker.errors.APIError(
+                "Conflict. The container name "
+                f'"/{name}" is already in use by another container.'
+            )
+
+        labels = dict(kwargs.get("labels") or {})
+        ports = dict(kwargs.get("ports") or {})
         published = {
             container_port: [
                 {"HostIp": host_ip, "HostPort": str(host_port)}
@@ -119,11 +178,21 @@ class FakeContainers:
         }
         container = FakeContainer(
             f"container-{len(self.items) + 1}",
+            name=name,
             labels=labels,
             ports=published,
-            environment=kwargs.get("environment", {}),
+            environment=dict(kwargs.get("environment") or {}),
         )
         self.items.append(container)
+
+        network_name = kwargs.get("network")
+        if network_name and self._networks is not None:
+            network = self._networks.items.get(network_name)
+            if network is not None:
+                network.attrs.setdefault("Containers", {})[container.id] = {
+                    "Name": container.id,
+                }
+                container._network = network
         return container
 
 
@@ -159,8 +228,8 @@ class FakeDockerClient:
     """Client Docker mínimo com containers e networks isolados por teste."""
 
     def __init__(self) -> None:
-        self.containers = FakeContainers()
         self.networks = FakeNetworks()
+        self.containers = FakeContainers(self.networks)
         self.closed = False
 
     def close(self) -> None:

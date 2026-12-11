@@ -403,7 +403,10 @@ def _add_managed_application_resources(client: FakeDockerClient) -> None:
     client.containers.items.append(
         FakeContainer(
             "container-1",
-            labels={"linx.application.id": APP_ID},
+            labels={
+                "linx.managed-by": "linx-core",
+                "linx.application.id": APP_ID,
+            },
         )
     )
     network = FakeNetwork(
