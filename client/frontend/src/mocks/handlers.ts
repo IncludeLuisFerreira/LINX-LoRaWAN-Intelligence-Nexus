@@ -275,6 +275,32 @@ export const handlers = [
     );
   }),
 
+  http.post('*/api/v1/auth/refresh', () => {
+    return HttpResponse.json(
+      {
+        access_token: mockAccessToken(),
+        token_type: 'bearer',
+        expires_in: 3600,
+      },
+      {
+        headers: {
+          'Set-Cookie':
+            'refresh_token=mock-refresh-token; HttpOnly; Path=/api/v1/auth; SameSite=Lax',
+        },
+      },
+    );
+  }),
+
+  http.post('*/api/v1/auth/logout', () => {
+    return new HttpResponse(null, {
+      status: 204,
+      headers: {
+        'Set-Cookie':
+          'refresh_token=; HttpOnly; Path=/api/v1/auth; Max-Age=0; SameSite=Lax',
+      },
+    });
+  }),
+
   http.post('*/api/v1/auth/ws-ticket', async ({ request }) => {
     const body = (await request.json()) as { app_id?: string };
 
