@@ -239,7 +239,7 @@ durável `linx.telemetry.{app_id}` com binding `application.{app_id}.#` no excha
 tenant, persiste na hypertable `telemetry` de forma idempotente e retransmite os
 eventos via WebSocket. Cada tenant usa um usuário RabbitMQ próprio
 (`tenant.{app_id}`) com permissões `configure`/`write`/`read` restritas ao seu
-namespace `^linx\.telemetry\.{app_id}(\.|$)`, provisionado pelo `identity_api` na
+namespace `^linx\.telemetry\.{app_id}(\.|$)`, provisionado pelo `control_api` na
 criação da aplicação (ver `docs/telemetry-consumer/rabbitmq-isolation.md`).
 
 ### 5.1 Sequência
@@ -322,7 +322,7 @@ vai para a DLQ `linx.telemetry.{app_id}.dlq` e recebe ack.
 > stack base e o Mosquitto do `infra` na rede `linx-network`. O `routing` publica
 > no exchange do tenant (`linx.telemetry.{app_id}`); o `telemetry_consumer` sobe
 > junto de `timescaledb` e consome a fila do tenant com credencial própria. O
-> `identity_api` provisiona essa credencial na criação da aplicação (management
+> `control_api` provisiona essa credencial na criação da aplicação (management
 > API do RabbitMQ). A ingestão REST via `POST /ingest` foi **removida**: o
 > RabbitMQ é o único caminho de ingestão.
 > Detalhes de isolamento: `docs/telemetry-consumer/rabbitmq-isolation.md`.
@@ -443,7 +443,8 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `PROVISIONER_GRPC_HOST`  | `control_api`, `jobs_worker` | `docker_provisioner:50052` (vazio desabilita o deprovisionamento) | Endereço gRPC do provisioner.                |
 | `PROVISIONER_GRPC_TIMEOUT_SECONDS` | `control_api`, `jobs_worker` | `10`                           | Timeout das chamadas `ProvisionApplication`/`DeprovisionApplication`. |
 | `SERVICE_TOKEN`          | `identity_api`, `control_api` | `openssl rand -hex 32` | Token interno do header `X-Service-Token` do plano de controle. Não é compartilhado com tenants nem com o stack `client`. |
-| `CONTROL_API_URL`        | `identity_api` | `http://control_api:8000` | URL interna do plano de controle para provisionar tenant no signup Cognito. |
+| `CONTROL_API_URL`        | `identity_api` | `http://control_api:8000` | URL interna do plano de controle para provisionar tenant no signup Cognito. No Kubernetes use o Service `control-api` (`http://control-api.linx.svc.cluster.local:8000`). |
+| `CONTROL_API_TIMEOUT_SECONDS` | `identity_api` | `10` | Timeout (segundos) da chamada HTTP de provisionamento; há 1 retry apenas em timeout. |
 | `TELEMETRY_SERVICE_TOKEN` | `telemetry_consumer` | `openssl rand -hex 32` | Token do REST interno de telemetria; valor distinto do `SERVICE_TOKEN` do plano de controle. |
 | `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
 | `PROVISIONER_SERVICE_TOKEN` | `control_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `TENANT_SERVICE_TOKEN`, nunca injetado no tenant. |
@@ -454,8 +455,10 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `PROVISION_PORT_MIN` / `PROVISION_PORT_MAX` | `docker_provisioner` | `8100` / `9100`                    | Range de portas publicado no host.                               |
 
 > `SERVICE_TOKEN` precisa ser **idêntico** em `identity_api` e `control_api`;
-> o signup Cognito falha com 401 se os valores divergirem. O startup não
-> compara os segredos entre serviços, então valide isso no deploy/runbook.
+> se os valores divergirem, a chamada interna do signup Cognito recebe 401 e o
+> `identity_api` responde ao callback com 502 (`auth_error=provisioning_failed`).
+> O startup não compara os segredos entre serviços, então valide isso no
+> deploy/runbook.
 
 > Em containers, os hosts são **nomes de serviço do Compose** (`db`, `control_api`,
 > `telemetry_consumer`, `mosquitto`, `rabbitmq`), não `localhost`.

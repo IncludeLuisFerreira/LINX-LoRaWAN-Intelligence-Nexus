@@ -1,7 +1,10 @@
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from linx_shared.core.config import settings as shared_settings
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
@@ -346,7 +349,66 @@ def test_provision_tenant_retries_timeout(monkeypatch):
     assert result == tenant_id
     assert isinstance(result, UUID)
     assert len(calls) == 2
-    assert calls[0]["headers"]["X-Service-Token"] == settings.service_token
+    assert calls[0]["headers"]["X-Service-Token"] == (
+        shared_settings.service_token.strip()
+    )
+
+
+def test_provision_tenant_returns_502_after_two_timeouts(monkeypatch):
+    calls: list[dict] = []
+
+    def post(*args, **kwargs):
+        calls.append(kwargs)
+        raise httpx.TimeoutException("timeout")
+
+    monkeypatch.setattr("identity_api.routes.cognito_auth.httpx.post", post)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _provision_tenant(uuid4(), "Workspace", "")
+
+    assert exc_info.value.status_code == 502
+    assert len(calls) == 2
+
+
+def test_provision_tenant_does_not_retry_non_timeout_error(monkeypatch):
+    calls: list[dict] = []
+
+    def post(*args, **kwargs):
+        calls.append(kwargs)
+        raise httpx.ConnectError(
+            "connection refused", request=httpx.Request("POST", "http://x")
+        )
+
+    monkeypatch.setattr("identity_api.routes.cognito_auth.httpx.post", post)
+
+    with pytest.raises(HTTPException) as exc_info:
+        _provision_tenant(uuid4(), "Workspace", "")
+
+    assert exc_info.value.status_code == 502
+    assert len(calls) == 1
+
+
+def test_provision_tenant_sends_normalized_service_token(monkeypatch):
+    token = "x" * 32
+    monkeypatch.setattr(shared_settings, "service_token", f"  {token}  ")
+    calls: list[dict] = []
+
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            return {"id": str(uuid4())}
+
+    def post(*args, **kwargs):
+        calls.append(kwargs)
+        return _Response()
+
+    monkeypatch.setattr("identity_api.routes.cognito_auth.httpx.post", post)
+
+    _provision_tenant(uuid4(), "Workspace", "")
+
+    assert calls[0]["headers"]["X-Service-Token"] == token
 
 
 def test_callback_redirects_when_provisioning_fails(db_session, monkeypatch):

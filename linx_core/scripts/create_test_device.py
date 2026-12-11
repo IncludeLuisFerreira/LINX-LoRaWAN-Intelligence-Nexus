@@ -4,8 +4,8 @@ import sys
 from chirpstack_api import api
 from linx_shared.core.exceptions import ExternalServiceError
 
-from identity_api.chirpstack_client import ChirpStackClient
-from identity_api.config import settings
+from control_api.chirpstack import ChirpStackClient
+from control_api.config import settings
 
 
 def parse_args() -> argparse.Namespace:

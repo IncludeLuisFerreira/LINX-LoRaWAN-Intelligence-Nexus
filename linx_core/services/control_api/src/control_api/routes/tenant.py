@@ -18,11 +18,11 @@ from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 from linx_shared.schemas.tenant import (
     TenantCreate,
+    TenantProvision,
     TenantResponse,
     TenantUpdate,
 )
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -38,12 +38,6 @@ from control_api.dependencies import get_chirpstack_client
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant"])
 
 logger = logging.getLogger(__name__)
-
-
-class TenantProvision(BaseModel):
-    user_id: UUID4
-    name: str = Field(min_length=1, max_length=100)
-    description: str = Field(default="", max_length=100)
 
 
 def _unauthorized() -> HTTPException:
@@ -85,21 +79,26 @@ def _user_tenant(db: Session, user_id: UUID) -> Tenant | None:
     ).first()
 
 
-def _create_tenant_record(
-    db: Session,
-    chirpstack: ChirpStackClient,
-    name: str,
-    description: str,
-    owner_user_id: UUID | None = None,
-) -> Tenant:
+def _create_chirpstack_tenant(
+    chirpstack: ChirpStackClient, name: str, description: str
+) -> str:
     try:
-        chirpstack_tenant_id = chirpstack.create_tenant(name, description)
+        return chirpstack.create_tenant(name, description)
     except ExternalServiceError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Failed to create tenant in ChirpStack: {exc.message}",
         ) from exc
 
+
+def _persist_tenant(
+    db: Session,
+    chirpstack: ChirpStackClient,
+    chirpstack_tenant_id: str,
+    name: str,
+    description: str,
+    owner_user_id: UUID | None = None,
+) -> Tenant:
     try:
         tenant_uuid = ensure_uuid_v4(chirpstack_tenant_id)
     except ValueError:
@@ -136,6 +135,75 @@ def _create_tenant_record(
         ) from None
     db.refresh(new_tenant)
     return new_tenant
+
+
+def _create_tenant_record(
+    db: Session,
+    chirpstack: ChirpStackClient,
+    name: str,
+    description: str,
+    owner_user_id: UUID | None = None,
+) -> Tenant:
+    chirpstack_tenant_id = _create_chirpstack_tenant(
+        chirpstack, name, description
+    )
+    return _persist_tenant(
+        db,
+        chirpstack,
+        chirpstack_tenant_id,
+        name,
+        description,
+        owner_user_id,
+    )
+
+
+def _provision_tenant_record(
+    db: Session,
+    chirpstack: ChirpStackClient,
+    user_id: UUID,
+    name: str,
+    description: str,
+) -> tuple[Tenant, bool]:
+    """Cria tenant + membership admin de forma idempotente.
+
+    Devolve ``(tenant, already_existed)``. O I/O do ChirpStack acontece fora
+    de qualquer transação/lock; o advisory lock só serializa o re-check e o
+    insert, evitando duplicar o workspace em callbacks concorrentes.
+    """
+    existing = _user_tenant(db, user_id)
+    if existing is not None:
+        return existing, True
+
+    # Libera a conexão antes do I/O gRPC: nenhum lock fica retido durante a
+    # chamada ao ChirpStack.
+    db.rollback()
+
+    chirpstack_tenant_id = _create_chirpstack_tenant(
+        chirpstack, name, description
+    )
+
+    db.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(str(user_id), 0))
+        )
+    )
+    existing = _user_tenant(db, user_id)
+    if existing is not None:
+        # Outro request venceu a corrida enquanto este criava o tenant no
+        # ChirpStack. Libera o lock e compensa o tenant externo duplicado.
+        db.commit()
+        _delete_tenant_best_effort(chirpstack, chirpstack_tenant_id)
+        return existing, True
+
+    tenant = _persist_tenant(
+        db,
+        chirpstack,
+        chirpstack_tenant_id,
+        name,
+        description,
+        user_id,
+    )
+    return tenant, False
 
 
 def get_tenant_or_404(
@@ -188,6 +256,7 @@ def create_tenant(
     "/provision",
     status_code=status.HTTP_201_CREATED,
     response_model=TenantResponse,
+    responses={status.HTTP_200_OK: {"model": TenantResponse}},
     dependencies=[Depends(require_service_token)],
 )
 def provision_tenant(
@@ -201,27 +270,22 @@ def provision_tenant(
     Chamado pelo ``identity_api`` com ``X-Service-Token`` no signup Cognito.
     Idempotente: se o usuário já tem vínculo, devolve o primeiro tenant.
     """
-    # Serializa provisionamentos concorrentes do mesmo usuário: o lock na
-    # linha de User é mantido até o commit que grava tenant + membership.
-    user = db.scalars(
-        select(User).where(User.id == payload.user_id).with_for_update()
-    ).first()
+    user = db.get(User, payload.user_id)
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found!",
         )
-    existing = _user_tenant(db, user.id)
-    if existing is not None:
-        response.status_code = status.HTTP_200_OK
-        return existing
-    return _create_tenant_record(
+    tenant, already_existed = _provision_tenant_record(
         db,
         chirpstack,
+        user.id,
         payload.name,
         payload.description,
-        user.id,
     )
+    if already_existed:
+        response.status_code = status.HTTP_200_OK
+    return tenant
 
 
 @router.get(
