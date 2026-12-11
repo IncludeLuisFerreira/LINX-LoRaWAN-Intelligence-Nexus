@@ -39,6 +39,13 @@ data:
   # URL da SPA (issue #357). O identity_api usa o valor como destino padrão do
   # callback em mode=platform; vazio faz o login da plataforma responder 503.
   PLATFORM_APP_URL: ""
+  # Auth0 da SPA do cliente (issue #370). Preencha domínio/client/audience do
+  # tenant Auth0; a mesma audience vai no build do frontend
+  # (VITE_AUTH0_AUDIENCE). Vazio desabilita /api/v1/auth/auth0/exchange (503).
+  AUTH0_DOMAIN: ""
+  AUTH0_CLIENT_ID: ""
+  AUTH0_AUDIENCE: ""
+  AUTH0_SCOPE: "openid profile email"
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"
   LEADER_ELECTION_NAMESPACE: "linx"

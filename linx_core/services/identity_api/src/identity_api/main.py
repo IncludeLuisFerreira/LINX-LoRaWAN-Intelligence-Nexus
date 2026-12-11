@@ -19,6 +19,7 @@ from identity_api.dependencies import close_chirpstack_client
 from identity_api.rate_limit import IdentityRateLimitMiddleware, limiter
 from identity_api.redis_client import close_redis
 from identity_api.routes.auth import router as auth_router
+from identity_api.routes.auth0_auth import router as auth0_auth_router
 from identity_api.routes.cognito_auth import (
     exchange_router as cognito_exchange_router,
 )
@@ -101,6 +102,8 @@ def create_app() -> FastAPI:
 
     # Login é público: o usuário ainda não possui access JWT.
     application.include_router(auth_router)
+    # Auth0 da SPA do cliente: troca code -> access JWT próprio (#370).
+    application.include_router(auth0_auth_router)
     # Cognito do site/plataforma: rotas públicas, protegidas por state/PKCE e
     # pelo cookie de sessão próprio.
     application.include_router(cognito_auth_router)
