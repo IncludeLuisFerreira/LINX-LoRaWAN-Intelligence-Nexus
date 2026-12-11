@@ -100,8 +100,12 @@ services:
       - ./configuration/mosquitto/certs/ca.crt:/mosquitto/certs/ca.crt:ro
       - ./configuration/mosquitto/certs/server.crt:/mosquitto/certs/server.crt:ro
       - ./configuration/mosquitto/certs/server.key:/mosquitto/certs/server.key:ro
+      # Estado gravável do plugin Dynamic Security (#255).
+      - ./configuration/mosquitto/data/:/mosquitto/data/
     depends_on:
       mosquitto-init:
+        condition: service_completed_successfully
+      mosquitto-dynsec-init:
         condition: service_completed_successfully
     networks:
       # O routing do stack deploy entra nesta rede externa para consumir os
@@ -149,6 +153,27 @@ services:
       # O init ajusta o owner da chave do servidor para uid 1883 (#81). A
       # ca.key fica em configuration/mosquitto/private/, fora deste bind.
       - ./configuration/mosquitto/certs/:/mosquitto/certs/
+
+  # One-shot: inicializa o estado do plugin Dynamic Security (#255) com o
+  # usuário administrativo usado pelo control_api. Idempotente: só cria se o
+  # JSON ainda não existe. A senha do admin vem de MQTT_ADMIN_PASSWORD.
+  mosquitto-dynsec-init:
+    image: eclipse-mosquitto:2
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        [ -f /mosquitto/data/dynamic-security.json ] ||
+        printf '%s\n%s\n' "$$MQTT_ADMIN_PASSWORD" "$$MQTT_ADMIN_PASSWORD" |
+        mosquitto_ctrl dynsec init /mosquitto/data/dynamic-security.json
+        "$$MQTT_ADMIN_USER";
+        chown 1883:1883 /mosquitto/data/dynamic-security.json 2>/dev/null || true;
+        chmod 0640 /mosquitto/data/dynamic-security.json
+    environment:
+      - MQTT_ADMIN_USER=${MQTT_ADMIN_USER:-linx-admin}
+      - MQTT_ADMIN_PASSWORD=${MQTT_ADMIN_PASSWORD:?defina em infra/.env (veja .env.example)}
+    volumes:
+      - ./configuration/mosquitto/data/:/mosquitto/data/
 
 networks:
   # Rede compartilhada entre os stacks. Criada por

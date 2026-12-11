@@ -10,9 +10,9 @@ verifica o isolamento por tres camadas:
   (b) broker: credenciais RabbitMQ do app A (tenant_user/derive_tenant_
       password) NAO podem publicar no exchange linx.telemetry.{appB};
       isolamento por namespace via AMQP (regex de permissao do tenant).
-      A variante MQTT (--broker mqtt) NAO isola por tenant no Mosquitto
-      atual (ACL so por papel chirpstack/routing); use-a apenas quando
-      houver usuario MQTT por tenant (marcado como pendencia).
+      A variante MQTT (--broker mqtt) valida a ACL por tenant do plugin
+      Dynamic Security do Mosquitto (#255): o client linx_tenant.{appA}
+      nao publica em application/{appB}/... (Not authorized).
   (c) rotas: GET /api/v1/tenant/{tidA}/applications/{aidB} retorna 404
       (reafirma a validacao de vinculo ja coberta pelos testes unitarios
       do identity_api).
@@ -94,6 +94,15 @@ def derive_tenant_password(app_id: str, secret: str) -> str:
 def tenant_namespace_regex(app_id: str) -> str:
     escaped = re.escape(app_id)
     return rf"^{re.escape(NAMESPACE_PREFIX)}\.{escaped}(\.|$)"
+
+
+# ---------------------------------------------------------------------------
+# Credenciais MQTT por tenant (espelho de linx_shared.core.mqtt).
+# ---------------------------------------------------------------------------
+
+
+def mqtt_tenant_user(app_id: str) -> str:
+    return f"linx_tenant.{app_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -372,27 +381,42 @@ class PahoInjector:
 
 class PahoDeniedProbe:
     """Camada (b) via MQTT: credencial de A publicando no topico de B deve
-    ser recusada (ACL/autenticacao). Usar somente quando o mosquitto tiver
-    usuarios por tenant; senao use RabbitmqBrokerProbe."""
+    ser recusada pela ACL por tenant do Dynamic Security (#255).
 
-    def __init__(self, host: str, port: int) -> None:
+    Usa MQTT v5 para ler o reason code do PUBACK: em v3.1.1 o broker aceita
+    o QoS1 e descarta silenciosamente, mascarando a denegacao."""
+
+    def __init__(self, host: str, port: int, ca_cert: str = "") -> None:
         self._host = host
         self._port = port
+        self._ca_cert = ca_cert
 
     def try_cross_publish(
         self, app_a: str, secret: str, app_b: str
     ) -> tuple[bool, Exception | None]:
         import paho.mqtt.client as mqtt
 
+        outcome: dict[str, object] = {"done": False, "failed": False}
+
+        def on_publish(client, userdata, mid, reason_code, properties):
+            outcome["done"] = True
+            if getattr(reason_code, "is_failure", False):
+                outcome["failed"] = True
+                outcome["reason"] = str(reason_code)
+
         client = mqtt.Client(
-            mqtt.CallbackAPIVersion.VERSION1,
+            mqtt.CallbackAPIVersion.VERSION2,
             client_id=f"iso-probe-{uuid.uuid4().hex[:8]}",
+            protocol=mqtt.MQTTv5,
         )
+        client.on_publish = on_publish
+        if self._ca_cert:
+            client.tls_set(ca_certs=self._ca_cert)
         client.username_pw_set(
-            tenant_user(app_a), derive_tenant_password(app_a, secret)
+            mqtt_tenant_user(app_a), derive_tenant_password(app_a, secret)
         )
         try:
-            client.connect(self._host, self._port, timeout=5)
+            client.connect(self._host, self._port, keepalive=5)
             client.loop_start()
             deadline = time.time() + 5
             while time.time() < deadline and not client.is_connected():
@@ -400,9 +424,21 @@ class PahoDeniedProbe:
             if not client.is_connected():
                 return False, RuntimeError("access refused (conexao recusada)")
             topic = f"application/{app_b}/device/{'DEADBEEF'}/event/up"
-            info = client.publish(topic, "{}", qos=0)
-            info.wait_for_publish(timeout=5)
-            return info.rc == mqtt.MQTT_ERR_SUCCESS, None
+            client.publish(topic, "{}", qos=1)
+            deadline = time.time() + 5
+            while time.time() < deadline and not outcome["done"]:
+                time.sleep(0.05)
+            if not client.is_connected():
+                return False, RuntimeError(
+                    "not authorized (broker encerrou a conexao)"
+                )
+            if outcome["done"] and outcome["failed"]:
+                return False, RuntimeError(
+                    f"not authorized ({outcome.get('reason')})"
+                )
+            if outcome["done"]:
+                return True, None
+            return False, RuntimeError("sem PUBACK do broker (timeout)")
         except Exception as exc:
             return False, exc
         finally:
@@ -542,15 +578,17 @@ def run_e2e(args: argparse.Namespace, log: Callable[[str], None]) -> IsolationRe
     )
 
     if args.broker == "mqtt":
-        log(
-            "AVISO: modo MQTT nao isola por tenant no Mosquitto atual "
-            "(ACL so por papel, sem usuario MQTT por tenant). Camada (b) "
-            "marcada como NAO VERIFICADO; prefira --broker amqp (TODO #68)."
+        probe = PahoDeniedProbe(
+            args.mosquitto_host, args.mosquitto_port, args.mosquitto_ca_cert
+        )
+        leaked, exc = probe.try_cross_publish(
+            contexts[0].app_id,
+            args.mosquitto_secret or args.rabbitmq_secret,
+            contexts[1].app_id,
         )
         report.record(
             "(b) broker/mqtt negando A->B",
-            "NAO VERIFICADO: isolamento MQTT por tenant ainda nao existe "
-            "no broker (use --broker amqp)",
+            check_broker_namespace_denied(exc, leaked),
         )
     else:
         probe = RabbitmqBrokerProbe(
@@ -772,6 +810,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--rabbitmq-secret",
         default="",
         help="segredo do servidor p/ derivar senha de tenant",
+    )
+    parser.add_argument(
+        "--mosquitto-secret",
+        default="",
+        help="segredo p/ derivar senha do tenant MQTT (default: --rabbitmq-secret)",
     )
     parser.add_argument("--provision-timeout", type=float, default=300.0)
     parser.add_argument("--ingest-settle-seconds", type=float, default=10.0)

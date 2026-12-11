@@ -113,6 +113,15 @@ services:
       - NOTIFICATIONS_API_URL=http://notifications_api:8000
       - NOTIFICATIONS_SERVICE_TOKEN=${NOTIFICATIONS_SERVICE_TOKEN:?NOTIFICATIONS_SERVICE_TOKEN must be set}
       - NOTIFICATIONS_TIMEOUT_SECONDS=${NOTIFICATIONS_TIMEOUT_SECONDS:-10}
+      # Isolamento MQTT por tenant (#255). Host vazio desabilita; quando
+      # definido (ex.: mosquitto), exige admin password e tenant secret.
+      - MOSQUITTO_ADMIN_HOST=${MOSQUITTO_ADMIN_HOST:-}
+      - MOSQUITTO_ADMIN_PORT=${MOSQUITTO_ADMIN_PORT:-8883}
+      - MOSQUITTO_ADMIN_USERNAME=${MOSQUITTO_ADMIN_USERNAME:-linx-admin}
+      - MOSQUITTO_ADMIN_PASSWORD=${MOSQUITTO_ADMIN_PASSWORD:-}
+      - MOSQUITTO_ADMIN_USE_TLS=${MOSQUITTO_ADMIN_USE_TLS:-true}
+      - MOSQUITTO_ADMIN_CA_CERT=${MOSQUITTO_ADMIN_CA_CERT:-}
+      - MOSQUITTO_TENANT_SECRET=${MOSQUITTO_TENANT_SECRET:-}
       # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
       # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
       # container falha rápido no startup (fail-closed).

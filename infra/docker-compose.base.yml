@@ -31,6 +31,29 @@ services:
       - ./configuration/mosquitto/certs/ca.crt:/mosquitto/certs/ca.crt:ro
       - ./configuration/mosquitto/certs/server.crt:/mosquitto/certs/server.crt:ro
       - ./configuration/mosquitto/certs/server.key:/mosquitto/certs/server.key:ro
+      # Estado gravável do plugin Dynamic Security (#255).
+      - ./configuration/mosquitto/data/:/mosquitto/data/
+    depends_on:
+      mosquitto-dynsec-init:
+        condition: service_completed_successfully
+
+  mosquitto-dynsec-init:
+    image: eclipse-mosquitto:2
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        [ -f /mosquitto/data/dynamic-security.json ] ||
+        printf '%s\n%s\n' "$$MQTT_ADMIN_PASSWORD" "$$MQTT_ADMIN_PASSWORD" |
+        mosquitto_ctrl dynsec init /mosquitto/data/dynamic-security.json
+        "$$MQTT_ADMIN_USER";
+        chown 1883:1883 /mosquitto/data/dynamic-security.json 2>/dev/null || true;
+        chmod 0640 /mosquitto/data/dynamic-security.json
+    environment:
+      - MQTT_ADMIN_USER=${MQTT_ADMIN_USER:-linx-admin}
+      - MQTT_ADMIN_PASSWORD=${MQTT_ADMIN_PASSWORD:-linx-admin-dev-change-me}
+    volumes:
+      - ./configuration/mosquitto/data/:/mosquitto/data/
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
