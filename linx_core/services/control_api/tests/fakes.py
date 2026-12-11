@@ -57,6 +57,8 @@ class FakeMqttAdminClient:
         self.provisioned.append((app_id, password))
 
     def delete_tenant(self, app_id: str) -> None:
+        if self.error is not None:
+            raise self.error
         self.deleted.append(app_id)
 
 

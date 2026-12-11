@@ -634,6 +634,46 @@ def test_delete_application_removes_mqtt_tenant(mqtt_admin, db_session):
     assert mqtt_admin.deleted == [created["id"]]
 
 
+def test_delete_application_mqtt_failure_is_best_effort(
+    mqtt_admin, db_session
+):
+    tenant_id = _create_tenant()
+    created = client.post(
+        _applications_url(tenant_id), json={"name": "Fazenda"}
+    ).json()
+    mqtt_admin.error = ExternalServiceError(
+        "mosquitto", "delete_tenant", "boom"
+    )
+
+    response = _delete_application(db_session, tenant_id, created["id"])
+
+    assert response.status_code == 204
+    assert mqtt_admin.deleted == []
+    assert (
+        client.get(
+            f"{_applications_url(tenant_id)}/{created['id']}"
+        ).status_code
+        == 404
+    )
+
+
+def test_create_application_without_mqtt_admin_succeeds(chirpstack):
+    from control_api.dependencies import get_mqtt_admin_client
+
+    tenant_id = _create_tenant()
+    original = app.dependency_overrides[get_mqtt_admin_client]
+    app.dependency_overrides[get_mqtt_admin_client] = lambda: None
+    try:
+        response = client.post(
+            _applications_url(tenant_id), json={"name": "Fazenda"}
+        )
+    finally:
+        app.dependency_overrides[get_mqtt_admin_client] = original
+
+    assert response.status_code == 201
+    assert len(chirpstack.applications) == 1
+
+
 def test_delete_application_deprovisions_container_and_network(
     provisioner, db_session
 ):

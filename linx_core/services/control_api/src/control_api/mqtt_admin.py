@@ -37,6 +37,11 @@ def _is_already_exists(error: str) -> bool:
     return "already exists" in normalized or "duplicate" in normalized
 
 
+def _is_not_found(error: str) -> bool:
+    normalized = error.lower()
+    return "not found" in normalized or "does not exist" in normalized
+
+
 class MqttAdminClient:
     """Provisiona clients/roles por tenant no Mosquitto Dynamic Security."""
 
@@ -62,10 +67,17 @@ class MqttAdminClient:
         self._executor = executor
 
     def provision_tenant(self, app_id: str, password: str) -> None:
-        """Cria (ou atualiza) role e client do tenant, com ACLs restritas."""
+        """Cria (ou atualiza) role e client do tenant, com ACLs restritas.
+
+        Convergente/idempotente: remove client e role antes de recriá-los, de
+        modo que rotação de senha e reexecução (inclusive após duplicar ACLs)
+        terminem no mesmo estado desejado.
+        """
         role = mqtt_tenant_role(app_id)
         user = mqtt_tenant_user(app_id)
         commands: list[dict[str, Any]] = [
+            {"command": "deleteClient", "username": user},
+            {"command": "deleteRole", "rolename": role},
             {"command": "createRole", "rolename": role},
             {
                 "command": "addRoleACL",
@@ -84,6 +96,14 @@ class MqttAdminClient:
                 "priority": 1,
             },
             {
+                "command": "addRoleACL",
+                "rolename": role,
+                "acltype": "publishClientReceive",
+                "topic": mqtt_tenant_subscribe_topic(app_id),
+                "allow": True,
+                "priority": 1,
+            },
+            {
                 "command": "createClient",
                 "username": user,
                 "password": password,
@@ -93,7 +113,7 @@ class MqttAdminClient:
         self._execute(commands, operation="provision_tenant")
 
     def delete_tenant(self, app_id: str) -> None:
-        """Remove o client e o role do tenant (idempotente)."""
+        """Remove client e role do tenant; ausência de qualquer um é ok."""
         commands: list[dict[str, Any]] = [
             {
                 "command": "deleteClient",
@@ -119,14 +139,29 @@ class MqttAdminClient:
                 original_error=exc,
             ) from exc
 
+        if len(responses) != len(commands):
+            raise ExternalServiceError(
+                service="mosquitto",
+                operation=operation,
+                message=(
+                    "dynamic-security returned "
+                    f"{len(responses)} responses for {len(commands)} "
+                    "commands"
+                ),
+            )
+
         for command, response in zip(commands, responses):
             error = (response or {}).get("error")
-            if error and not _is_already_exists(str(error)):
-                raise ExternalServiceError(
-                    service="mosquitto",
-                    operation=operation,
-                    message=f"{command.get('command')}: {error}",
-                )
+            if not error:
+                continue
+            error_text = str(error)
+            if _is_already_exists(error_text) or _is_not_found(error_text):
+                continue
+            raise ExternalServiceError(
+                service="mosquitto",
+                operation=operation,
+                message=f"{command.get('command')}: {error}",
+            )
         return responses
 
     def _paho_execute(
@@ -143,15 +178,31 @@ class MqttAdminClient:
 
         responses: dict[str, dict[str, Any]] = {}
         done = threading.Event()
+        connection_error: list[str] = []
         expected = {entry["correlationData"] for entry in payload_commands}
 
+        def _fail(message: str) -> None:
+            connection_error.append(message)
+            done.set()
+
         def on_connect(client, userdata, flags, reason_code, properties):
+            if getattr(reason_code, "is_failure", False):
+                _fail(f"connection rejected: {reason_code}")
+                return
             client.subscribe(RESPONSE_TOPIC, qos=1)
             client.publish(
                 CONTROL_TOPIC,
                 json.dumps({"commands": payload_commands}),
                 qos=1,
             )
+
+        def on_disconnect(client, userdata, flags, reason_code, properties):
+            if done.is_set():
+                return
+            if getattr(reason_code, "is_failure", False):
+                _fail(f"connection lost: {reason_code}")
+            else:
+                _fail("connection closed before dynamic-security response")
 
         def on_message(client, userdata, message):
             try:
@@ -171,16 +222,23 @@ class MqttAdminClient:
         )
         client.username_pw_set(self._username, self._password)
         if self._use_tls:
-            client.tls_set(ca_certs=self._ca_cert)
+            client.tls_set(ca_certs=self._ca_cert or None)
         client.on_connect = on_connect
+        client.on_disconnect = on_disconnect
         client.on_message = on_message
-        client.connect(self._host, self._port, keepalive=int(self._timeout))
+        # connect_async + loop_start evita bloquear no socket e permite
+        # detectar CONNACK recusado (auth/TLS) via on_connect com erro claro.
+        client.connect_async(
+            self._host, self._port, keepalive=int(self._timeout)
+        )
         client.loop_start()
         try:
             if not done.wait(self._timeout):
                 raise TimeoutError(
                     "timeout aguardando resposta do dynamic-security"
                 )
+            if connection_error:
+                raise RuntimeError(connection_error[0])
         finally:
             client.loop_stop()
             client.disconnect()

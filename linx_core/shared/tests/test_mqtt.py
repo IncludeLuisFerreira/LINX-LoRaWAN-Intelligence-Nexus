@@ -5,6 +5,7 @@ from linx_shared.core.mqtt import (
     mqtt_tenant_subscribe_topic,
     mqtt_tenant_user,
 )
+from linx_shared.core.rabbitmq import derive_tenant_password
 
 
 def test_mqtt_tenant_user_prefixes_app_id():
@@ -25,3 +26,10 @@ def test_derive_mqtt_tenant_password_is_deterministic_and_secret_bound():
     assert first == derive_mqtt_tenant_password("app-1", "secret")
     assert first != derive_mqtt_tenant_password("app-1", "other")
     assert first != derive_mqtt_tenant_password("app-2", "secret")
+
+
+def test_derive_mqtt_password_uses_separate_domain_from_rabbitmq():
+    app_id = "app-1"
+    assert derive_mqtt_tenant_password(app_id, "secret") != (
+        derive_tenant_password(app_id, "secret")
+    )

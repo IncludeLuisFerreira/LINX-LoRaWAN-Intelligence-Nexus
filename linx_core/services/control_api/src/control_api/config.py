@@ -102,6 +102,16 @@ class ControleSettings(Settings):
     def _validate_chirpstack_api_token(cls, value: str) -> str:
         return require_secret("CHIRPSTACK_API_TOKEN", value)
 
+    @field_validator("mosquitto_admin_ca_cert", mode="before")
+    @classmethod
+    def _normalize_mosquitto_admin_ca_cert(cls, value: object) -> str | None:
+        # String vazia (default do Compose/env) significa "usar as CAs do
+        # sistema". Normaliza para None para nunca chamar tls_set com "".
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
     @field_validator("app_key_encryption_key", mode="before")
     @classmethod
     def _validate_app_key_encryption_key(cls, value: object) -> str:
@@ -161,10 +171,12 @@ class ControleSettings(Settings):
             self.mosquitto_admin_password = require_secret(
                 "MOSQUITTO_ADMIN_PASSWORD",
                 self.mosquitto_admin_password,
+                min_length=16,
             )
             self.mosquitto_tenant_secret = require_secret(
                 "MOSQUITTO_TENANT_SECRET",
                 self.mosquitto_tenant_secret,
+                min_length=16,
             )
         return self
 

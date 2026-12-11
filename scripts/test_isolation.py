@@ -43,8 +43,9 @@ Pressupostos do modo real (auditar ao rodar contra stack viva):
   - Camada (b) usa AMQP por padrao: o broker RabbitMQ concede ao usuario
     tenant.{appA} apenas configure/write no regex do namespace dele,
     negando o exchange linx.telemetry.{appB} (ACCESS_REFUSED). E o
-    isolamento que existe hoje. O modo MQTT so vale com usuario MQTT por
-    tenant (TODO).
+    isolamento que existe hoje. O modo --broker mqtt usa o client
+    linx_tenant.{appA} e exige --mosquitto-secret (sem fallback para o
+    segredo RabbitMQ).
   - Cada pod do telemetry_consumer esta com APP_ID do respectivo app e o
     TELEMETRY_SERVICE_TOKEN (distinto do SERVICE_TOKEN do identity_api).
   - O routing service MQTT->RabbitMQ esta ativo entre o mosquitto e a fila.
@@ -61,6 +62,7 @@ import hmac
 import json
 import re
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -103,6 +105,19 @@ def tenant_namespace_regex(app_id: str) -> str:
 
 def mqtt_tenant_user(app_id: str) -> str:
     return f"linx_tenant.{app_id}"
+
+
+MQTT_PASSWORD_DOMAIN = "mqtt"
+
+
+def derive_mqtt_tenant_password(app_id: str, secret: str) -> str:
+    # Mesmo dominio de linx_shared.core.mqtt: evita senha identica ao
+    # RabbitMQ para o mesmo app_id/segredo.
+    return derive_tenant_password(f"{MQTT_PASSWORD_DOMAIN}:{app_id}", secret)
+
+
+class BrokerDeniedError(RuntimeError):
+    """Negacao explicita de permissao do broker (PUBACK not-authorized)."""
 
 
 # ---------------------------------------------------------------------------
@@ -170,12 +185,12 @@ def check_broker_namespace_denied(exc: Exception | None, connected: bool) -> str
     broker. Retorna None quando o broker negou corretamente; string de
     falha quando houve vazamento ou quando o teste nao conseguiu provar."""
     if exc is not None:
+        if isinstance(exc, BrokerDeniedError):
+            return None
         msg = str(exc).lower()
         if "access_refused" in msg or "access refused" in msg:
             return None
         if getattr(exc, "reply_code", None) == 403:
-            return None
-        if "not allowed" in msg or "not authorized" in msg:
             return None
         return (
             "NAO VERIFICADO: broker retornou erro que nao e recusa de "
@@ -391,54 +406,72 @@ class PahoDeniedProbe:
         self._port = port
         self._ca_cert = ca_cert
 
+    @staticmethod
+    def _is_not_authorized(reason_code: Any) -> bool:
+        value = getattr(reason_code, "value", None)
+        label = str(reason_code).lower()
+        return value == 135 or "not authorized" in label
+
     def try_cross_publish(
         self, app_a: str, secret: str, app_b: str
     ) -> tuple[bool, Exception | None]:
         import paho.mqtt.client as mqtt
 
-        outcome: dict[str, object] = {"done": False, "failed": False}
+        connected = threading.Event()
+        done = threading.Event()
+        outcome: dict[str, Any] = {}
+
+        def on_connect(client, userdata, flags, reason_code, properties):
+            if getattr(reason_code, "is_failure", False):
+                outcome["connect_error"] = str(reason_code)
+            connected.set()
+
+        def on_disconnect(client, userdata, flags, reason_code, properties):
+            outcome.setdefault("disconnected", str(reason_code))
+            done.set()
 
         def on_publish(client, userdata, mid, reason_code, properties):
-            outcome["done"] = True
-            if getattr(reason_code, "is_failure", False):
-                outcome["failed"] = True
-                outcome["reason"] = str(reason_code)
+            outcome["reason"] = reason_code
+            done.set()
 
         client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2,
             client_id=f"iso-probe-{uuid.uuid4().hex[:8]}",
             protocol=mqtt.MQTTv5,
         )
+        client.on_connect = on_connect
+        client.on_disconnect = on_disconnect
         client.on_publish = on_publish
         if self._ca_cert:
             client.tls_set(ca_certs=self._ca_cert)
         client.username_pw_set(
-            mqtt_tenant_user(app_a), derive_tenant_password(app_a, secret)
+            mqtt_tenant_user(app_a), derive_mqtt_tenant_password(app_a, secret)
         )
         try:
-            client.connect(self._host, self._port, keepalive=5)
+            client.connect_async(self._host, self._port, keepalive=5)
             client.loop_start()
-            deadline = time.time() + 5
-            while time.time() < deadline and not client.is_connected():
-                time.sleep(0.1)
-            if not client.is_connected():
-                return False, RuntimeError("access refused (conexao recusada)")
+            if not connected.wait(5):
+                return False, RuntimeError("sem CONNACK do broker (timeout de conexao)")
+            if "connect_error" in outcome:
+                return False, RuntimeError(
+                    f"CONNACK recusado: {outcome['connect_error']}"
+                )
             topic = f"application/{app_b}/device/{'DEADBEEF'}/event/up"
             client.publish(topic, "{}", qos=1)
-            deadline = time.time() + 5
-            while time.time() < deadline and not outcome["done"]:
-                time.sleep(0.05)
-            if not client.is_connected():
+            if not done.wait(5):
+                return False, RuntimeError("sem PUBACK do broker (timeout)")
+            if "disconnected" in outcome and "reason" not in outcome:
                 return False, RuntimeError(
-                    "not authorized (broker encerrou a conexao)"
+                    "conexao encerrada antes do PUBACK: " f"{outcome['disconnected']}"
                 )
-            if outcome["done"] and outcome["failed"]:
+            reason = outcome.get("reason")
+            if getattr(reason, "is_failure", False):
+                if self._is_not_authorized(reason):
+                    return False, BrokerDeniedError(f"PUBACK not authorized ({reason})")
                 return False, RuntimeError(
-                    f"not authorized ({outcome.get('reason')})"
+                    f"PUBACK com falha nao relacionada a permissao: {reason}"
                 )
-            if outcome["done"]:
-                return True, None
-            return False, RuntimeError("sem PUBACK do broker (timeout)")
+            return True, None
         except Exception as exc:
             return False, exc
         finally:
@@ -564,9 +597,7 @@ def run_e2e(args: argparse.Namespace, log: Callable[[str], None]) -> IsolationRe
     log(f"aguardando {args.ingest_settle_seconds}s para ingestao")
     time.sleep(args.ingest_settle_seconds)
 
-    telemetry_token = (
-        args.telemetry_token or args.service_token_a or args.service_token
-    )
+    telemetry_token = args.telemetry_token or args.service_token_a or args.service_token
     readers = {
         "A": HttpTelemetryReader(args.consumer_a_url, telemetry_token),
         "B": HttpTelemetryReader(args.consumer_b_url, telemetry_token),
@@ -583,7 +614,7 @@ def run_e2e(args: argparse.Namespace, log: Callable[[str], None]) -> IsolationRe
         )
         leaked, exc = probe.try_cross_publish(
             contexts[0].app_id,
-            args.mosquitto_secret or args.rabbitmq_secret,
+            args.mosquitto_secret,
             contexts[1].app_id,
         )
         report.record(
@@ -814,7 +845,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--mosquitto-secret",
         default="",
-        help="segredo p/ derivar senha do tenant MQTT (default: --rabbitmq-secret)",
+        help="segredo p/ derivar senha do tenant MQTT (obrigatorio no --broker mqtt)",
     )
     parser.add_argument("--provision-timeout", type=float, default=300.0)
     parser.add_argument("--ingest-settle-seconds", type=float, default=10.0)
@@ -831,14 +862,14 @@ def main(argv: list[str] | None = None) -> int:
         log("== modo dry-run (sem infra) ==")
         report = run_dry()
     else:
-        missing = [
-            n
-            for n, v in (
-                ("--service-token", args.service_token),
-                ("--rabbitmq-secret", args.rabbitmq_secret),
-            )
-            if not v
-        ]
+        missing = []
+        if not args.service_token:
+            missing.append("--service-token")
+        if args.broker == "mqtt":
+            if not args.mosquitto_secret:
+                missing.append("--mosquitto-secret")
+        elif not args.rabbitmq_secret:
+            missing.append("--rabbitmq-secret")
         if missing:
             log(f"faltam credenciais: {', '.join(missing)} (ou rode --dry-run)")
             return 2

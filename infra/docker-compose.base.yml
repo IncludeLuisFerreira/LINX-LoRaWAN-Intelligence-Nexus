@@ -51,7 +51,7 @@ services:
         chmod 0640 /mosquitto/data/dynamic-security.json
     environment:
       - MQTT_ADMIN_USER=${MQTT_ADMIN_USER:-linx-admin}
-      - MQTT_ADMIN_PASSWORD=${MQTT_ADMIN_PASSWORD:-linx-admin-dev-change-me}
+      - MQTT_ADMIN_PASSWORD=${MQTT_ADMIN_PASSWORD:?defina em infra/.env (veja .env.example)}
     volumes:
       - ./configuration/mosquitto/data/:/mosquitto/data/
 
