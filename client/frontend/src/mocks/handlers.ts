@@ -268,8 +268,10 @@ export const handlers = [
       },
       {
         headers: {
+          // Mock roda em http://localhost: sem `Secure` (o browser
+          // descartaria o cookie). SameSite=Strict espelha o backend em prod.
           'Set-Cookie':
-            'refresh_token=mock-refresh-token; HttpOnly; Path=/; SameSite=Lax',
+            'refresh_token=mock-refresh-token; HttpOnly; Path=/; SameSite=Strict',
         },
       },
     );
