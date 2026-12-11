@@ -5,7 +5,35 @@ const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 
 vi.mock('./api', () => ({ api: { post } }));
 
-import { auth0Configured, buildAuth0LoginUrl, login } from './auth';
+import {
+  auth0Configured,
+  buildAuth0LoginUrl,
+  buildAuth0LogoutUrl,
+  exchangeAuth0Code,
+  login,
+  missingAuth0Config,
+} from './auth';
+
+function makeAccessToken(exp = Math.floor(Date.now() / 1000) + 3600): string {
+  const encode = (value: object) =>
+    btoa(JSON.stringify(value))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+
+  return [
+    encode({ alg: 'none', typ: 'JWT' }),
+    encode({ sub: 'auth0|user', type: 'access', exp }),
+    'signature',
+  ].join('.');
+}
+
+async function storedState(): Promise<string> {
+  await buildAuth0LoginUrl('http://localhost:5173/auth/callback');
+  const state = sessionStorage.getItem('linx.auth0.state');
+  if (!state) throw new Error('state não persistido');
+  return state;
+}
 
 describe('auth service', () => {
   beforeEach(() => {
@@ -33,6 +61,16 @@ describe('auth service', () => {
     expect(auth0Configured()).toBe(true);
     vi.stubEnv('VITE_AUTH0_DOMAIN', '');
     expect(auth0Configured()).toBe(false);
+  });
+
+  it('requires audience and reports every missing variable', () => {
+    vi.stubEnv('VITE_AUTH0_AUDIENCE', '');
+    expect(missingAuth0Config()).toEqual(['VITE_AUTH0_AUDIENCE']);
+    vi.stubEnv('VITE_AUTH0_DOMAIN', '');
+    expect(missingAuth0Config()).toEqual([
+      'VITE_AUTH0_DOMAIN',
+      'VITE_AUTH0_AUDIENCE',
+    ]);
   });
 
   it('builds Auth0 authorize URL with PKCE and stores transient state', async () => {
@@ -66,5 +104,98 @@ describe('auth service', () => {
       await buildAuth0LoginUrl('http://localhost:5173/auth/callback', true),
     );
     expect(url.searchParams.get('screen_hint')).toBe('signup');
+  });
+
+  it('reutiliza a mesma promise em chamadas concorrentes (StrictMode)', async () => {
+    const first = buildAuth0LoginUrl('http://localhost:5173/auth/callback');
+    const second = buildAuth0LoginUrl('http://localhost:5173/auth/callback');
+
+    await expect(first).resolves.toBe(await second);
+  });
+
+  it('fails to build the URL when audience is missing', async () => {
+    vi.stubEnv('VITE_AUTH0_AUDIENCE', '');
+    await expect(
+      buildAuth0LoginUrl('http://localhost:5173/auth/callback'),
+    ).rejects.toThrow(/VITE_AUTH0_AUDIENCE/);
+  });
+
+  it('exchanges the code with state/nonce/code_verifier and returns a JWT', async () => {
+    const state = await storedState();
+    const verifier = sessionStorage.getItem('linx.auth0.verifier');
+    const nonce = sessionStorage.getItem('linx.auth0.nonce');
+    const token = makeAccessToken();
+    post.mockResolvedValue({ data: { access_token: token } });
+
+    await expect(
+      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+    ).resolves.toEqual({ access_token: token });
+
+    expect(post).toHaveBeenCalledWith(
+      '/auth/auth0/exchange',
+      {
+        code: 'code-123',
+        code_verifier: verifier,
+        nonce,
+        redirect_uri: 'http://localhost:5173/auth/callback',
+      },
+      { timeout: 15_000 },
+    );
+    expect(sessionStorage.getItem('linx.auth0.state')).toBeNull();
+  });
+
+  it('rejects a state that does not match the stored transient', async () => {
+    await storedState();
+
+    await expect(
+      exchangeAuth0Code(
+        'code-123',
+        'wrong-state',
+        'http://localhost:5173/auth/callback',
+      ),
+    ).rejects.toThrow('Estado de login inválido ou expirado.');
+    expect(post).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('linx.auth0.state')).toBeNull();
+  });
+
+  it('rejects an opaque (non-JWT) access token', async () => {
+    const state = await storedState();
+    post.mockResolvedValue({ data: { access_token: 'opaque-token' } });
+
+    await expect(
+      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+    ).rejects.toThrow('Resposta de autenticação inválida.');
+  });
+
+  it('rejects a missing access token', async () => {
+    const state = await storedState();
+    post.mockResolvedValue({ data: {} });
+
+    await expect(
+      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+    ).rejects.toThrow('Resposta de autenticação inválida.');
+  });
+
+  it('propagates token endpoint failures', async () => {
+    const state = await storedState();
+    post.mockRejectedValue(new Error('network down'));
+
+    await expect(
+      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+    ).rejects.toThrow('network down');
+    expect(sessionStorage.getItem('linx.auth0.state')).toBeNull();
+  });
+
+  it('builds the Auth0 logout URL with client_id and returnTo', () => {
+    const url = new URL(
+      buildAuth0LogoutUrl('http://localhost:5173/login') as string,
+    );
+
+    expect(url.origin).toBe('https://tenant.example.auth0.com');
+    expect(url.pathname).toBe('/v2/logout');
+    expect(url.searchParams.get('client_id')).toBe('client-id');
+    expect(url.searchParams.get('returnTo')).toBe(
+      'http://localhost:5173/login',
+    );
   });
 });

@@ -1,52 +1,50 @@
 import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
 import {
-  auth0Configured,
+  auth0ConfigError,
   buildAuth0LoginUrl,
+  clearLoginRedirect,
+  createFakeAccessToken,
+  fakeAuthEnabled,
   getAuthErrorFromUrl,
+  markLoginRedirect,
+  shouldStartLoginRedirect,
 } from '../services/auth';
 
 /**
- * Entrada de autenticação: redireciona para a Hosted UI do Auth0 (PKCE).
- * Throttle de 60s em sessionStorage evita loop quando o callback falha.
- * Se o storage estiver indisponível, falha fechado (sem redirect automático).
+ * Entrada de autenticação do client: redireciona para a Hosted UI do Auth0
+ * (Authorization Code + PKCE). O throttle em sessionStorage evita loop quando
+ * o callback falha; se o storage estiver indisponível, falha fechado.
+ *
+ * `VITE_AUTH_FAKE=true` + `VITE_ENABLE_MOCKS=true` permite a demo offline sem
+ * um tenant Auth0 real: cria um token sintético só em memória e entra direto.
  */
-const REDIRECT_THROTTLE_MS = 60_000;
-const LAST_REDIRECT_KEY = 'linx.login-redirect-at';
-
-function shouldRedirect(): boolean {
-  try {
-    const last = Number(sessionStorage.getItem(LAST_REDIRECT_KEY) ?? 0);
-    return Date.now() - last > REDIRECT_THROTTLE_MS;
-  } catch {
-    return false;
-  }
-}
-
-function markRedirect(): void {
-  try {
-    sessionStorage.setItem(LAST_REDIRECT_KEY, String(Date.now()));
-  } catch {
-    // storage indisponível: sem redirect automático
-  }
-}
-
 export default function Login() {
+  const navigate = useNavigate();
+  const { loginWithToken } = useAuth();
+  const fake = fakeAuthEnabled();
   const callbackUrl = `${window.location.origin}/auth/callback`;
   const authError = getAuthErrorFromUrl();
-  const configured = auth0Configured();
-  const [allowed] = useState(shouldRedirect);
+  const configError = auth0ConfigError();
+  const configured = configError === null;
+  const [allowed] = useState(() => fake || shouldStartLoginRedirect());
   const [loginUrl, setLoginUrl] = useState<string | null>(null);
-  const [buildError, setBuildError] = useState<string | null>(
-    configured
-      ? null
-      : 'Auth0 não configurado (defina VITE_AUTH0_DOMAIN e VITE_AUTH0_CLIENT_ID).',
-  );
+  const [buildError, setBuildError] = useState<string | null>(configError);
   const started = useRef(false);
   const blocked =
-    !allowed || authError !== null || !configured || buildError !== null;
+    !fake &&
+    (!allowed || authError !== null || !configured || buildError !== null);
 
   useEffect(() => {
-    if (!configured) return;
+    if (!fake) return;
+    loginWithToken(createFakeAccessToken());
+    clearLoginRedirect();
+    navigate('/tenants', { replace: true });
+  }, [fake, loginWithToken, navigate]);
+
+  useEffect(() => {
+    if (fake || !configured) return;
     let active = true;
     void buildAuth0LoginUrl(callbackUrl, false)
       .then((url) => {
@@ -62,12 +60,12 @@ export default function Login() {
     return () => {
       active = false;
     };
-  }, [callbackUrl, configured]);
+  }, [callbackUrl, configured, fake]);
 
   useEffect(() => {
     if (blocked || started.current || !loginUrl) return;
     started.current = true;
-    markRedirect();
+    markLoginRedirect();
     window.location.replace(loginUrl);
   }, [blocked, loginUrl]);
 
@@ -77,7 +75,7 @@ export default function Login() {
     e.preventDefault();
     try {
       const url = await buildAuth0LoginUrl(callbackUrl, true);
-      markRedirect();
+      markLoginRedirect();
       window.location.assign(url);
     } catch (err) {
       setBuildError(
@@ -121,7 +119,7 @@ export default function Login() {
           </span>
         )}
 
-        {configured && (
+        {configured && !fake && (
           <p className="text-center text-sm text-slate-400">
             Não tem conta?{' '}
             <a

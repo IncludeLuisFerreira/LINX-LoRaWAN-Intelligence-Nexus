@@ -31,6 +31,14 @@ spec:
             # apontado para o identity_api apenas para não usar localhost.
             - name: WS_BACKEND_URL
               value: http://identity-api.linx.svc.cluster.local:8000
+            # Origem do Auth0 liberada na CSP connect-src (#370). O valor vem
+            # do configmap compartilhado; vazio usa o default da imagem.
+            - name: AUTH0_DOMAIN
+              valueFrom:
+                configMapKeyRef:
+                  name: linx-config
+                  key: AUTH0_DOMAIN
+                  optional: true
           resources:
             requests:
               cpu: 10m

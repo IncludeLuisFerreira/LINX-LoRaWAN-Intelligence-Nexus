@@ -6,9 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
 import { clearAccessToken, getAccessToken } from '../services/api';
 
-const authService = vi.hoisted(() => ({ login: vi.fn() }));
+const authService = vi.hoisted(() => ({
+  login: vi.fn(),
+  buildAuth0LogoutUrl: vi.fn(() => null),
+  clearLoginRedirect: vi.fn(),
+}));
 
-vi.mock('../services/auth', () => ({ login: authService.login }));
+vi.mock('../services/auth', () => authService);
 
 function wrapper({ children }: { children: ReactNode }) {
   return (
@@ -40,6 +44,9 @@ function makeAccessToken(): string {
 describe('AuthContext', () => {
   beforeEach(() => {
     authService.login.mockReset();
+    authService.buildAuth0LogoutUrl.mockReset();
+    authService.buildAuth0LogoutUrl.mockReturnValue(null);
+    authService.clearLoginRedirect.mockReset();
     clearAccessToken();
   });
 
@@ -117,5 +124,26 @@ describe('AuthContext', () => {
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.userId).toBeNull();
     expect(getAccessToken()).toBeNull();
+    expect(authService.clearLoginRedirect).toHaveBeenCalled();
+  });
+
+  it('signOut limpa a sessão e cai no login quando Auth0 não está configurado', async () => {
+    authService.login.mockResolvedValue({ access_token: makeAccessToken() });
+    authService.buildAuth0LogoutUrl.mockReturnValue(null);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await result.current.login('user@example.com', 'secret');
+    });
+
+    act(() => {
+      result.current.signOut();
+    });
+
+    expect(result.current.accessToken).toBeNull();
+    expect(getAccessToken()).toBeNull();
+    expect(authService.buildAuth0LogoutUrl).toHaveBeenCalledWith(
+      'http://localhost:3000/login',
+    );
   });
 });

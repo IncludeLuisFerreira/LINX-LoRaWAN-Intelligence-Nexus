@@ -57,6 +57,22 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
+      - name: Avisar configuração Auth0 ausente
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          VITE_AUTH0_DOMAIN: ${{ vars.VITE_AUTH0_DOMAIN }}
+          VITE_AUTH0_CLIENT_ID: ${{ vars.VITE_AUTH0_CLIENT_ID }}
+          VITE_AUTH0_AUDIENCE: ${{ vars.VITE_AUTH0_AUDIENCE }}
+        run: |
+          missing=()
+          for name in VITE_AUTH0_DOMAIN VITE_AUTH0_CLIENT_ID VITE_AUTH0_AUDIENCE; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::warning::Repository variables ${missing[*]} não configuradas; a imagem publicada sobe com 'Auth0 não configurado'."
+          fi
+
       - name: Build e push
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -68,6 +84,13 @@ jobs:
           build-args: |
             VITE_API_URL=/api/v1
             VITE_ENABLE_MOCKS=false
+            VITE_AUTH0_DOMAIN=${{ vars.VITE_AUTH0_DOMAIN }}
+            VITE_AUTH0_CLIENT_ID=${{ vars.VITE_AUTH0_CLIENT_ID }}
+            VITE_AUTH0_AUDIENCE=${{ vars.VITE_AUTH0_AUDIENCE }}
+            VITE_AUTH0_SCOPE=${{ vars.VITE_AUTH0_SCOPE || 'openid profile email' }}
+            VITE_AUTH_FAKE=false
+            REQUIRE_AUTH0_CONFIG=false
+            AUTH0_CSP_DOMAIN=${{ vars.AUTH0_DOMAIN || '*.auth0.com' }}
           labels: |
             org.opencontainers.image.title=linx-frontend
             org.opencontainers.image.source=https://github.com/${{ github.repository }}

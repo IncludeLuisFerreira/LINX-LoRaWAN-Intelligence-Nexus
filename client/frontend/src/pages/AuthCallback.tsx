@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { getErrorMessage } from '../services/api';
-import { exchangeAuth0Code } from '../services/auth';
+import { clearLoginRedirect, exchangeAuth0Code } from '../services/auth';
 import { tenantService } from '../services/tenant';
 
 async function resolvePostLoginDestination(): Promise<string> {
@@ -50,6 +50,9 @@ export default function AuthCallback() {
     exchangeAuth0Code(code, state, redirectTo)
       .then(async (session) => {
         loginWithToken(session.access_token);
+        // Um login bem-sucedido libera o próximo redirect automático: sem
+        // isso, um novo login logo após o logout cairia no throttle.
+        clearLoginRedirect();
         navigate(await resolvePostLoginDestination(), { replace: true });
       })
       .catch((err) => {

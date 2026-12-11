@@ -50,6 +50,47 @@ paths:
         '429':
           description: Muitas tentativas de login
 
+  /auth/auth0/exchange:
+    post:
+      summary: Trocar authorization code do Auth0 por access token da plataforma
+      operationId: exchangeAuth0Code
+      description: >
+        Recebe o `code`/`code_verifier` produzidos pela SPA (Authorization Code
+        + PKCE), troca o code no Auth0 server-side, valida o `id_token`
+        (assinatura, issuer, audience e nonce) e devolve o access JWT emitido
+        pela plataforma. O `id_token` do Auth0 nunca é usado como bearer da API.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Auth0ExchangeRequest'
+      responses:
+        '200':
+          description: Autenticado com sucesso
+          headers:
+            Set-Cookie:
+              description: >
+                Define o refresh_token com HttpOnly (e Secure/SameSite conforme
+                o ambiente).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: redirect_uri fora das origens permitidas
+        '401':
+          description: Code, id_token, access token ou nonce inválidos
+        '422':
+          description: Dados inválidos
+        '429':
+          description: Muitas tentativas de login
+        '503':
+          description: Auth0 não configurado no backend
+
   /auth/ws-ticket:
     post:
       summary: Emitir ticket de WebSocket
@@ -474,6 +515,30 @@ components:
         expires_in:
           type: integer
           description: Tempo de vida do access token em segundos.
+
+    Auth0ExchangeRequest:
+      type: object
+      required:
+        - code
+        - code_verifier
+        - nonce
+        - redirect_uri
+      properties:
+        code:
+          type: string
+          description: Authorization code devolvido pelo Auth0.
+        code_verifier:
+          type: string
+          minLength: 43
+          maxLength: 128
+          description: PKCE code_verifier gerado pela SPA.
+        nonce:
+          type: string
+          description: Nonce enviado no /authorize e validado contra o id_token.
+        redirect_uri:
+          type: string
+          format: uri
+          description: Deve ser {origem permitida}/auth/callback.
 
     WsTicketRequest:
       type: object

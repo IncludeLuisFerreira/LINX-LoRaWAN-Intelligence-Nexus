@@ -8,7 +8,12 @@ import {
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { login as loginRequest, type LoginResponse } from '../services/auth';
+import {
+  buildAuth0LogoutUrl,
+  clearLoginRedirect,
+  login as loginRequest,
+  type LoginResponse,
+} from '../services/auth';
 import {
   clearAccessToken,
   setAccessToken,
@@ -27,6 +32,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<LoginResponse>;
   loginWithToken: (accessToken: string) => void;
   logout: () => void;
+  /** Limpa a sessão local e encerra a sessão SSO do Auth0. */
+  signOut: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -54,7 +61,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     clearAccessToken();
     setToken(null);
+    // Sem limpar o throttle, um novo login logo após o logout ficaria
+    // bloqueado no redirect automático por até 60s.
+    clearLoginRedirect();
   }, []);
+
+  const signOut = useCallback(() => {
+    logout();
+    const returnTo = `${window.location.origin}/login`;
+    const url = buildAuth0LogoutUrl(returnTo);
+    if (url) {
+      window.location.assign(url);
+      return;
+    }
+    navigate('/login', { replace: true });
+  }, [logout, navigate]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -91,8 +112,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       loginWithToken,
       logout,
+      signOut,
     }),
-    [accessToken, permissions, identity, login, loginWithToken, logout],
+    [
+      accessToken,
+      permissions,
+      identity,
+      login,
+      loginWithToken,
+      logout,
+      signOut,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

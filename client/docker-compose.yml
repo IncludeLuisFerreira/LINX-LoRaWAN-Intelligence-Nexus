@@ -43,6 +43,13 @@ services:
       args:
         VITE_API_URL: /api/v1
         VITE_ENABLE_MOCKS: ${VITE_ENABLE_MOCKS:-false}
+        # Auth0 inlineado no build (issue #370). Configure no .env do client.
+        VITE_AUTH0_DOMAIN: ${VITE_AUTH0_DOMAIN:-}
+        VITE_AUTH0_CLIENT_ID: ${VITE_AUTH0_CLIENT_ID:-}
+        VITE_AUTH0_AUDIENCE: ${VITE_AUTH0_AUDIENCE:-}
+        VITE_AUTH0_SCOPE: ${VITE_AUTH0_SCOPE:-openid profile email}
+        VITE_AUTH_FAKE: ${VITE_AUTH_FAKE:-false}
+        REQUIRE_AUTH0_CONFIG: ${REQUIRE_AUTH0_CONFIG:-false}
     restart: unless-stopped
     environment:
       # Destino do proxy /api do nginx do dashboard (backend do plano de controle).
@@ -50,6 +57,8 @@ services:
       # Destino do proxy /ws/ do nginx (WebSocket de telemetria). O browser
       # envia ?ticket=; o nginx não injeta token de serviço.
       - WS_BACKEND_URL=${WS_BACKEND_URL:-http://telemetry_consumer:8000}
+      # Origem liberada na CSP connect-src para o Auth0.
+      - AUTH0_DOMAIN=${AUTH0_DOMAIN:-*.auth0.com}
     # Sem publicação direta: o dashboard só é alcançado pela borda TLS.
     expose:
       - "80"

@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -10,10 +10,26 @@ COPY . .
 ARG VITE_API_URL=/api/v1
 # Mocks (MSW) são opt-in: desligados por padrão para não vazar dados fake no deploy.
 ARG VITE_ENABLE_MOCKS=false
+# Auth0 (issue #370). Vite inlineia em build time; a imagem publicada precisa
+# receber estes ARG por ambiente (compose/workflow). Sem eles o login aborta
+# com "Auth0 não configurado" em vez de gerar token opaco.
+ARG VITE_AUTH0_DOMAIN=
+ARG VITE_AUTH0_CLIENT_ID=
+ARG VITE_AUTH0_AUDIENCE=
+ARG VITE_AUTH0_SCOPE=openid profile email
+ARG VITE_AUTH_FAKE=false
+# Em publish/release use true: falha o build se o bundle sair sem Auth0.
+ARG REQUIRE_AUTH0_CONFIG=false
 ENV VITE_API_URL=$VITE_API_URL
 ENV VITE_ENABLE_MOCKS=$VITE_ENABLE_MOCKS
+ENV VITE_AUTH0_DOMAIN=$VITE_AUTH0_DOMAIN
+ENV VITE_AUTH0_CLIENT_ID=$VITE_AUTH0_CLIENT_ID
+ENV VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
+ENV VITE_AUTH0_SCOPE=$VITE_AUTH0_SCOPE
+ENV VITE_AUTH_FAKE=$VITE_AUTH_FAKE
+ENV REQUIRE_AUTH0_CONFIG=$REQUIRE_AUTH0_CONFIG
 
-RUN npm run build
+RUN npm run build && sh scripts/check-auth0-bundle.sh dist
 
 FROM nginx:alpine
 
@@ -27,6 +43,11 @@ ENV BACKEND_URL=http://127.0.0.1:8000
 
 # Destino do proxy /ws/ (WebSocket de telemetria).
 ENV WS_BACKEND_URL=http://127.0.0.1:8000
+
+# Origem do Auth0 liberada na CSP (connect-src). O default cobre qualquer
+# tenant Auth0; sobrescreva com o domínio exato (ou custom domain) do ambiente.
+ARG AUTH0_CSP_DOMAIN=*.auth0.com
+ENV AUTH0_DOMAIN=$AUTH0_CSP_DOMAIN
 
 EXPOSE 80
 
