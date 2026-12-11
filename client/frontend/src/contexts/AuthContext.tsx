@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -54,8 +55,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isInitializing, setIsInitializing] = useState(
     () => !isPublicAuthRoute(),
   );
+  // Logout do backend é best-effort e pode estar em voo; um login novo espera
+  // por ele para não apagar o cookie de refresh recém-emitido.
+  const pendingLogoutRef = useRef<Promise<void> | null>(null);
 
   const login = useCallback(async (email: string, password: string) => {
+    const pendingLogout = pendingLogoutRef.current;
+    if (pendingLogout) await pendingLogout;
+
     const session = await loginRequest(email, password);
 
     // Um login novo invalida qualquer refresh antigo em voo (evita que a
@@ -79,9 +86,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearAccessToken();
     invalidateRefresh();
     setToken(null);
-    void logoutRequest().catch(() => {
-      // Sem backend disponível o estado local já está limpo.
-    });
+
+    const pending = logoutRequest()
+      .catch(() => {
+        // Sem backend disponível o estado local já está limpo.
+      })
+      .finally(() => {
+        if (pendingLogoutRef.current === pending) {
+          pendingLogoutRef.current = null;
+        }
+      });
+    pendingLogoutRef.current = pending;
   }, []);
 
   useEffect(() => {

@@ -173,6 +173,41 @@ describe('AuthContext', () => {
     expect(getAccessToken()).toBeNull();
   });
 
+  it('aguarda o logout pendente antes de um novo login', async () => {
+    let resolveLogout!: () => void;
+    authService.logout.mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveLogout = resolve;
+      }),
+    );
+    const token = makeAccessToken();
+    authService.login.mockResolvedValue({ access_token: token });
+    const { result } = await renderAuth();
+
+    act(() => {
+      result.current.logout();
+    });
+
+    let loginPromise!: Promise<unknown>;
+    act(() => {
+      loginPromise = result.current.login('user@example.com', 'secret');
+    });
+    await Promise.resolve();
+
+    // O login só pode ir ao backend depois que o logout antigo terminar;
+    // caso contrário o POST /auth/logout apagaria o cookie recém-emitido.
+    expect(authService.login).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveLogout();
+      await loginPromise;
+    });
+
+    expect(authService.login).toHaveBeenCalledTimes(1);
+    expect(result.current.accessToken).toBe(token);
+    expect(getAccessToken()).toBe(token);
+  });
+
   it('restaura a sessão via refresh na montagem', async () => {
     const token = makeAccessToken();
     apiService.refreshAccessToken.mockResolvedValue(token);

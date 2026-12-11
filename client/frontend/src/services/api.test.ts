@@ -448,6 +448,43 @@ describe('api 401 refresh', () => {
     expect(resourceCalls).toBe(2);
     expect(unauthorized).not.toHaveBeenCalled();
   });
+
+  it('não derruba o login novo quando o refresh antigo é abortado pelo login', async () => {
+    let refreshCalls = 0;
+    let startRefresh!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => {
+      startRefresh = resolve;
+    });
+
+    installAdapter((config) => {
+      if (config.url === '/auth/refresh') {
+        refreshCalls += 1;
+        startRefresh();
+        return new Promise<AxiosResponse>((_, reject) => {
+          const cancel = () =>
+            reject(new AxiosError('canceled', 'ERR_CANCELED', config));
+          if (config.signal?.aborted) {
+            cancel();
+            return;
+          }
+          config.signal?.addEventListener('abort', cancel, { once: true });
+        });
+      }
+      throw requestError(config, 401);
+    });
+
+    const request = api.get('/protected');
+    await refreshStarted;
+
+    // Login aplica um token novo enquanto o refresh da sessão antiga está em
+    // voo; o abort resultante não pode ser tratado como sessão expirada.
+    setAccessToken('login-token');
+
+    await expect(request).rejects.toBeTruthy();
+    expect(refreshCalls).toBe(1);
+    expect(getAccessToken()).toBe('login-token');
+    expect(unauthorized).not.toHaveBeenCalled();
+  });
 });
 
 describe('refresh session generation', () => {

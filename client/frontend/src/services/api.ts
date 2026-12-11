@@ -41,6 +41,17 @@ type RetryableRequestConfig = InternalAxiosRequestConfig & {
   _retry?: boolean;
 };
 
+/** Abort/cancelamento não é falha de sessão: pode ser login/logout/timeout. */
+function isAbortError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { code?: unknown; name?: unknown };
+  return (
+    candidate.code === 'ERR_CANCELED' ||
+    candidate.name === 'CanceledError' ||
+    candidate.name === 'AbortError'
+  );
+}
+
 function isRetryableError(error: AxiosError): boolean {
   const config = error.config as RetryableRequestConfig | undefined;
   if (!config) return false;
@@ -332,15 +343,27 @@ api.interceptors.response.use(
       }
 
       config._retry = true;
+      const refreshGeneration = sessionGeneration;
       try {
         const token = await refreshAccessToken();
         config.headers.Authorization = `Bearer ${token}`;
         return api.request(config);
       } catch (refreshError) {
+        // Login/logout invalidou o refresh em voo: a geração mudou (o abort é
+        // consequência, não sintoma de sessão morta). Nunca derrubar a sessão
+        // nova por causa da resposta atrasada da sessão antiga.
+        if (
+          refreshGeneration !== sessionGeneration ||
+          isAbortError(refreshError)
+        ) {
+          return Promise.reject(refreshError);
+        }
+
         const status = (refreshError as AxiosError).response?.status;
         if (status !== 401) {
-          // Falha de rede/timeout/5xx: não deixa `isAuthenticated=true` com um
-          // token sem validade conhecida e evita storm de refreshes.
+          // Falha de rede/timeout/5xx na mesma sessão: não deixa
+          // `isAuthenticated=true` com um token sem validade conhecida e evita
+          // storm de refreshes.
           refreshCooldownUntil = Date.now() + REFRESH_COOLDOWN_MS;
           handleSessionExpired();
         }
