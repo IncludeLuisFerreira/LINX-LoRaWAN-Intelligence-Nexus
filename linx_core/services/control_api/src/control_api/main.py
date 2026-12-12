@@ -42,6 +42,7 @@ from control_api.routes.jobs import router as jobs_router
 from control_api.routes.membership import router as membership_router
 from control_api.routes.rules import router as rules_router
 from control_api.routes.tenant import router as tenant_router
+from control_api.routes.webhooks import router as webhooks_router
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +196,7 @@ def create_app() -> FastAPI:
     application.include_router(membership_router)
     application.include_router(internal_credentials_router)
     application.include_router(external_router)
+    application.include_router(webhooks_router)
 
     return application
 
