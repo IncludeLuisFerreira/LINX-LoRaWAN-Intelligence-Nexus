@@ -139,6 +139,22 @@ def main() -> int:
         )
         expect_pass(root, "YAML flow map com false")
 
+        write(
+            root,
+            ".env",
+            'FOO="a#b" VITE_ENABLE_MOCKS=true\n',
+        )
+        expect_fail(root, "'#' dentro de aspas não esconde a variável")
+        write(root, ".env", "VITE_ENABLE_MOCKS=false\n")
+
+        write(root, "deploy/config.yaml", '"VITE_ENABLE_MOCKS": true\n')
+        expect_fail(root, "chave YAML citada com true")
+        write(root, "deploy/config.yaml", "VITE_ENABLE_MOCKS: false\n")
+
+        write(root, ".env", "FOO-VITE_ENABLE_MOCKS=true\n")
+        expect_pass(root, "sufixo ligado por hífen não casa")
+        write(root, ".env", "VITE_ENABLE_MOCKS=false\n")
+
     print("OK: guarda de mocks rejeita as fixtures negativas.")
     return 0
 

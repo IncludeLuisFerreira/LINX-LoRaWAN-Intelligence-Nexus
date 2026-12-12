@@ -35,13 +35,41 @@ FILE_PATTERNS = (
     re.compile(r".*\.ya?ml$"),
 )
 TRUTHY = re.compile(
-    # Fronteira à esquerda evita casar prefixos como NON_VITE_ENABLE_MOCKS.
-    r"(?<![A-Za-z0-9_])VITE_ENABLE_MOCKS\s*[:=]\s*[\"']?"
+    # Fronteira à esquerda evita casar prefixos como NON_VITE_ENABLE_MOCKS e
+    # sufixos ligados por hífen como FOO-VITE_ENABLE_MOCKS.
+    r"(?<![A-Za-z0-9_-])[\"']?VITE_ENABLE_MOCKS[\"']?\s*[:=]\s*[\"']?"
     # Separadores aceitos após o valor cobrem `--build-arg ...=true .`,
     # comentários e YAML flow map (`{VITE_ENABLE_MOCKS: true, x: y}`).
     r"(true|1|yes)[\"']?(?=$|[\s#,\];}])",
     re.IGNORECASE,
 )
+
+
+def strip_comment(line: str) -> str:
+    """Remove comentário inline preservando ``#`` dentro de aspas.
+
+    Só corta em ``#`` fora de aspas simples/duplas, tratando escapes como
+    ``\\"``/``\\'``. Assim ``FOO="a#b" VITE_ENABLE_MOCKS=true`` é mantido.
+    """
+    quote = ""
+    escaped = False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if quote and char == "\\":
+            escaped = True
+            continue
+        if quote:
+            if char == quote:
+                quote = ""
+            continue
+        if char in ("'", '"'):
+            quote = char
+            continue
+        if char == "#":
+            return line[:index]
+    return line
 
 
 def is_candidate(path: Path) -> bool:
@@ -64,9 +92,9 @@ def scan(root: Path) -> list[str]:
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
-            # Descarta comentário inline antes do match: `foo: bar # ... true`
-            # não deve disparar a guarda. Linhas inteiras comentadas já saíram.
-            content = stripped.split("#", 1)[0]
+            # Descarta comentário inline antes do match (quote-aware):
+            # `foo: bar # ... true` não dispara, mas `#` em aspas é mantido.
+            content = strip_comment(stripped)
             if TRUTHY.search(content):
                 findings.append(f"{path.relative_to(root)}:{number}: {stripped}")
     return findings
