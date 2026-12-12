@@ -319,6 +319,7 @@ def test_rate_limit_storage_uri_is_hidden_from_repr(monkeypatch):
 def test_startup_rejects_memory_rate_limit_in_production(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SITE_URL", "https://app.example.com")
     monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "memory://")
 
     with pytest.raises(ValidationError, match="RATE_LIMIT_STORAGE_URI"):
