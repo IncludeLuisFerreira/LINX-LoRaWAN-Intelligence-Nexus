@@ -39,11 +39,29 @@ alertas disparados (base da tela da #87 e do fluxo UC08).
   `tenant`, `application`) e a migration já está aplicada em ambientes; o texto
   da issue usa `alerts` apenas como nome descritivo. Renomear quebraria o
   contrato existente sem ganho.
-- Implementar `GET /api/v1/alerts` (consumido pela #87). É outra entrega; fica
-  registrado como pendência no relatório/PR, não nesta task.
 - Alterar o fluxo de notificação, idempotência do `ReportViolation` ou o
   contrato gRPC.
 - Tocar em arquivos de outras issues presentes no working tree.
+
+## Adendo — endpoint REST de alertas (issue #395)
+
+A tela #87 consome `GET /api/v1/alerts` e o endpoint não existia. Por decisão
+do humano, a entrega entra na mesma PR da #93.
+
+- Rota `routes/alerts.py`: `GET /api/v1/alerts?skip=&limit=&since=`, com
+  `limit` entre 1 e 200 (default 100) e ordenação
+  `triggered_at DESC, id DESC` (desempate estável para paginação).
+- Escopo: token de serviço e admin global veem todos; usuário não-admin vê
+  apenas alertas de tenants em que possui vínculo (`TenantUser`), com 403
+  quando não possui nenhum vínculo. Mesma semântica de `GET /api/v1/tenant`.
+- `since` é inclusivo (`triggered_at >= since`) para o polling não perder
+  eventos do mesmo timestamp; `since` sem timezone é rejeitado com 422.
+- Resposta: lista de `AlertResponse` (`id`, `rule_id`, `dev_eui`,
+  `triggered_at`, `message`), compatível com `alertService` do frontend (aceita
+  `id` e o legado `alert_id`).
+- Testes: `tests/test_alerts.py` cobre ordenação, paginação, `since` inclusivo,
+  timezone obrigatório e escopo por tenant (200/403).
+
 
 ## Abordagens consideradas
 

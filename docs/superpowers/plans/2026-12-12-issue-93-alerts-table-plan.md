@@ -159,14 +159,31 @@ Apresentar ao humano:
 1. `git status --short` e `git diff --stat` do worktree.
 2. Lista de arquivos alterados (somente os desta task).
 3. Resultados reais dos testes/migration/lint.
-4. Pendência fora de escopo: `GET /api/v1/alerts` inexistente no backend.
-5. Proposta de commit (somente com autorização):
+4. Proposta de commit (somente com autorização):
    `fix(control-api): adiciona default de id no model Alert (#93)`
    com `git add` explícito de cada arquivo.
 
 Aguardar "pode commitar" antes de qualquer `git commit`, `git push` ou `gh pr
 create`. PR, quando autorizada: base `develop`, head `feat/93-alerts-table`,
 corpo referenciando #93 e #336 e comprovando os critérios de aceite.
+
+## Task 8 — Endpoint REST de alertas (issue #395)
+
+Entregue na mesma PR por decisão do humano.
+
+1. `routes/alerts.py`: `GET /api/v1/alerts?skip=&limit=&since=`, ordenado por
+   `triggered_at DESC, id DESC`; token de serviço/admin global veem tudo;
+   não-admin filtra por `TenantUser` e recebe 403 sem vínculo.
+2. `AlertResponse` em `schemas.py`; router registrado em `main.py`.
+3. `tests/test_alerts.py`: ordenação, paginação, `since` inclusivo, timezone e
+   escopo por tenant.
+
+## Task 9 — Formatação da migration 0002
+
+`black` em `migrations/versions/0002_create_alert_table.py` (arquivo que
+`task lint-check` acusava; CI não cobre `migrations/`). Apenas quebra de linha
+do `sa.Column("notified", ...)`.
+
 
 ## Critérios de conclusão
 
