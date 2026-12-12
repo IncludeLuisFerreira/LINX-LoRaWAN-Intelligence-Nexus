@@ -12,3 +12,7 @@ os.environ.setdefault(
     "postgresql://tenant:tenantpass@localhost:55442/telemetry",
 )
 os.environ.setdefault("EXT_REDIS_URL", "redis://localhost:55439/7")
+os.environ.setdefault(
+    "WEBHOOK_DB_URL",
+    "postgresql+psycopg://linx:ci-db-pass@localhost:55440/linx",
+)

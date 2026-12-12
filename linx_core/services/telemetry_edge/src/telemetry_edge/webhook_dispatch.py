@@ -1,0 +1,321 @@
+"""Despacho assíncrono de eventos para endpoints de webhook (H2, #367).
+
+O fan-out (slice G) publica cada evento em um canal SSE e em uma lista Redis
+por aplicação. Este módulo consome essas listas com um worker dedicado:
+
+1. descobre as apps com fila pendente via ``SCAN``;
+2. retira eventos com ``LPOP`` (uma vez por evento);
+3. consulta no Postgres principal os endpoints habilitados da app;
+4. aplica o filtro ``events`` e delega a entrega assinada ao H1.
+
+A falha de um endpoint/evento é isolada: o worker registra e segue para o
+próximo. Nenhuma exceção de entrega chega ao consumidor central nem ao SSE.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Protocol
+
+from linx_shared.models.webhook_delivery import WebhookDelivery
+from linx_shared.models.webhook_endpoint import WebhookEndpoint
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from telemetry_edge.webhook_delivery import (
+    DeliveryRecord,
+    WebhookDeliveryService,
+    endpoint_accepts,
+)
+
+logger = logging.getLogger(__name__)
+
+WEBHOOK_QUEUE_PREFIX = "linx.telemetry.webhooks"
+EVENT_NAMESPACE = uuid.UUID("1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7081")
+
+
+def event_identity(app_id: str, event: dict[str, Any]) -> uuid.UUID:
+    """Id idempotente do evento, preferindo o ``envelope_id`` da origem."""
+    raw = event.get("envelope_id") or event.get("event_id")
+    if raw:
+        try:
+            return uuid.UUID(str(raw))
+        except (TypeError, ValueError):
+            logger.warning("envelope_id inválido descartado: %r", raw)
+    basis = "|".join(
+        [
+            app_id,
+            str(event.get("dev_eui", "")),
+            str(event.get("timestamp", "")),
+            str(event.get("event_type", "")),
+        ]
+    )
+    return uuid.uuid5(EVENT_NAMESPACE, basis)
+
+
+def app_id_from_queue(queue_key: str) -> str:
+    prefix = f"{WEBHOOK_QUEUE_PREFIX}."
+    if not queue_key.startswith(prefix):
+        raise ValueError(f"fila de webhook inválida: {queue_key!r}")
+    return queue_key.removeprefix(prefix)
+
+
+class EndpointRepository(Protocol):
+    """Consulta de endpoints ativos no Postgres principal."""
+
+    async def list_enabled(
+        self, application_id: uuid.UUID
+    ) -> list[WebhookEndpoint]:
+        """Retorna endpoints habilitados da aplicação."""
+
+
+class WebhookDispatcher:
+    """Seleciona endpoints de uma app e dispara as entregas do evento."""
+
+    def __init__(
+        self,
+        endpoints: EndpointRepository,
+        delivery: WebhookDeliveryService,
+    ) -> None:
+        self._endpoints = endpoints
+        self._delivery = delivery
+
+    async def dispatch(
+        self,
+        app_id: str,
+        event: dict[str, Any],
+    ) -> int:
+        """Entrega o evento aos endpoints elegíveis; retorna quantos tentou."""
+        try:
+            application_id = uuid.UUID(str(app_id))
+        except (TypeError, ValueError):
+            logger.warning(
+                "app_id inválido no fan-out de webhooks: %r", app_id
+            )
+            return 0
+
+        event_type = str(event.get("event_type") or "").strip()
+        if not event_type:
+            logger.warning(
+                "evento sem event_type descartado app_id=%s", app_id
+            )
+            return 0
+
+        event_id = event_identity(str(application_id), event)
+        endpoints = await self._endpoints.list_enabled(application_id)
+        delivered = 0
+        for endpoint in endpoints:
+            # Defesa em profundidade: o repositório já filtra por app, mas um
+            # endpoint de outra app nunca pode receber o evento.
+            if endpoint.application_id != application_id:
+                logger.warning(
+                    "endpoint de outra aplicação ignorado webhook_id=%s",
+                    endpoint.id,
+                )
+                continue
+            if not endpoint_accepts(endpoint, event_type):
+                continue
+            try:
+                await self._delivery.deliver(
+                    endpoint,
+                    event_id,
+                    event_type,
+                    event,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.error(
+                    "falha isolada ao entregar webhook webhook_id=%s "
+                    "event_id=%s erro=%s",
+                    endpoint.id,
+                    event_id,
+                    exc,
+                )
+                continue
+            delivered += 1
+        return delivered
+
+
+class WebhookWorker:
+    """Loop consumidor das listas Redis de webhook do fan-out."""
+
+    def __init__(
+        self,
+        fanout: Any,
+        dispatcher: WebhookDispatcher,
+        *,
+        batch_size: int = 50,
+        poll_interval: float = 1.0,
+    ) -> None:
+        self._fanout = fanout
+        self._dispatcher = dispatcher
+        self._batch_size = max(batch_size, 1)
+        self._poll_interval = max(poll_interval, 0.05)
+
+    async def run_once(self) -> int:
+        """Drena até ``batch_size`` eventos de cada fila pendente."""
+        processed = 0
+        async for queue_key in self._fanout.client.scan_iter(
+            match=f"{WEBHOOK_QUEUE_PREFIX}.*",
+            count=100,
+        ):
+            try:
+                app_id = app_id_from_queue(queue_key)
+            except ValueError as exc:
+                logger.warning("%s", exc)
+                continue
+            for _ in range(self._batch_size):
+                event = await self._fanout.dequeue_webhook(app_id)
+                if event is None:
+                    break
+                try:
+                    await self._dispatcher.dispatch(app_id, event)
+                except Exception as exc:  # noqa: BLE001
+                    logger.error(
+                        "falha ao despachar evento de webhook app_id=%s "
+                        "erro=%s",
+                        app_id,
+                        exc,
+                    )
+                    continue
+                processed += 1
+        return processed
+
+    async def run(self, stop_event: asyncio.Event | None = None) -> None:
+        """Loop contínuo com backoff de polling e isolamento de falhas."""
+        stop = stop_event or asyncio.Event()
+        while not stop.is_set():
+            try:
+                processed = await self.run_once()
+            except Exception as exc:  # noqa: BLE001
+                logger.error("worker de webhooks falhou: %s", exc)
+                processed = 0
+            if processed == 0:
+                try:
+                    await asyncio.wait_for(
+                        stop.wait(),
+                        timeout=self._poll_interval,
+                    )
+                except asyncio.TimeoutError:
+                    continue
+
+
+def _to_record(orm: WebhookDelivery) -> DeliveryRecord:
+    return DeliveryRecord(
+        id=orm.id,
+        webhook_id=orm.webhook_id,
+        application_id=orm.application_id,
+        event_id=orm.event_id,
+        event_type=orm.event_type,
+        status=orm.status,
+        attempts=orm.attempts,
+        last_status_code=orm.last_status_code,
+        last_error=orm.last_error,
+        next_attempt_at=orm.next_attempt_at,
+        completed_at=orm.completed_at,
+        created_at=orm.created_at,
+    )
+
+
+class SqlAlchemyWebhookRepository:
+    """Endpoints e entregas no Postgres principal do identity_api."""
+
+    def __init__(self, database_url: str) -> None:
+        if not (database_url or "").strip():
+            raise ValueError("WEBHOOK_DB_URL é obrigatório")
+        self._database_url = database_url
+        self._engine: AsyncEngine | None = None
+        self._sessions: async_sessionmaker | None = None
+
+    async def connect(self) -> None:
+        if self._engine is None:
+            self._engine = create_async_engine(
+                self._database_url,
+                pool_pre_ping=True,
+            )
+            self._sessions = async_sessionmaker(
+                self._engine,
+                expire_on_commit=False,
+            )
+
+    async def close(self) -> None:
+        if self._engine is not None:
+            await self._engine.dispose()
+            self._engine = None
+            self._sessions = None
+
+    def _require_sessions(self) -> async_sessionmaker:
+        if self._sessions is None:
+            raise RuntimeError(
+                "SqlAlchemyWebhookRepository.connect() não foi chamado"
+            )
+        return self._sessions
+
+    async def list_enabled(
+        self, application_id: uuid.UUID
+    ) -> list[WebhookEndpoint]:
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            result = await session.scalars(
+                select(WebhookEndpoint).where(
+                    WebhookEndpoint.application_id == application_id,
+                    WebhookEndpoint.enabled.is_(True),
+                )
+            )
+            return list(result.all())
+
+    async def find(
+        self, webhook_id: uuid.UUID, event_id: uuid.UUID
+    ) -> DeliveryRecord | None:
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            row = await session.scalar(
+                select(WebhookDelivery)
+                .where(
+                    WebhookDelivery.webhook_id == webhook_id,
+                    WebhookDelivery.event_id == event_id,
+                )
+                .order_by(WebhookDelivery.created_at.desc())
+                .limit(1)
+            )
+            return _to_record(row) if row is not None else None
+
+    async def save(self, record: DeliveryRecord) -> DeliveryRecord:
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            if record.id is None:
+                row = WebhookDelivery(
+                    webhook_id=record.webhook_id,
+                    application_id=record.application_id,
+                    event_id=record.event_id,
+                    event_type=record.event_type,
+                    status=record.status,
+                    attempts=record.attempts,
+                    last_status_code=record.last_status_code,
+                    last_error=record.last_error,
+                    next_attempt_at=record.next_attempt_at,
+                    created_at=record.created_at or datetime.now(timezone.utc),
+                    completed_at=record.completed_at,
+                )
+                session.add(row)
+            else:
+                row = await session.get(WebhookDelivery, record.id)
+                if row is None:
+                    raise LookupError(
+                        f"webhook_delivery {record.id} não encontrada"
+                    )
+                row.status = record.status
+                row.attempts = record.attempts
+                row.last_status_code = record.last_status_code
+                row.last_error = record.last_error
+                row.next_attempt_at = record.next_attempt_at
+                row.completed_at = record.completed_at
+            await session.commit()
+            await session.refresh(row)
+            return _to_record(row)

@@ -52,6 +52,16 @@ class Settings(SharedSettings):
     store_max_size: int = 10
 
     ext_redis_url: str = "redis://localhost:6379/0"
+    # Webhooks (H1/H2): config/entregas vivem no Postgres principal do
+    # identity_api, não no TimescaleDB do store de telemetria.
+    webhook_db_url: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices("WEBHOOK_DB_URL", "webhook_db_url"),
+    )
+    webhook_http_timeout_seconds: float = 10.0
+    webhook_worker_poll_seconds: float = 1.0
+    webhook_worker_batch_size: int = 50
     http_host: str = "0.0.0.0"
     http_port: int = 8000
 
@@ -66,6 +76,11 @@ class Settings(SharedSettings):
     @classmethod
     def _validate_store_url(cls, value: str) -> str:
         return require_connection_string("TELEMETRY_STORE_URL", value)
+
+    @field_validator("webhook_db_url")
+    @classmethod
+    def _validate_webhook_db_url(cls, value: str) -> str:
+        return require_connection_string("WEBHOOK_DB_URL", value)
 
     @property
     def exchange_list(self) -> list[str]:
