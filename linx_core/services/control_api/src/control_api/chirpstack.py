@@ -1,8 +1,8 @@
 """Cliente gRPC do ChirpStack usado pelo control_api.
 
-O control_api concentra tenants, device profiles, devices e applications. O
-identity_api mantém uma cópia menor para o fluxo Cognito; a consolidação
-completa fica para as próximas fases do #334.
+O control_api concentra tenants, device profiles, devices e applications.
+O identity_api não fala mais com o ChirpStack; o signup Cognito provisiona
+o tenant pela rota interna do control_api.
 """
 
 import grpc

@@ -18,6 +18,8 @@ PLACEHOLDER_SECRETS = frozenset(
         "password",
         "secret",
         "todo",
+        "linx-admin-dev-change-me",
+        "mosquitto-tenant-dev-change-me",
     }
 )
 
@@ -88,6 +90,9 @@ class Settings(BaseSettings):
     # não usa banco, então a base não impõe o validador.
     database_url: str = ""
     db_connect_timeout: int = 2
+    # Limite de espera por locks do Postgres. Evita que um advisory lock
+    # retido por um provisionamento lento bloqueie o request indefinidamente.
+    db_lock_timeout_ms: int = 5000
     service_token: str = ""
     # Credencial da chamada gRPC do identity_api ao docker_provisioner,
     # separada do `TENANT_SERVICE_TOKEN` injetado nos containers dos tenants.

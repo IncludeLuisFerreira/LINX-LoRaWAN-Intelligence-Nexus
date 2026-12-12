@@ -37,6 +37,30 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def _validate_service_token(x_service_token: str | None) -> None:
+    expected = (settings.service_token or "").strip()
+    if x_service_token is None:
+        raise _unauthorized()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Service token is not configured",
+        )
+    if not secrets.compare_digest(
+        x_service_token.encode("utf-8"), expected.encode("utf-8")
+    ):
+        raise _unauthorized()
+
+
+def require_service_token(
+    x_service_token: str | None = Header(
+        default=None, alias=SERVICE_TOKEN_HEADER
+    ),
+) -> None:
+    """Aceita apenas o token de serviço interno, nunca um JWT de usuário."""
+    _validate_service_token(x_service_token)
+
+
 def require_access_token(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> dict[str, Any]:
@@ -70,20 +94,8 @@ def get_current_principal(
         except InvalidAccessToken as exc:
             raise _unauthorized() from exc
 
-    expected = (settings.service_token or "").strip()
-    if x_service_token is not None:
-        if not expected:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Service token is not configured",
-            )
-        if not secrets.compare_digest(
-            x_service_token.encode("utf-8"), expected.encode("utf-8")
-        ):
-            raise _unauthorized()
-        return None
-
-    raise _unauthorized()
+    _validate_service_token(x_service_token)
+    return None
 
 
 def require_admin(

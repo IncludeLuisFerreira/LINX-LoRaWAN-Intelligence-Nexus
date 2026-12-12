@@ -1,9 +1,7 @@
 from fastapi.testclient import TestClient
-from linx_shared.core.config import settings
 from linx_shared.db.base import get_db
 from sqlalchemy.exc import SQLAlchemyError
 
-from identity_api import dependencies as deps_module
 from identity_api.config import settings as identity_settings
 from identity_api.main import app, create_app
 
@@ -85,30 +83,3 @@ def test_swagger_disabled_in_production(monkeypatch):
     assert production_client.get("/docs").status_code == 404
     assert production_client.get("/redoc").status_code == 404
     assert production_client.get("/openapi.json").status_code == 404
-
-
-def test_lifespan_closes_cached_chirpstack_client(monkeypatch):
-    deps_module._build_chirpstack_client.cache_clear()
-    closed: list[bool] = []
-    monkeypatch.setattr(
-        settings, "service_token", "test-service-token-0123456789abcdef"
-    )
-
-    class _FakeClient:
-        def __init__(self, *args, **kwargs) -> None:
-            return None
-
-        def close(self) -> None:
-            closed.append(True)
-
-    monkeypatch.setattr(deps_module, "ChirpStackClient", _FakeClient)
-    try:
-        deps_module.get_chirpstack_client()
-
-        with TestClient(app):
-            pass
-
-        assert closed == [True]
-        assert deps_module._build_chirpstack_client.cache_info().currsize == 0
-    finally:
-        deps_module._build_chirpstack_client.cache_clear()

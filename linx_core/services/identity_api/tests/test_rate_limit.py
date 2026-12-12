@@ -18,6 +18,8 @@ from identity_api.rate_limit import IdentityRateLimitMiddleware
 client = TestClient(app)
 REFRESH_URL = "/api/v1/auth/refresh"
 USER_URL = "/api/v1/user"
+# O /refresh exige o header anti-CSRF (#297); aqui só exercitamos o limiter.
+REFRESH_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
 
 
 class _OkSession:
@@ -70,14 +72,14 @@ def test_trusted_proxy_uses_rightmost_untrusted_forwarded_ip():
 
 def test_global_limit_bucket_is_shared_across_routes(rate_limiter_enabled):
     for _ in range(99):
-        response = client.post(REFRESH_URL)
+        response = client.post(REFRESH_URL, headers=REFRESH_HEADERS)
         assert response.status_code == 401
 
     # Uma rota diferente consome o mesmo bucket global.
     response = client.get(USER_URL)
     assert response.status_code == 401
 
-    response = client.post(REFRESH_URL)
+    response = client.post(REFRESH_URL, headers=REFRESH_HEADERS)
     assert response.status_code == 429
 
 
@@ -93,10 +95,10 @@ def test_limiter_configures_short_redis_timeouts():
 
 def test_global_limit_returns_429_after_100_requests(rate_limiter_enabled):
     for _ in range(100):
-        response = client.post(REFRESH_URL)
+        response = client.post(REFRESH_URL, headers=REFRESH_HEADERS)
         assert response.status_code == 401
 
-    response = client.post(REFRESH_URL)
+    response = client.post(REFRESH_URL, headers=REFRESH_HEADERS)
 
     assert response.status_code == 429
     assert response.headers["Retry-After"].isdigit()

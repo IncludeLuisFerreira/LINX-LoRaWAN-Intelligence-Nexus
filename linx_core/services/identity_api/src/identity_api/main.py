@@ -15,7 +15,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
-from identity_api.dependencies import close_chirpstack_client
 from identity_api.rate_limit import IdentityRateLimitMiddleware, limiter
 from identity_api.redis_client import close_redis
 from identity_api.routes.auth import router as auth_router
@@ -37,11 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        # Fecha os dois clients mesmo se o primeiro falhar no shutdown.
-        try:
-            close_chirpstack_client()
-        finally:
-            close_redis()
+        close_redis()
 
 
 def create_app() -> FastAPI:
@@ -76,7 +71,12 @@ def create_app() -> FastAPI:
             allow_origins=identity_settings.allowed_origins_list,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", "Accept"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "X-Requested-With",
+            ],
         )
 
     admin = [Depends(require_admin)]
