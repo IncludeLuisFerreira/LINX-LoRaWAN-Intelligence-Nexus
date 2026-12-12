@@ -1,19 +1,20 @@
 from linx_shared.core.config import Settings
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 
 
 class DockerProvisionerSettings(Settings):
     """Configuração do serviço de provisionamento Docker.
 
-    `tenant_service_token` é injetado no container do tenant;
-    `provisioner_service_token` autentica o gRPC. Ambos são validados por
-    `ensure_service_token()` no startup, incluindo o guard que rejeita valores
-    iguais e igualdade com o `SERVICE_TOKEN` do plano de controle.
+    `app_service_token_pepper` deriva a credencial interna de cada aplicação
+    (`APP_SERVICE_TOKEN`); `provisioner_service_token` autentica o gRPC.
+    Ambos são validados por `ensure_service_token()` no startup, incluindo o
+    guard que rejeita valores iguais e igualdade com o `SERVICE_TOKEN` do
+    plano de controle.
     """
 
     grpc_host: str = "0.0.0.0"
     grpc_port: int = 50052
-    tenant_service_token: str = ""
+    app_service_token_pepper: str = Field(default="", repr=False)
 
     provision_image: str = "linx-tenant-app:latest"
     provision_port_min: int = 8100
