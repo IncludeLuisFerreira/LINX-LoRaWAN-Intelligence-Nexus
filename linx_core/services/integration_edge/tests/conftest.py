@@ -8,3 +8,17 @@ os.environ.setdefault(
     "EDGE_SERVICE_TOKEN", "test-edge-service-token-0123456789abcdef"
 )
 os.environ.setdefault("AUDIT_WORKER_ENABLED", "false")
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def redis_client():
+    """Redis isolado dos testes (DB 5) sempre limpo antes/depois."""
+    from integration_edge.redis_client import get_redis
+
+    client = get_redis()
+    client.flushdb()
+    yield client
+    client.flushdb()
+
