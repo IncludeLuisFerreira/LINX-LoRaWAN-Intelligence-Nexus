@@ -20,9 +20,12 @@ import {
   subscribeAccessToken,
 } from './api';
 
-// O token vive no módulo api.ts; sem este reset ele vazaria entre os casos.
+// O token e o cooldown anti-storm vivem no módulo api.ts; sem este reset
+// vazariam entre os casos. `setAccessToken(null)` também zera
+// `refreshCooldownUntil`, então o estado de um teste não muda a ordem dos
+// demais (ex.: testes de cooldown dependiam de `clearAccessToken` antes).
 afterEach(() => {
-  clearAccessToken();
+  setAccessToken(null);
 });
 
 function axiosErrorWithData(

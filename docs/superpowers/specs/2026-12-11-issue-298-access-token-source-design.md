@@ -11,8 +11,9 @@ autenticado.
 ## Decisão
 
 - `client/frontend/src/services/api.ts` é a dona única do token em memória.
-- `setAccessToken` e `clearAccessToken` são as únicas mutações e notificam os
-  assinantes.
+- `setAccessToken` e `clearAccessToken` são as únicas mutações **públicas** e
+  notificam os assinantes. A mutação do refresh é feita por
+  `applyRefreshedToken`, interno ao fluxo de renovação (descrito abaixo).
 - `setAccessToken` incrementa a geração da sessão, invalida qualquer refresh em
   voo e zera o cooldown anti-storm (`refreshCooldownUntil`).
 - `clearAccessToken` tem corpo próprio (não delega para

@@ -214,6 +214,19 @@ def test_startup_rejects_unknown_environment(monkeypatch):
         IdentitySettings(_env_file=None)
 
 
+def test_startup_warns_on_insecure_site_url_in_production(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("SITE_URL", "http://app.example.com")
+    monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "redis://localhost:6379/0")
+
+    with pytest.warns(UserWarning, match="Secure"):
+        settings = IdentitySettings(_env_file=None)
+
+    assert settings.environment == "production"
+    assert settings.cookie_secure is False
+
+
 def test_startup_accepts_control_api_url(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("CONTROL_API_URL", " https://control.internal/ ")
@@ -255,6 +268,7 @@ def test_startup_accepts_rediss_rate_limit_in_production(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "rediss://redis:6379/0")
+    monkeypatch.setenv("SITE_URL", "https://app.example.com")
 
     settings = IdentitySettings(_env_file=None)
 
@@ -315,6 +329,7 @@ def test_startup_accepts_redis_rate_limit_in_production(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("RATE_LIMIT_STORAGE_URI", "redis://redis:6379/0")
+    monkeypatch.setenv("SITE_URL", "https://app.example.com")
 
     settings = IdentitySettings(_env_file=None)
 

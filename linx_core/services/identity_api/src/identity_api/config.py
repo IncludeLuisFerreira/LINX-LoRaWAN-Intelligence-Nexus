@@ -1,4 +1,5 @@
 import re
+import warnings
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -315,6 +316,22 @@ class IdentitySettings(Settings):
             raise ValueError(
                 "RATE_LIMIT_STORAGE_URI must use Redis (redis:// or "
                 "rediss://) in production."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _warn_cookie_not_secure_in_production(
+        self,
+    ) -> "IdentitySettings":
+        # SITE_URL http em produção emite cookie de refresh sem `Secure`.
+        # Não é erro (ambientes de teste podem usar http), mas precisa ser
+        # visível no startup para não passar silenciosamente.
+        if self.environment == "production" and not self.cookie_secure:
+            warnings.warn(
+                "SITE_URL is not https in production; the refresh cookie "
+                "will be issued without the Secure flag.",
+                UserWarning,
+                stacklevel=2,
             )
         return self
 

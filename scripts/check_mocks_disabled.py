@@ -35,7 +35,11 @@ FILE_PATTERNS = (
     re.compile(r".*\.ya?ml$"),
 )
 TRUTHY = re.compile(
-    r"VITE_ENABLE_MOCKS\s*[:=]\s*[\"']?(true|1|yes)[\"']?(?=$|[\s#])",
+    # Fronteira à esquerda evita casar prefixos como NON_VITE_ENABLE_MOCKS.
+    r"(?<![A-Za-z0-9_])VITE_ENABLE_MOCKS\s*[:=]\s*[\"']?"
+    # Separadores aceitos após o valor cobrem `--build-arg ...=true .`,
+    # comentários e YAML flow map (`{VITE_ENABLE_MOCKS: true, x: y}`).
+    r"(true|1|yes)[\"']?(?=$|[\s#,\];}])",
     re.IGNORECASE,
 )
 
@@ -60,7 +64,10 @@ def scan(root: Path) -> list[str]:
             stripped = line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
-            if TRUTHY.search(stripped):
+            # Descarta comentário inline antes do match: `foo: bar # ... true`
+            # não deve disparar a guarda. Linhas inteiras comentadas já saíram.
+            content = stripped.split("#", 1)[0]
+            if TRUTHY.search(content):
                 findings.append(f"{path.relative_to(root)}:{number}: {stripped}")
     return findings
 

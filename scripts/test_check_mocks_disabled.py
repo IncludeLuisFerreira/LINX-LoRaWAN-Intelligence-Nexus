@@ -114,6 +114,31 @@ def main() -> int:
         write(root, "deploy/config.yaml", "VITE_ENABLE_MOCKS: false\n")
         expect_pass(root, "YAML com VITE_ENABLE_MOCKS: false")
 
+        write(
+            root,
+            "client/.env.production",
+            "FOO: bar # VITE_ENABLE_MOCKS: true\n",
+        )
+        expect_pass(root, "comentário inline com valor truthy")
+        write(root, "client/.env.production", "VITE_ENABLE_MOCKS=false\n")
+
+        write(root, ".env", "NON_VITE_ENABLE_MOCKS=true\n")
+        expect_pass(root, "prefixo NON_VITE_ENABLE_MOCKS não casa")
+        write(root, ".env", "VITE_ENABLE_MOCKS=false\n")
+
+        write(
+            root,
+            "deploy/config.yaml",
+            "{VITE_ENABLE_MOCKS: true, outro: x}\n",
+        )
+        expect_fail(root, "YAML flow map com true")
+        write(
+            root,
+            "deploy/config.yaml",
+            "{VITE_ENABLE_MOCKS: false, outro: x}\n",
+        )
+        expect_pass(root, "YAML flow map com false")
+
     print("OK: guarda de mocks rejeita as fixtures negativas.")
     return 0
 
