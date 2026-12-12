@@ -95,9 +95,14 @@ class Rule(Base):
 class Alert(Base):
     __tablename__ = "alert"
 
+    # ``id`` é a chave de idempotência do ``ReportViolation`` (gRPC): a
+    # ingestão sempre informa ``id=violation_id`` para deduplicar retries. O
+    # ``default`` existe apenas como conveniência para inserções sem id
+    # explícito (ex.: testes); a produção não pode depender dele.
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
+        default=uuid.uuid4,
     )
     rule_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

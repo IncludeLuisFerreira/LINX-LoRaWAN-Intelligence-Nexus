@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
-import { reconnectDelayMs, useTelemetrySocket } from './useTelemetrySocket';
+import {
+  reconnectDelayMs,
+  SOCKET_STABLE_CONNECTION_MS,
+  useTelemetrySocket,
+} from './useTelemetrySocket';
 import { fetchWsTicket, type TelemetryItem } from '../services/telemetry';
 
 vi.mock('../services/telemetry', async (importOriginal) => {
@@ -268,13 +272,33 @@ describe('useTelemetrySocket reconnect', () => {
     });
   }
 
-  it('computes exponential backoff capped at 30s', () => {
+  it('uses the 1s/2s/4s/8s/30s sequence and caps at 30s', () => {
     expect(reconnectDelayMs(0)).toBe(1000);
     expect(reconnectDelayMs(1)).toBe(2000);
     expect(reconnectDelayMs(2)).toBe(4000);
     expect(reconnectDelayMs(3)).toBe(8000);
+    expect(reconnectDelayMs(4)).toBe(30000);
     expect(reconnectDelayMs(5)).toBe(30000);
     expect(reconnectDelayMs(10)).toBe(30000);
+  });
+
+  it('reconnects following the 1s/2s/4s/8s/30s sequence', async () => {
+    vi.useFakeTimers();
+    await openFirstSocket();
+
+    const delays = [1000, 2000, 4000, 8000, 30000];
+    for (const [index, delay] of delays.entries()) {
+      act(() => FakeWebSocket.instances[index].onclose?.());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+      });
+      expect(FakeWebSocket.instances).toHaveLength(index + 1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(FakeWebSocket.instances).toHaveLength(index + 2);
+    }
   });
 
   it('reconnects after 1s when the socket closes', async () => {
@@ -321,7 +345,7 @@ describe('useTelemetrySocket reconnect', () => {
     expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
-  it('resets the backoff after a successful open', async () => {
+  it('resets the backoff after the connection stays stable', async () => {
     vi.useFakeTimers();
     await openFirstSocket();
 
@@ -329,13 +353,44 @@ describe('useTelemetrySocket reconnect', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
     act(() => FakeWebSocket.instances[1].onopen?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SOCKET_STABLE_CONNECTION_MS);
+    });
 
     act(() => FakeWebSocket.instances[1].onclose?.());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
 
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it('keeps the backoff when the connection drops before becoming stable', async () => {
+    vi.useFakeTimers();
+    await openFirstSocket();
+
+    act(() => FakeWebSocket.instances[0].onclose?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    // Abre e cai antes de SOCKET_STABLE_CONNECTION_MS: o próximo delay é 2s,
+    // não 1s.
+    act(() => FakeWebSocket.instances[1].onopen?.());
+    act(() => FakeWebSocket.instances[1].onclose?.());
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1999);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
