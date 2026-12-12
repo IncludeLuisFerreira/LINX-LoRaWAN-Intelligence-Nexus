@@ -52,8 +52,16 @@ def build_entry(
         "request_id": getattr(request.state, "request_id", None),
     }
     if credential is not None:
-        entry["credential_id"] = str(credential.get("credential_id")) if credential.get("credential_id") else None
-        entry["application_id"] = str(credential.get("application_id")) if credential.get("application_id") else None
+        entry["credential_id"] = (
+            str(credential.get("credential_id"))
+            if credential.get("credential_id")
+            else None
+        )
+        entry["application_id"] = (
+            str(credential.get("application_id"))
+            if credential.get("application_id")
+            else None
+        )
     else:
         entry["credential_id"] = None
         entry["application_id"] = None
@@ -96,9 +104,7 @@ class AuditQueue:
             from integration_edge.clients import get_http_client
 
             client = get_http_client()
-        url = (
-            f"{settings.control_api_url.rstrip('/')}{REQUEST_LOGS_PATH}"
-        )
+        url = f"{settings.control_api_url.rstrip('/')}{REQUEST_LOGS_PATH}"
         try:
             response = await client.post(
                 url,

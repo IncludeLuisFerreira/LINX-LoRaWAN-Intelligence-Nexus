@@ -29,9 +29,7 @@ def _item(dev_eui: str = "aabbcc") -> TelemetryItem:
 
 @pytest.fixture
 async def fanout():
-    client = redis_asyncio.Redis.from_url(
-        REDIS_URL, decode_responses=True
-    )
+    client = redis_asyncio.Redis.from_url(REDIS_URL, decode_responses=True)
     await client.flushdb()
     instance = Fanout(REDIS_URL, client=client)
     try:

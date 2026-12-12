@@ -30,4 +30,3 @@ def _clear_audit_queue():
     audit_queue.clear()
     yield
     audit_queue.clear()
-

@@ -7,10 +7,14 @@ aparece na query string.
 """
 
 from fastapi.testclient import TestClient
+from helpers import (
+    APP_A,
+    FakeResponse,
+    FakeUpstreamClient,
+    new_key_and_credential,
+)
 
 from integration_edge.main import app
-
-from helpers import APP_A, FakeResponse, FakeUpstreamClient, new_key_and_credential
 
 SSE_HEADERS = {"content-type": "text/event-stream; charset=utf-8"}
 TICKET = "eyJhbGciOiJIUzI1NiJ9.ephemeral.signature"
@@ -123,7 +127,9 @@ def test_stream_accepts_ticket_without_authorization(redis_client):
 
 def test_stream_ticket_flow_drops_spoofed_edge_headers(redis_client):
     fake = FakeUpstreamClient(
-        FakeResponse(status_code=200, headers=SSE_HEADERS, chunks=[b": ping\n\n"])
+        FakeResponse(
+            status_code=200, headers=SSE_HEADERS, chunks=[b": ping\n\n"]
+        )
     )
     app.state.http_client = fake
     try:
@@ -146,7 +152,9 @@ def test_stream_ticket_flow_drops_spoofed_edge_headers(redis_client):
 def test_stream_bearer_still_uses_edge_auth(redis_client):
     key, cred = new_key_and_credential(redis_client, scopes=["telemetry:read"])
     fake = FakeUpstreamClient(
-        FakeResponse(status_code=200, headers=SSE_HEADERS, chunks=[b": ping\n\n"])
+        FakeResponse(
+            status_code=200, headers=SSE_HEADERS, chunks=[b": ping\n\n"]
+        )
     )
     app.state.http_client = fake
     try:
@@ -191,7 +199,7 @@ def test_api_key_never_accepted_in_query_string(redis_client):
     finally:
         app.state.http_client = None
 
-    # Nem o stream aceita a chave na query; sem ticket, a auth do edge é exigida.
+    # Sem ticket a auth do edge é exigida (chave na query não vale).
     assert response.status_code == 401
     assert fake.requests == []
 

@@ -249,8 +249,6 @@ async def require_stream_access(
     return await _authenticate(request, app_id, ticket=ticket)
 
 
-async def require_read_access(
-    request: Request, app_id: str
-) -> Principal:
+async def require_read_access(request: Request, app_id: str) -> Principal:
     """Dependency do histórico e da emissão de ticket (sem ticket)."""
     return await _authenticate(request, app_id, ticket=None)

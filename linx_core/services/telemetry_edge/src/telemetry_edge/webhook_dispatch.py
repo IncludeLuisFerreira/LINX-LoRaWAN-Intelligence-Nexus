@@ -316,9 +316,7 @@ class SqlAlchemyWebhookRepository:
             )
             return list(result.all())
 
-    async def get(
-        self, webhook_id: uuid.UUID
-    ) -> WebhookEndpoint | None:
+    async def get(self, webhook_id: uuid.UUID) -> WebhookEndpoint | None:
         """Carrega um endpoint por id para o executor de retries."""
         session_factory = self._require_sessions()
         async with session_factory() as session:

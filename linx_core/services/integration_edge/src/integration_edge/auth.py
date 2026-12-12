@@ -30,9 +30,7 @@ INVALID_KEY_DETAIL = "Invalid API key"
 UNAVAILABLE_DETAIL = "Credential validation unavailable"
 
 # Segmento aleatório: 43 chars base64url sem padding.
-_KEY_PATTERN = re.compile(
-    r"^" + re.escape(KEY_PREFIX) + r"[A-Za-z0-9_-]{43}$"
-)
+_KEY_PATTERN = re.compile(r"^" + re.escape(KEY_PREFIX) + r"[A-Za-z0-9_-]{43}$")
 
 
 def _unauthorized() -> HTTPException:
@@ -166,9 +164,7 @@ async def authenticate(
     try:
         cache.set(prefix, credential)
     except Exception as exc:
-        logger.warning(
-            "credential cache write failed: %s", type(exc).__name__
-        )
+        logger.warning("credential cache write failed: %s", type(exc).__name__)
     return credential
 
 
@@ -177,4 +173,6 @@ def invalidate(prefix: str, *, cache: CredentialCache | None = None) -> None:
     try:
         (cache or CredentialCache()).invalidate(prefix)
     except Exception as exc:
-        logger.warning("credential cache invalidation failed: %s", type(exc).__name__)
+        logger.warning(
+            "credential cache invalidation failed: %s", type(exc).__name__
+        )

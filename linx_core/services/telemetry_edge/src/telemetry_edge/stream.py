@@ -46,9 +46,7 @@ Cursor = tuple[datetime, str | None, str | None]
 
 
 def _cursor_of_item(item: TelemetryItem) -> str:
-    return (
-        f"{item.timestamp.isoformat()}|{item.dev_eui}|{item.event_type}"
-    )
+    return f"{item.timestamp.isoformat()}|{item.dev_eui}|{item.event_type}"
 
 
 def _format_item(item: TelemetryItem, app_id: str) -> str:
@@ -183,7 +181,7 @@ async def event_stream(
         with contextlib.suppress(BaseException):
             await pending
         with contextlib.suppress(BaseException):
-            await subscription.aclose()
+            await subscription.aclose()  # type: ignore[attr-defined]
 
 
 @router.get("/apps/{app_id}/stream")
@@ -191,9 +189,7 @@ async def stream(
     app_id: str,
     request: Request,
     principal: Principal = Depends(require_stream_access),
-    last_event_id: str | None = Header(
-        default=None, alias="Last-Event-ID"
-    ),
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ) -> StreamingResponse:
     """SSE ao vivo por app; aceita Bearer, ticket ou headers do edge."""
     fanout: Fanout = _require_state(request, "fanout")

@@ -219,14 +219,14 @@ def test_deliveries_isolated_by_app(db_session: Session, jwt_private_key: str):
                 application_id=application_a.id,
                 event_id=uuid4(),
                 event_type="up",
-                status="delivered",
+                status="success",
             ),
             WebhookDelivery(
                 webhook_id=hook_b["id"],
                 application_id=application_b.id,
                 event_id=uuid4(),
                 event_type="up",
-                status="delivered",
+                status="success",
             ),
         ]
     )

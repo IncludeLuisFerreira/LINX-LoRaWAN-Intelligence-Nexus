@@ -56,9 +56,7 @@ class InMemoryRetryQueue:
     async def schedule(self, entry: RetryEntry) -> None:
         self.entries[(entry.webhook_id, entry.event_id)] = entry
 
-    async def pop_due(
-        self, now: datetime, limit: int
-    ) -> list[RetryEntry]:
+    async def pop_due(self, now: datetime, limit: int) -> list[RetryEntry]:
         due = [
             entry
             for entry in self.entries.values()
@@ -164,9 +162,12 @@ async def test_failed_delivery_is_retried_after_backoff():
         assert len(seen) == 1
 
         # No vencimento, reenvia com os mesmos headers idempotentes.
-        assert await executor.run_once(
-            now=NOW + timedelta(seconds=BACKOFF_SCHEDULE[0])
-        ) == 1
+        assert (
+            await executor.run_once(
+                now=NOW + timedelta(seconds=BACKOFF_SCHEDULE[0])
+            )
+            == 1
+        )
         assert len(seen) == 2
         assert seen[0].headers["X-Linx-Event-Id"] == str(event_id)
         assert (

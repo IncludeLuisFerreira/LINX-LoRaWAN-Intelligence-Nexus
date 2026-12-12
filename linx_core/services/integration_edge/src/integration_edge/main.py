@@ -11,8 +11,15 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response, status
-from starlette.responses import StreamingResponse
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 
 from integration_edge.audit import audit_queue, build_entry
 from integration_edge.auth import authenticate
@@ -156,7 +163,10 @@ async def stream_endpoint(request: Request) -> Response:
     # Caminho server-to-server: mantém auth, isolamento, escopo e rate limit.
     await authenticate_request(request)
     return await dispatch(
-        request, scope="telemetry:read", backend=BACKEND_TELEMETRY, streaming=True
+        request,
+        scope="telemetry:read",
+        backend=BACKEND_TELEMETRY,
+        streaming=True,
     )
 
 
@@ -174,7 +184,8 @@ STREAM_OPENAPI_EXTRA = {
             "required": False,
             "schema": {"type": "string"},
             "description": (
-                "Ticket efêmero emitido por `POST /apps/{app_id}/stream/tickets`. "
+                "Ticket efêmero emitido por "
+                "`POST /apps/{app_id}/stream/tickets`. "
                 "Alternativa ao header Authorization no browser."
             ),
         }
@@ -198,8 +209,20 @@ def register_external_routes(router: APIRouter) -> None:
     """Rotas REST externas: proxy puro para os backends internos."""
     routes = [
         ("GET", "/apps/{app_id}", "apps:read", BACKEND_CONTROL, False),
-        ("GET", "/apps/{app_id}/devices", "devices:read", BACKEND_CONTROL, False),
-        ("POST", "/apps/{app_id}/devices", "devices:write", BACKEND_CONTROL, False),
+        (
+            "GET",
+            "/apps/{app_id}/devices",
+            "devices:read",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "POST",
+            "/apps/{app_id}/devices",
+            "devices:write",
+            BACKEND_CONTROL,
+            False,
+        ),
         (
             "DELETE",
             "/apps/{app_id}/devices/{dev_eui}",
@@ -207,7 +230,13 @@ def register_external_routes(router: APIRouter) -> None:
             BACKEND_CONTROL,
             False,
         ),
-        ("GET", "/apps/{app_id}/alerts", "alerts:read", BACKEND_CONTROL, False),
+        (
+            "GET",
+            "/apps/{app_id}/alerts",
+            "alerts:read",
+            BACKEND_CONTROL,
+            False,
+        ),
         (
             "POST",
             "/apps/{app_id}/devices/{dev_eui}/downlinks",
@@ -229,8 +258,20 @@ def register_external_routes(router: APIRouter) -> None:
             BACKEND_TELEMETRY,
             False,
         ),
-        ("GET", "/apps/{app_id}/webhooks", "webhooks:read", BACKEND_CONTROL, False),
-        ("POST", "/apps/{app_id}/webhooks", "webhooks:write", BACKEND_CONTROL, False),
+        (
+            "GET",
+            "/apps/{app_id}/webhooks",
+            "webhooks:read",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "POST",
+            "/apps/{app_id}/webhooks",
+            "webhooks:write",
+            BACKEND_CONTROL,
+            False,
+        ),
         (
             "PATCH",
             "/apps/{app_id}/webhooks/{webhook_id}",

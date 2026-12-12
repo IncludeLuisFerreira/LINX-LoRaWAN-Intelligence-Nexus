@@ -14,8 +14,10 @@ def parse_timestamp(value: Any) -> datetime:
     aceito quando a origem informa um instante de evento válido.
     """
     if isinstance(value, datetime):
-        return value if value.tzinfo is not None else value.replace(
-            tzinfo=timezone.utc
+        return (
+            value
+            if value.tzinfo is not None
+            else value.replace(tzinfo=timezone.utc)
         )
     if not isinstance(value, str) or not value.strip():
         raise ValueError("timestamp ausente ou inválido")

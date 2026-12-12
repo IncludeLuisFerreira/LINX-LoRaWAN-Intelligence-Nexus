@@ -85,8 +85,33 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      timescaledb:
+        image: timescale/timescaledb:2.13.1-pg14
+        env:
+          POSTGRES_USER: tenant
+          POSTGRES_PASSWORD: tenantpass
+          POSTGRES_DB: telemetry
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U tenant -d telemetry"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       DATABASE_URL: postgresql+psycopg://linx:ci-db-pass@localhost:5432/linx
+      EXT_REDIS_URL: redis://localhost:6379/0
+      TELEMETRY_STORE_URL: postgresql://tenant:tenantpass@localhost:5433/telemetry
+      WEBHOOK_DB_URL: postgresql+psycopg://linx:ci-db-pass@localhost:5432/linx
     defaults:
       run:
         working-directory: linx_core

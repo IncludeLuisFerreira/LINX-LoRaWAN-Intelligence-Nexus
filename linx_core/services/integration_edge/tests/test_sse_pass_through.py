@@ -2,11 +2,15 @@ import asyncio
 
 from fastapi import Request
 from fastapi.testclient import TestClient
+from helpers import (
+    APP_A,
+    FakeResponse,
+    FakeUpstreamClient,
+    new_key_and_credential,
+)
 
 from integration_edge.main import app
 from integration_edge.proxy import proxy
-
-from helpers import APP_A, FakeResponse, FakeUpstreamClient, new_key_and_credential
 
 SSE_HEADERS = {"content-type": "text/event-stream; charset=utf-8"}
 
@@ -76,7 +80,7 @@ def test_stream_not_buffered():
 
 def test_stream_route_passthrough(redis_client):
     key, _ = new_key_and_credential(redis_client, scopes=["telemetry:read"])
-    chunks = [b"id: 1\nevent: up\ndata: {\"dev\": \"x\"}\n\n", b": ping\n\n"]
+    chunks = [b'id: 1\nevent: up\ndata: {"dev": "x"}\n\n', b": ping\n\n"]
     fake = FakeUpstreamClient(
         FakeResponse(status_code=200, headers=SSE_HEADERS, chunks=chunks)
     )

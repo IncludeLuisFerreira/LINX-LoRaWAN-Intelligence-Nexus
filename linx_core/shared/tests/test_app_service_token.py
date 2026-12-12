@@ -29,6 +29,8 @@ SKIPPED_DIRS = {
     "build",
     ".cache",
     "site-packages",
+    "docs",
+    ".superpowers",
 }
 
 

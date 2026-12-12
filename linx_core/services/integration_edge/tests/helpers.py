@@ -48,7 +48,9 @@ class FakeResponse:
         chunks: list[bytes] | None = None,
     ) -> None:
         self.status_code = status_code
-        self.headers = httpx.Headers(headers or {"content-type": "application/json"})
+        self.headers = httpx.Headers(
+            headers or {"content-type": "application/json"}
+        )
         self._chunks = chunks if chunks is not None else [b'{"ok": true}']
         self.closed = False
         self.started = False
@@ -70,10 +72,10 @@ class FakeUpstreamClient:
         self.requests: list[httpx.Request] = []
         self.stream_flags: list[bool] = []
 
-    def build_request(self, method, url, headers=None, content=None, timeout=None):
-        request = httpx.Request(
-            method, url, headers=headers, content=content
-        )
+    def build_request(
+        self, method, url, headers=None, content=None, timeout=None
+    ):
+        request = httpx.Request(method, url, headers=headers, content=content)
         self.requests.append(request)
         return request
 

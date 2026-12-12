@@ -2,11 +2,7 @@ import pytest
 import redis
 from fastapi import HTTPException
 
-from integration_edge.rate_limit import (
-    RateLimiter,
-    parse_quota,
-    rate_limit,
-)
+from integration_edge.rate_limit import RateLimiter, parse_quota, rate_limit
 
 CREDENTIAL_A = "11111111-1111-1111-1111-111111111111"
 CREDENTIAL_B = "22222222-2222-2222-2222-222222222222"

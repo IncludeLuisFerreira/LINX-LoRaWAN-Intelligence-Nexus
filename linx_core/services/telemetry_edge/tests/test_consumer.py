@@ -108,9 +108,7 @@ def test_decode_rejects_app_id_mismatch():
         }
     ).encode()
     with pytest.raises(ValueError):
-        consumer.decode_envelope(
-            "application.app-1.device.aabbcc.up", body
-        )
+        consumer.decode_envelope("application.app-1.device.aabbcc.up", body)
 
 
 def test_decode_rejects_invalid_json():
@@ -122,9 +120,7 @@ def test_decode_rejects_invalid_json():
 
 def test_binds_central_queue():
     settings = _settings(
-        central_exchanges=(
-            "linx.telemetry.app-1,linx.telemetry.app-2"
-        )
+        central_exchanges=("linx.telemetry.app-1,linx.telemetry.app-2")
     )
     telemetry_consumer = consumer.TelemetryConsumer(
         settings, handler=None, amqp=FakeAmqp

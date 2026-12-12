@@ -1,13 +1,14 @@
 from fastapi.testclient import TestClient
+from helpers import APP_A, APP_B, FakeUpstreamClient, new_key_and_credential
 
 from integration_edge.main import app
-
-from helpers import APP_A, APP_B, FakeUpstreamClient, new_key_and_credential
 
 
 def test_divergent_app_404_no_forward(redis_client):
     # Chave da app A tentando acessar a app B.
-    key, _ = new_key_and_credential(redis_client, app_id=APP_A, scopes=["apps:read"])
+    key, _ = new_key_and_credential(
+        redis_client, app_id=APP_A, scopes=["apps:read"]
+    )
     fake = FakeUpstreamClient()
     app.state.http_client = fake
     try:
@@ -25,7 +26,9 @@ def test_divergent_app_404_no_forward(redis_client):
 
 
 def test_same_app_uppercase_uuid_is_forwarded(redis_client):
-    key, _ = new_key_and_credential(redis_client, app_id=APP_A, scopes=["apps:read"])
+    key, _ = new_key_and_credential(
+        redis_client, app_id=APP_A, scopes=["apps:read"]
+    )
     fake = FakeUpstreamClient()
     app.state.http_client = fake
     try:

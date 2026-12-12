@@ -82,7 +82,9 @@ def test_cache_hit_no_control_call(redis_client):
 
     client = _mock_client(_validate_ok(calls))
     try:
-        result = _run(authenticate(f"Bearer {key}", cache=cache, client=client))
+        result = _run(
+            authenticate(f"Bearer {key}", cache=cache, client=client)
+        )
     finally:
         _run(client.aclose())
 
@@ -153,8 +155,6 @@ def test_key_never_stored_in_cache(redis_client):
     finally:
         _run(client.aclose())
 
-    raw = redis_client.get(
-        f"ext:cred:{key_prefix_from_key(key)}"
-    )
+    raw = redis_client.get(f"ext:cred:{key_prefix_from_key(key)}")
     assert raw is not None
     assert key not in raw

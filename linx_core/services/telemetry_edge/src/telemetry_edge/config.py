@@ -9,10 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from linx_shared.core.config import (
-    Settings as SharedSettings,
-    require_connection_string,
-)
+from linx_shared.core.config import Settings as SharedSettings
+from linx_shared.core.config import require_connection_string
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import SettingsConfigDict
 
@@ -82,9 +80,7 @@ class Settings(SharedSettings):
     @field_validator("rabbit_url")
     @classmethod
     def _validate_rabbit_url(cls, value: str) -> str:
-        return require_connection_string(
-            "RABBIT_URL", value, ("guest:guest",)
-        )
+        return require_connection_string("RABBIT_URL", value, ("guest:guest",))
 
     @field_validator("store_url")
     @classmethod

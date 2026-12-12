@@ -9,7 +9,9 @@ from tests.external_helpers import client
 
 
 def _url(external_context, suffix: str = "") -> str:
-    return f"/internal/v1/apps/{external_context.application.id}/webhooks{suffix}"
+    return (
+        f"/internal/v1/apps/{external_context.application.id}/webhooks{suffix}"
+    )
 
 
 def _create_webhook(external_context, credential, **overrides) -> dict:
@@ -35,7 +37,9 @@ def _webhook(external_context, app_id, *, url="https://example.test/hooks"):
 
 
 def test_create_returns_secret_once(external_context):
-    credential = external_context.credential(["webhooks:read", "webhooks:write"])
+    credential = external_context.credential(
+        ["webhooks:read", "webhooks:write"]
+    )
 
     created = _create_webhook(
         external_context,
@@ -72,7 +76,9 @@ def test_create_defaults_events_and_enabled(external_context):
 
 
 def test_list_masks_secret(external_context):
-    credential = external_context.credential(["webhooks:read", "webhooks:write"])
+    credential = external_context.credential(
+        ["webhooks:read", "webhooks:write"]
+    )
     _create_webhook(external_context, credential)
     other_app = external_context.create_app()
     external_context.db.add(_webhook(external_context, other_app.id))
@@ -91,7 +97,9 @@ def test_list_masks_secret(external_context):
 
 
 def test_patch_updates_fields_without_touching_secret(external_context):
-    credential = external_context.credential(["webhooks:read", "webhooks:write"])
+    credential = external_context.credential(
+        ["webhooks:read", "webhooks:write"]
+    )
     created = _create_webhook(external_context, credential)
 
     response = client.patch(
@@ -128,7 +136,9 @@ def test_patch_of_other_app_webhook_404(external_context):
 
 
 def test_delete(external_context):
-    credential = external_context.credential(["webhooks:read", "webhooks:write"])
+    credential = external_context.credential(
+        ["webhooks:read", "webhooks:write"]
+    )
     created = _create_webhook(external_context, credential)
 
     deleted = client.delete(
@@ -167,7 +177,9 @@ def test_delete_of_other_app_webhook_404(external_context):
 
 
 def test_deliveries_list(external_context):
-    credential = external_context.credential(["webhooks:read", "webhooks:write"])
+    credential = external_context.credential(
+        ["webhooks:read", "webhooks:write"]
+    )
     created = _create_webhook(external_context, credential)
     webhook_id = uuid.UUID(created["id"])
     app_id = external_context.application.id
@@ -228,7 +240,9 @@ def test_deliveries_of_other_app_webhook_404(external_context):
 
 
 def test_app_divergence_404(external_context):
-    credential = external_context.credential(["webhooks:read", "webhooks:write"])
+    credential = external_context.credential(
+        ["webhooks:read", "webhooks:write"]
+    )
     other_app = external_context.create_app()
 
     response = client.get(

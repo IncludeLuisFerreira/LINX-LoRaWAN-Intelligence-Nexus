@@ -173,9 +173,7 @@ async def test_auth_bearer_and_ticket(app):
 
     ticket, expires_in = stream_module.issue_stream_ticket(APP_A)
     assert expires_in > 0
-    ticket_request = _request(
-        app, query_string=f"ticket={ticket}".encode()
-    )
+    ticket_request = _request(app, query_string=f"ticket={ticket}".encode())
     ticket_principal = await require_stream_access(
         ticket_request, APP_A, ticket
     )
@@ -187,9 +185,7 @@ async def test_auth_bearer_and_ticket(app):
     assert exc.value.status_code == 401
 
     with pytest.raises(HTTPException) as invalid:
-        await require_stream_access(
-            _request(app), APP_A, "not-a-ticket"
-        )
+        await require_stream_access(_request(app), APP_A, "not-a-ticket")
     assert invalid.value.status_code == 401
 
 

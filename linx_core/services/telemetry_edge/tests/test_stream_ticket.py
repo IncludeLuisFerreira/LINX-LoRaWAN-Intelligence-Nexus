@@ -115,9 +115,7 @@ async def test_ticket_issued_with_app_scope(app):
     assert response.status_code == 200
     payload = response.json()
     assert set(payload) == {"ticket", "expires_in"}
-    claims = jwt.decode(
-        payload["ticket"], TICKET_SECRET, algorithms=["HS256"]
-    )
+    claims = jwt.decode(payload["ticket"], TICKET_SECRET, algorithms=["HS256"])
     assert claims["type"] == "stream"
     assert claims["app_id"] == APP_A
     assert payload["expires_in"] > 0
@@ -130,9 +128,7 @@ async def test_stream_accepts_ticket(app):
     response = await stream_module.stream(
         APP_A, request, principal=principal, last_event_id=None
     )
-    chunk = await asyncio.wait_for(
-        anext(response.body_iterator), timeout=2.0
-    )
+    chunk = await asyncio.wait_for(anext(response.body_iterator), timeout=2.0)
     await response.body_iterator.aclose()
 
     assert principal.via == "ticket"
@@ -212,19 +208,13 @@ async def test_resume_by_last_event_id(app):
         principal=principal,
         last_event_id="2026-12-12T12:00:00+00:00|aa|up",
     )
-    first = await asyncio.wait_for(
-        anext(response.body_iterator), timeout=2.0
-    )
-    second = await asyncio.wait_for(
-        anext(response.body_iterator), timeout=2.0
-    )
+    first = await asyncio.wait_for(anext(response.body_iterator), timeout=2.0)
+    second = await asyncio.wait_for(anext(response.body_iterator), timeout=2.0)
     await response.body_iterator.aclose()
 
     call = app.state.store.calls[0]
     assert call["app_id"] == APP_A
-    assert call["from_"] == datetime(
-        2026, 12, 12, 12, 0, tzinfo=timezone.utc
-    )
+    assert call["from_"] == datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
     assert '"n":1' in first
     assert '"n":2' in second
     assert '"n":0' not in first + second

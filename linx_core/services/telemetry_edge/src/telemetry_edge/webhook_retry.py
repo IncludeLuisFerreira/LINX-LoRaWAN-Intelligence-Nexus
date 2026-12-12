@@ -233,9 +233,7 @@ class WebhookRetryExecutor:
             processed += 1
         return processed
 
-    async def _process(
-        self, entry: RetryEntry, reference: datetime
-    ) -> None:
+    async def _process(self, entry: RetryEntry, reference: datetime) -> None:
         endpoint = await self._endpoints.get(entry.webhook_id)
         if endpoint is None:
             logger.warning(

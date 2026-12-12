@@ -85,9 +85,7 @@ async def _query(
     from_ = _validate_timestamp(from_, "from")
     to = _validate_timestamp(to, "to")
     page_limit = _clamp_limit(limit)
-    _validate_timestamp(
-        before.split("|", 1)[0] if before else None, "before"
-    )
+    _validate_timestamp(before.split("|", 1)[0] if before else None, "before")
     try:
         rows = await store.query(
             app_id,

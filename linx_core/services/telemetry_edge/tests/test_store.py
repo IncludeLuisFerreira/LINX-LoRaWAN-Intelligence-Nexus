@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -22,14 +22,12 @@ def _item(dev_eui: str = "aabbcc", minute: int = 0, **overrides):
         "dev_eui": dev_eui,
         "event_type": "up",
         "payload": {"temperature": 20.0 + minute},
-        "timestamp": datetime(
-            2026, 12, 12, 12, minute, tzinfo=timezone.utc
-        ),
+        "timestamp": datetime(2026, 12, 12, 12, minute, tzinfo=timezone.utc),
         "rssi": -40,
         "snr": 8.0,
     }
     values.update(overrides)
-    return TelemetryItem(**values)
+    return TelemetryItem(**values)  # type: ignore[arg-type]
 
 
 @pytest.fixture

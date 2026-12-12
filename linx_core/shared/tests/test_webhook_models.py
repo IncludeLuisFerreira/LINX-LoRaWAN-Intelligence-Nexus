@@ -4,7 +4,6 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     DateTime,
-    Index,
     Integer,
     LargeBinary,
     SmallInteger,

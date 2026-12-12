@@ -73,9 +73,7 @@ async def test_history_returns_page(app):
     assert item["app_id"] == APP_A
     assert item["payload"] == {"temperature": 21.5}
     assert payload["has_more"] is False
-    assert payload["next_before"] == (
-        "2026-12-12T12:00:00+00:00|aabbcc|up"
-    )
+    assert payload["next_before"] == ("2026-12-12T12:00:00+00:00|aabbcc|up")
 
 
 async def test_device_history_passes_dev_eui(app):

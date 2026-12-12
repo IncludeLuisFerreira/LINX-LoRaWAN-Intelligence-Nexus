@@ -1,7 +1,5 @@
 import json
 
-import pytest
-
 from integration_edge.cache import CREDENTIAL_CACHE_KEY, CredentialCache
 
 

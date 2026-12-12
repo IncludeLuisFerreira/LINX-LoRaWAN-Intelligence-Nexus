@@ -255,4 +255,4 @@ class ControleSettings(Settings):
         return value
 
 
-settings = ControleSettings()
+settings = ControleSettings()  # type: ignore[call-arg]

@@ -98,9 +98,7 @@ def declare_topology(
     A fila é durável e não auto-deletável: mensagens de telemetria não podem
     ser perdidas quando o consumidor reinicia. Retorna o objeto ``Queue``.
     """
-    queue = amqp.Queue(
-        channel, queue_name, durable=True, auto_delete=False
-    )
+    queue = amqp.Queue(channel, queue_name, durable=True, auto_delete=False)
     queue.declare()
     for exchange_name in exchanges:
         exchange = amqp.Exchange(
@@ -130,11 +128,11 @@ class TelemetryConsumer:
         self._handler = handler
         self._loop = loop
         if amqp is None:
-            from linx_shared.messaging import (  # noqa: PLC0415
-                pika_compat as amqp,
-            )
+            from linx_shared.messaging import pika_compat as amqp
         self._amqp = amqp
-        self._connection_factory = connection_factory or amqp.Connection
+        self._connection_factory = (
+            connection_factory or amqp.Connection  # type: ignore[union-attr]
+        )
         self._connection: Any = None
         self._channel: Any = None
         self._queue: Any = None
@@ -153,9 +151,7 @@ class TelemetryConsumer:
         return self._queue
 
     def _open(self) -> None:
-        self._connection = self._connection_factory(
-            self._settings.rabbit_url
-        )
+        self._connection = self._connection_factory(self._settings.rabbit_url)
         self._channel = self._connection.channel()
         self.declare_topology(self._channel)
 
@@ -175,8 +171,9 @@ class TelemetryConsumer:
             delivery.nack(requeue=True)
             return
         try:
-            future = asyncio.run_coroutine_threadsafe(
-                self._handler(app_id, item), self._loop
+            future: Any = asyncio.run_coroutine_threadsafe(
+                self._handler(app_id, item),  # type: ignore[arg-type]
+                self._loop,
             )
             future.result(
                 timeout=self._settings.consumer_handler_timeout_seconds

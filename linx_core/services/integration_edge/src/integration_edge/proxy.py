@@ -177,7 +177,9 @@ async def proxy(
     try:
         upstream = await client.send(upstream_request, stream=True)
     except httpx.HTTPError as exc:
-        logger.warning("upstream %s unavailable: %s", backend, type(exc).__name__)
+        logger.warning(
+            "upstream %s unavailable: %s", backend, type(exc).__name__
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Upstream service unavailable",

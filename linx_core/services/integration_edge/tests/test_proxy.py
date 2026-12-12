@@ -1,13 +1,12 @@
 from fastapi.testclient import TestClient
-
-from integration_edge.main import app
-
 from helpers import (
     APP_A,
     FakeResponse,
     FakeUpstreamClient,
     new_key_and_credential,
 )
+
+from integration_edge.main import app
 
 
 def test_proxy_injects_internal_headers(redis_client):

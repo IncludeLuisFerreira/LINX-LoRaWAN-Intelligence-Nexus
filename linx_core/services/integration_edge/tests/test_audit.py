@@ -13,7 +13,9 @@ class PostRecorder:
         self.calls.append({"url": url, "json": json, "headers": headers})
         if self.exc is not None:
             raise self.exc
-        return httpx.Response(self.status_code, json={"ingested": len(json or [])})
+        return httpx.Response(
+            self.status_code, json={"ingested": len(json or [])}
+        )
 
 
 def _entry(status_code: int = 200) -> dict:

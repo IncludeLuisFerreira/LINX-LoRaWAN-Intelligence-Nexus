@@ -132,7 +132,9 @@ class RateLimiter:
                 member,
             )
         except redis.RedisError as exc:
-            logger.warning("rate limit redis unavailable: %s", type(exc).__name__)
+            logger.warning(
+                "rate limit redis unavailable: %s", type(exc).__name__
+            )
             if self._fail_open:
                 return RateLimitResult(
                     limit=self._limit,

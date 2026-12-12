@@ -91,8 +91,7 @@ class TelemetryStore:
                 logger.warning(
                     "TimescaleDB indisponível; usando tabela comum: %s", exc
                 )
-            await connection.execute(
-                f"""
+            await connection.execute(f"""
                 CREATE TABLE IF NOT EXISTS "{schema}".telemetry (
                     time TIMESTAMPTZ NOT NULL,
                     app_id TEXT NOT NULL,
@@ -102,8 +101,7 @@ class TelemetryStore:
                     snr FLOAT,
                     event_type TEXT NOT NULL
                 )
-                """
-            )
+                """)
             try:
                 await connection.execute(
                     "SELECT create_hypertable("
@@ -115,25 +113,19 @@ class TelemetryStore:
                     schema,
                     exc,
                 )
-            await connection.execute(
-                f"""
+            await connection.execute(f"""
                 CREATE UNIQUE INDEX IF NOT EXISTS telemetry_dedup_idx
                     ON "{schema}".telemetry
                     (app_id, dev_eui, time, event_type)
-                """
-            )
-            await connection.execute(
-                f"""
+                """)
+            await connection.execute(f"""
                 CREATE INDEX IF NOT EXISTS telemetry_app_dev_time_idx
                     ON "{schema}".telemetry (app_id, dev_eui, time DESC)
-                """
-            )
-            await connection.execute(
-                f"""
+                """)
+            await connection.execute(f"""
                 CREATE INDEX IF NOT EXISTS telemetry_app_time_idx
                     ON "{schema}".telemetry (app_id, time DESC)
-                """
-            )
+                """)
 
     async def write(self, app_id: str, item: TelemetryItem) -> bool:
         """Grava um item; retorna ``False`` quando é duplicata."""
