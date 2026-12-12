@@ -358,6 +358,10 @@ describe('ApplicationDetailPage', () => {
         '*/api/v1/tenant/:tenantId/applications/:appId/credentials',
         () => HttpResponse.json([]),
       ),
+      http.get(
+        '*/api/v1/tenant/:tenantId/applications/:appId/webhooks',
+        () => HttpResponse.json([]),
+      ),
     );
 
     renderDetail(tenantId, appId);
@@ -368,5 +372,6 @@ describe('ApplicationDetailPage', () => {
     expect(
       await screen.findByText('Nenhuma chave de API'),
     ).toBeInTheDocument();
+    expect(await screen.findByText('Nenhum webhook')).toBeInTheDocument();
   });
 });
