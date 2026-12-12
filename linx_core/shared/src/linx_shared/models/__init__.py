@@ -9,6 +9,8 @@ from linx_shared.models.job_outbox import JobOutbox
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
+from linx_shared.models.webhook_delivery import WebhookDelivery
+from linx_shared.models.webhook_endpoint import WebhookEndpoint
 
 __all__ = [
     "Base",
@@ -22,4 +24,6 @@ __all__ = [
     "JobOutbox",
     "ApiCredential",
     "ApiRequestLog",
+    "WebhookEndpoint",
+    "WebhookDelivery",
 ]
