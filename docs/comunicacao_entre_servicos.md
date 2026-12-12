@@ -384,13 +384,16 @@ primeiro ponto de comunicação de um cliente com a plataforma.
 > Tenant/members, applications/status e jobs vivem no `control_api` desde as
 > fases C, D e E do #334; o gateway mantém as URLs externas inalteradas.
 
-`POST /api/v1/auth/refresh` (e `POST /api/v1/auth/token`) exigem o header
+`POST /api/v1/auth/refresh` **e** `POST /api/v1/auth/token` exigem o header
 `X-Requested-With: XMLHttpRequest`, como defesa anti-CSRF do cookie de
-refresh (#297). Ausência ou valor diferente retorna `403` com
-`{"detail": "Missing or invalid anti-CSRF header"}`. O cookie é
-`HttpOnly`, `Path=/api/v1/auth`, `SameSite=Strict` em produção e com
-`Secure` derivado de `SITE_URL` (`https://`). Em dev/test, `SameSite=Lax`
-sem `Secure` permite o fluxo entre Vite/API em origens distintas.
+refresh (#297). O `/api/v1/auth/token` deixou de aceitar clientes OAuth2
+form "puros": integrações não-browser que usam esse endpoint precisam enviar
+o header explicitamente. Ausência ou valor diferente retorna `403` com
+`{"detail": "Missing or invalid anti-CSRF header"}` em ambos os endpoints. O
+cookie é `HttpOnly`, `Path=/api/v1/auth`, `SameSite=Strict` em produção e com
+`Secure` derivado de `SITE_URL` (esquema `https://`, case-insensitive). Em
+dev/test, `SameSite=Lax` sem `Secure` permite o fluxo entre Vite/API em
+origens distintas.
 
 A autenticação é dupla: o browser envia `Authorization: Bearer <access JWT>`
 (emitido por `/api/v1/auth/login` ou `/api/v1/auth/token`); chamadas

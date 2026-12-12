@@ -93,7 +93,8 @@ class IdentitySettings(Settings):
 
     @property
     def cookie_secure(self) -> bool:
-        return self.site_url.startswith("https://")
+        # Normaliza o casing do esquema: `HTTPS://` também é seguro.
+        return self.site_url.lower().startswith("https://")
 
     @property
     def allowed_origins_list(self) -> list[str]:

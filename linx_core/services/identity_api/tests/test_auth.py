@@ -393,6 +393,14 @@ def test_refresh_cookie_secure_follows_site_url_not_environment(
     assert cookie["samesite"] == "strict"
 
 
+def test_refresh_cookie_secure_is_case_insensitive_for_scheme(monkeypatch):
+    # O esquema pode vir em maiúsculas; `Secure` continua derivado de https.
+    cookie = _login_cookie(
+        monkeypatch, "production", "HTTPS://app.example.com"
+    )
+    assert cookie["secure"]
+
+
 def test_refresh_cookie_is_lax_without_secure_in_development(monkeypatch):
     cookie = _login_cookie(monkeypatch, "development", "http://localhost:4321")
     assert cookie["samesite"] == "lax"

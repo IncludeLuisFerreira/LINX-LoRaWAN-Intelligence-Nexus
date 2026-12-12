@@ -96,6 +96,24 @@ def main() -> int:
         write(root, "client/nginx.conf", "add_header X-Mocks true;\n")
         expect_pass(root, "arquivo nginx sem a variável")
 
+        write(
+            root,
+            ".github/workflows/deploy.yml",
+            "run: docker build --build-arg VITE_ENABLE_MOCKS=true .\n",
+        )
+        expect_fail(root, "workflow com --build-arg =true")
+        write(
+            root,
+            ".github/workflows/deploy.yml",
+            "run: docker build --build-arg VITE_ENABLE_MOCKS=false .\n",
+        )
+        expect_pass(root, "workflow com --build-arg =false")
+
+        write(root, "deploy/config.yaml", "VITE_ENABLE_MOCKS: true\n")
+        expect_fail(root, "YAML com VITE_ENABLE_MOCKS: true")
+        write(root, "deploy/config.yaml", "VITE_ENABLE_MOCKS: false\n")
+        expect_pass(root, "YAML com VITE_ENABLE_MOCKS: false")
+
     print("OK: guarda de mocks rejeita as fixtures negativas.")
     return 0
 
