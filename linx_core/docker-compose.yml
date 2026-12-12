@@ -242,6 +242,9 @@ services:
       # banco abaixo precisa existir na stack de infra (timescaledb-central).
       - TELEMETRY_STORE_URL=postgresql://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@timescaledb-central:5432/${TELEMETRY_STORE_DB:-telemetry}
       - TELEMETRY_STORE_SCHEMA=${TELEMETRY_STORE_SCHEMA:-public}
+      # Endpoints/entregas de webhook vivem no Postgres principal (não no
+      # TimescaleDB central). O worker conecta no startup, fail-closed.
+      - WEBHOOK_DB_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
       - EXT_REDIS_URL=redis://redis:6379/3
       - HTTP_HOST=0.0.0.0
       - HTTP_PORT=8000
@@ -251,6 +254,9 @@ services:
       # control_api é a dependência local usada para validar credenciais.
       control_api:
         condition: service_started
+      # WebhookRepository conecta no Postgres principal no lifespan.
+      db:
+        condition: service_healthy
       redis:
         condition: service_healthy
     networks:

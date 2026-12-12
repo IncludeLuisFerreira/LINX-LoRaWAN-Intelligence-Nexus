@@ -20,15 +20,17 @@ RUN adduser --disabled-password --gecos "" appuser
 
 COPY --from=builder /app/shared ./shared
 COPY --from=builder /app/services/telemetry_edge ./services/telemetry_edge
+COPY services/telemetry_edge/docker-entrypoint.sh ./docker-entrypoint.sh
 
 ENV PATH="/app/services/telemetry_edge/.venv/bin:$PATH" \
     PYTHONPATH=/app/services/telemetry_edge/src:/app/shared/src \
     PYTHONUNBUFFERED=1
 
-RUN chown -R appuser:appuser /app
+RUN chmod +x ./docker-entrypoint.sh \
+    && chown -R appuser:appuser /app
 
 USER appuser
 
 EXPOSE 8000
 
-CMD ["uvicorn", "telemetry_edge.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT [ "./docker-entrypoint.sh" ]

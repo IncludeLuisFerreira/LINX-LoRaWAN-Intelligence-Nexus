@@ -31,6 +31,14 @@ spec:
                 name: linx-secrets
           env:
             # RABBIT_URL e TELEMETRY_STORE_URL vêm do Secret (linx-secrets).
+            # Endpoints/entregas de webhook vivem no Postgres principal, cuja
+            # URL é o próprio DATABASE_URL do Secret; sem esse alias o serviço
+            # aborta no startup (fail-closed).
+            - name: WEBHOOK_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: linx-secrets
+                  key: DATABASE_URL
             - name: RABBIT_EXCHANGE_PREFIX
               value: linx.telemetry
             - name: CENTRAL_QUEUE_NAME
