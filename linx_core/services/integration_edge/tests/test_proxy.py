@@ -69,6 +69,25 @@ def test_proxy_spoofed_internal_headers_are_dropped(redis_client):
     assert upstream.headers["X-Linx-App-Id"] == APP_A
 
 
+def test_forwarded_client_ip_is_validated(redis_client):
+    key, _ = new_key_and_credential(redis_client, scopes=["apps:read"])
+    fake = FakeUpstreamClient()
+    app.state.http_client = fake
+    try:
+        with TestClient(app) as client:
+            client.get(
+                f"/api/v1/ext/v1/apps/{APP_A}",
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "X-Forwarded-For": "203.0.113.10, 10.0.0.1",
+                },
+            )
+    finally:
+        app.state.http_client = None
+
+    assert fake.requests[0].headers["X-Linx-Client-IP"] == "203.0.113.10"
+
+
 def test_upstream_failure_returns_502(redis_client):
     from helpers import FailingUpstreamClient
 

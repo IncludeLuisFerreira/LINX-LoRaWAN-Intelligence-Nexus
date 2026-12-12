@@ -66,6 +66,14 @@ async def authenticate_request(request: Request) -> None:
     request.state.credential = credential
 
 
+def _same_app(left: Any, right: Any) -> bool:
+    """Compara UUIDs de app normalizando formato/caixa."""
+    try:
+        return uuid.UUID(str(left)) == uuid.UUID(str(right))
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def _credential(request: Request) -> dict[str, Any]:
     credential = getattr(request.state, "credential", None)
     if credential is None:  # defensivo: a dependency já autenticou
@@ -87,8 +95,8 @@ async def dispatch(
     credential = _credential(request)
 
     app_id = request.path_params.get("app_id")
-    if app_id is not None and str(credential.get("application_id")) != str(
-        app_id
+    if app_id is not None and not _same_app(
+        credential.get("application_id"), app_id
     ):
         # Nunca repassa nem revela a existência de outra aplicação.
         raise HTTPException(

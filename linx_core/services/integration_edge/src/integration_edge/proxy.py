@@ -8,6 +8,7 @@ bufferização.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import uuid
 from typing import Any
@@ -87,6 +88,15 @@ def build_upstream_url(request: Request, backend: str) -> str:
 
 
 def client_ip(request: Request) -> str | None:
+    # O edge só é alcançável pelo api-gateway; honra o primeiro IP da cadeia
+    # encaminhada, validando o formato para nunca injetar lixo no backend.
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        candidate = forwarded.split(",", 1)[0].strip()
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            pass
     if request.client is None:
         return None
     return request.client.host
