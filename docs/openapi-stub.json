@@ -283,6 +283,56 @@
         }
       }
     },
+    "/api/v1/auth/auth0/exchange": {
+      "post": {
+        "tags": [
+          "Auth0"
+        ],
+        "summary": "Exchange Auth0 Code",
+        "operationId": "exchange_auth0_code_api_v1_auth_auth0_exchange_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Auth0ExchangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid redirect_uri"
+          },
+          "401": {
+            "description": "Invalid Auth0 code/token"
+          },
+          "503": {
+            "description": "Auth0 is not configured"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/login": {
       "get": {
         "tags": [
@@ -995,6 +1045,42 @@
   },
   "components": {
     "schemas": {
+      "Auth0ExchangeRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Code"
+          },
+          "code_verifier": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 43,
+            "title": "Code Verifier"
+          },
+          "nonce": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Nonce"
+          },
+          "redirect_uri": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Redirect Uri"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "code_verifier",
+          "nonce",
+          "redirect_uri"
+        ],
+        "title": "Auth0ExchangeRequest"
+      },
       "Body_token_api_v1_auth_token_post": {
         "properties": {
           "grant_type": {

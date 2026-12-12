@@ -248,6 +248,11 @@ function mockAccessToken(): string {
 
 export const handlers = [
   // --- AUTH ---
+  // O fluxo principal (Auth0 Hosted UI + PKCE) NÃO é mockado: o browser é
+  // redirecionado para o tenant real. Para uma demo offline use
+  // VITE_ENABLE_MOCKS=true + VITE_AUTH_FAKE=true (Login.tsx cria um token
+  // sintético em memória). O handler /auth/login abaixo mantém compatibilidade
+  // com chamadas legadas de credenciais locais.
   // Aceita qualquer credencial não vazia para permitir a demo local sem
   // backend (`VITE_ENABLE_MOCKS=true`).
   http.post('*/api/v1/auth/login', async ({ request }) => {

@@ -11,6 +11,8 @@ import {
 } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  buildAuth0LogoutUrl,
+  clearLoginRedirect,
   login as loginRequest,
   logout as logoutRequest,
   type LoginResponse,
@@ -39,11 +41,13 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<LoginResponse>;
   loginWithToken: (token: string) => void;
   logout: () => void;
+  /** Limpa a sessão local e encerra a sessão SSO do Auth0. */
+  signOut: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-/** Rotas onde não há sessão a restaurar (login) ou o Cognito define a sessão. */
+/** Rotas onde não há sessão a restaurar (login) ou o Auth0 define a sessão. */
 function isPublicAuthRoute(): boolean {
   const pathname = window.location.pathname;
   return pathname === '/login' || pathname === '/auth/callback';
@@ -90,6 +94,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // é best-effort (cookie httpOnly) e não bloqueia a UI.
     clearAccessToken();
     invalidateRefresh();
+    // Sem limpar o throttle, um novo login logo após o logout ficaria
+    // bloqueado no redirect automático por até 60s.
+    clearLoginRedirect();
 
     const pending = logoutRequest()
       .catch(() => {
@@ -101,7 +108,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       });
     pendingLogoutRef.current = pending;
+    return pending;
   }, []);
+
+  const signOut = useCallback(() => {
+    const returnTo = `${window.location.origin}/login`;
+    const url = buildAuth0LogoutUrl(returnTo);
+    // Espera o POST de logout (best-effort, timeout de 5s) para apagar o
+    // cookie de refresh antes de sair da SPA; depois encerra o SSO do Auth0.
+    void logout().finally(() => {
+      if (url) {
+        window.location.assign(url);
+        return;
+      }
+      navigate('/login', { replace: true });
+    });
+  }, [logout, navigate]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -119,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // única (`services/api.ts`), que notifica o `useSyncExternalStore`. O flag
   // evita setState após o cleanup do StrictMode. Rotas públicas de auth não
   // tentam refresh: em /login não há sessão a restaurar e em /auth/callback o
-  // exchange do Cognito é quem define a sessão (um refresh concorrente poderia
+  // exchange do Auth0 é quem define a sessão (um refresh concorrente poderia
   // vencer a corrida com o code).
   useEffect(() => {
     if (isPublicAuthRoute()) return;
@@ -164,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       loginWithToken,
       logout,
+      signOut,
     }),
     [
       accessToken,
@@ -173,6 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       loginWithToken,
       logout,
+      signOut,
     ],
   );
 

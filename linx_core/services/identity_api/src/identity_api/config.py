@@ -70,6 +70,17 @@ class IdentitySettings(Settings):
     post_login_redirect: str = "/"
     platform_app_url: str = ""
 
+    # Auth0 da SPA do cliente (issue #370). O frontend faz o Authorization
+    # Code + PKCE e troca o code aqui; o identity_api valida o id_token e
+    # devolve um access JWT da plataforma, então o control_api continua
+    # validando apenas os tokens emitidos por este serviço.
+    # Vazio (ou audience ausente) desabilita /api/v1/auth/auth0/exchange.
+    auth0_domain: str = ""
+    auth0_client_id: str = ""
+    auth0_client_secret: str = Field(default="", repr=False)
+    auth0_audience: str = ""
+    auth0_scope: str = "openid profile email"
+
     @property
     def cognito_enabled(self) -> bool:
         return bool(
@@ -91,6 +102,29 @@ class IdentitySettings(Settings):
         if "." not in domain:
             domain = f"{domain}.auth.{self.cognito_region}.amazoncognito.com"
         return f"https://{domain}"
+
+    @property
+    def auth0_enabled(self) -> bool:
+        """Auth0 só está pronto quando domínio, client e audience existem.
+
+        A audience é obrigatória para o Auth0 emitir um access token JWT
+        (em vez de um token opaco) para a API da plataforma.
+        """
+        return bool(
+            self.auth0_domain and self.auth0_client_id and self.auth0_audience
+        )
+
+    @property
+    def auth0_issuer(self) -> str:
+        return f"https://{self.auth0_domain}/"
+
+    @property
+    def auth0_jwks_url(self) -> str:
+        return f"https://{self.auth0_domain}/.well-known/jwks.json"
+
+    @property
+    def auth0_token_url(self) -> str:
+        return f"https://{self.auth0_domain}/oauth/token"
 
     @property
     def cookie_secure(self) -> bool:
@@ -116,6 +150,25 @@ class IdentitySettings(Settings):
             if cleaned.startswith(prefix):
                 cleaned = cleaned.removeprefix(prefix)
         return cleaned.rstrip("/")
+
+    @field_validator("auth0_domain")
+    @classmethod
+    def _normalize_auth0_domain(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        for prefix in ("https://", "http://"):
+            if cleaned.startswith(prefix):
+                cleaned = cleaned.removeprefix(prefix)
+        return cleaned.rstrip("/")
+
+    @field_validator("auth0_scope")
+    @classmethod
+    def _validate_auth0_scope(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise ValueError("AUTH0_SCOPE must not be empty.")
+        if any(part == "" for part in cleaned.split()):
+            raise ValueError("AUTH0_SCOPE must be a space-separated list.")
+        return cleaned
 
     @field_validator("cognito_region")
     @classmethod

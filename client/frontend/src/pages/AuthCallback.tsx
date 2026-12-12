@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { getErrorMessage } from '../services/api';
-import { exchangeCognitoCode } from '../services/auth';
+import { clearLoginRedirect, exchangeAuth0Code } from '../services/auth';
 import { tenantService } from '../services/tenant';
 
 async function resolvePostLoginDestination(): Promise<string> {
@@ -18,45 +18,49 @@ async function resolvePostLoginDestination(): Promise<string> {
   return '/tenants';
 }
 
-export default function CognitoCallback() {
+export default function AuthCallback() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const { loginWithToken } = useAuth();
   const code = params.get('code');
+  const state = params.get('state');
+  const oauthError = params.get('error');
   const authError = params.get('auth_error');
   const [error, setError] = useState<string | null>(
-    authError
-      ? `Não foi possível concluir o login (${authError}).`
-      : code
+    oauthError || authError
+      ? `Não foi possível concluir o login (${oauthError ?? authError}).`
+      : code && state
         ? null
-        : 'Código de login ausente.',
+        : 'Resposta de login inválida (code/state ausente).',
   );
   const started = useRef(false);
 
-  // A página de login usa `auth_error` para não redirecionar de novo ao
-  // Cognito (evita loop quando a falha é determinística).
-  const retryHref = authError
-    ? `/login?auth_error=${encodeURIComponent(authError)}`
-    : '/login?auth_error=callback_failed';
+  const retryHref = `/login?auth_error=${encodeURIComponent(
+    oauthError ?? authError ?? 'callback_failed',
+  )}`;
 
   useEffect(() => {
-    if (started.current || !code) return;
+    if (started.current || !code || !state || oauthError || authError) return;
     started.current = true;
 
-    // Remove o code da URL antes da troca para não deixá-lo no histórico.
+    // Remove code/state da URL antes da troca para não deixá-los no histórico.
     window.history.replaceState({}, '', window.location.pathname);
 
-    exchangeCognitoCode(code)
+    const redirectTo = `${window.location.origin}/auth/callback`;
+    exchangeAuth0Code(code, state, redirectTo)
       .then(async (session) => {
         loginWithToken(session.access_token);
+        // Um login bem-sucedido libera o próximo redirect automático: sem
+        // isso, um novo login logo após o logout cairia no throttle.
+        clearLoginRedirect();
         navigate(await resolvePostLoginDestination(), { replace: true });
       })
       .catch((err) => {
         setError(
-          getErrorMessage(err, 'Não foi possível concluir o login Cognito.'),
+          getErrorMessage(err, 'Não foi possível concluir o login com Auth0.'),
         );
       });
-  }, [code, loginWithToken, navigate]);
+  }, [code, state, oauthError, authError, loginWithToken, navigate]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-slate-100">
@@ -77,7 +81,7 @@ export default function CognitoCallback() {
           <>
             <h1 className="text-xl font-bold text-white">Concluindo login…</h1>
             <p className="mt-2 text-sm text-slate-400">
-              Validando a sessão com o Cognito.
+              Validando a sessão com o Auth0.
             </p>
           </>
         )}

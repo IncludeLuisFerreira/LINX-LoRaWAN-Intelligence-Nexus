@@ -181,6 +181,7 @@ export const PUBLIC_AUTH_PATHS: ReadonlySet<string> = new Set([
   '/auth/refresh',
   '/auth/token',
   '/auth/cognito/exchange',
+  '/auth/auth0/exchange',
 ]);
 
 function normalizePathname(pathname: string): string {

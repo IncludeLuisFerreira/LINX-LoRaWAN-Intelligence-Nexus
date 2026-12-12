@@ -1,3 +1,4 @@
+import { useAuth } from '../../contexts/AuthContext';
 import { Menu } from '../ui/icons';
 
 interface TopbarProps {
@@ -5,6 +6,8 @@ interface TopbarProps {
 }
 
 export function Topbar({ onMenuClick }: TopbarProps) {
+  const { signOut } = useAuth();
+
   return (
     <header className="flex h-16 items-center gap-3 border-b border-border bg-surface px-4 md:px-6">
       <button
@@ -16,6 +19,13 @@ export function Topbar({ onMenuClick }: TopbarProps) {
         <Menu className="h-6 w-6" />
       </button>
       <span className="text-sm font-medium text-muted">Console de Gestão</span>
+      <button
+        type="button"
+        onClick={signOut}
+        className="ml-auto rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100"
+      >
+        Sair
+      </button>
     </header>
   );
 }

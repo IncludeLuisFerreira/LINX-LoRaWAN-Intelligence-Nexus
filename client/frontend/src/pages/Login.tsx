@@ -1,56 +1,96 @@
 import { useEffect, useRef, useState } from 'react';
-import { buildCognitoLoginUrl } from '../services/auth';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  auth0ConfigError,
+  buildAuth0LoginUrl,
+  clearLoginRedirect,
+  createFakeAccessToken,
+  fakeAuthEnabled,
+  getAuthErrorFromUrl,
+  markLoginRedirect,
+  shouldStartLoginRedirect,
+} from '../services/auth';
 
 /**
- * Entrada de autenticação: em vez de um segundo formulário local, encaminha
- * direto para a Hosted UI do Cognito. O throttle de 60s em `sessionStorage`
- * evita loop de redirecionamento quando o callback falha (ex.: code inválido)
- * — nesse caso a página oferece o link manual. Se o `sessionStorage` não
- * estiver disponível, o guard falha fechado (sem redirect automático) para
- * nunca prender o usuário em loop.
+ * Entrada de autenticação do client: redireciona para a Hosted UI do Auth0
+ * (Authorization Code + PKCE). O throttle em sessionStorage evita loop quando
+ * o callback falha; se o storage estiver indisponível, falha fechado.
+ *
+ * `VITE_AUTH_FAKE=true` + `VITE_ENABLE_MOCKS=true` permite a demo offline sem
+ * um tenant Auth0 real: cria um token sintético só em memória e entra direto.
  */
-const REDIRECT_THROTTLE_MS = 60_000;
-const LAST_REDIRECT_KEY = 'linx.login-redirect-at';
-
-function shouldRedirect(): boolean {
-  try {
-    const last = Number(sessionStorage.getItem(LAST_REDIRECT_KEY) ?? 0);
-    return Date.now() - last > REDIRECT_THROTTLE_MS;
-  } catch {
-    // Storage indisponível (modo privado, iframe sandbox): sem como limitar
-    // as tentativas, então não redireciona sozinho.
-    return false;
-  }
-}
-
-function markRedirect(): void {
-  try {
-    sessionStorage.setItem(LAST_REDIRECT_KEY, String(Date.now()));
-  } catch {
-    // Storage indisponível: o redirect não é automático nesse cenário.
-  }
-}
-
-/** `auth_error` chega quando o Cognito devolve uma falha ao callback. */
-function authErrorFromUrl(): string | null {
-  return new URLSearchParams(window.location.search).get('auth_error');
-}
-
 export default function Login() {
+  const navigate = useNavigate();
+  const { loginWithToken } = useAuth();
+  const fake = fakeAuthEnabled();
   const callbackUrl = `${window.location.origin}/auth/callback`;
-  const loginUrl = buildCognitoLoginUrl(callbackUrl);
-  const authError = authErrorFromUrl();
-  const [allowed] = useState(shouldRedirect);
+  const authError = getAuthErrorFromUrl();
+  const configError = auth0ConfigError();
+  const configured = configError === null;
+  const [allowed] = useState(() => fake || shouldStartLoginRedirect());
+  const [loginUrl, setLoginUrl] = useState<string | null>(null);
+  const [buildError, setBuildError] = useState<string | null>(configError);
   const started = useRef(false);
-  const blocked = !allowed || authError !== null;
+  const blocked =
+    !fake &&
+    (!allowed || authError !== null || !configured || buildError !== null);
 
   useEffect(() => {
-    // StrictMode reexecuta o effect: `started` garante um único replace.
-    if (blocked || started.current) return;
+    if (!fake) return;
+    loginWithToken(createFakeAccessToken());
+    clearLoginRedirect();
+    navigate('/tenants', { replace: true });
+  }, [fake, loginWithToken, navigate]);
+
+  useEffect(() => {
+    if (fake || !configured) return;
+    let active = true;
+    void buildAuth0LoginUrl(callbackUrl, false)
+      .then((url) => {
+        if (active) setLoginUrl(url);
+      })
+      .catch((err) => {
+        if (active) {
+          setBuildError(
+            err instanceof Error ? err.message : 'Falha ao iniciar login.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [callbackUrl, configured, fake]);
+
+  useEffect(() => {
+    if (blocked || started.current || !loginUrl) return;
     started.current = true;
-    markRedirect();
+    markLoginRedirect();
     window.location.replace(loginUrl);
   }, [blocked, loginUrl]);
+
+  async function handleSignupClick(e: {
+    preventDefault: () => void;
+  }): Promise<void> {
+    e.preventDefault();
+    try {
+      const url = await buildAuth0LoginUrl(callbackUrl, true);
+      markLoginRedirect();
+      window.location.assign(url);
+    } catch (err) {
+      setBuildError(
+        err instanceof Error ? err.message : 'Falha ao iniciar cadastro.',
+      );
+    }
+  }
+
+  const message = authError
+    ? `Não foi possível concluir o login (${authError}).`
+    : buildError
+      ? buildError
+      : !allowed
+        ? 'Não foi possível concluir o login automático.'
+        : 'Redirecionando para o login…';
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-slate-100">
@@ -62,30 +102,35 @@ export default function Login() {
             aria-live="polite"
             className="mt-2 text-sm text-slate-400"
           >
-            {blocked
-              ? authError
-                ? `Não foi possível concluir o login (${authError}).`
-                : 'Não foi possível concluir o login automático.'
-              : 'Redirecionando para o login…'}
+            {message}
           </p>
         </div>
 
-        <a
-          href={loginUrl}
-          className="block w-full rounded-lg border border-slate-700 bg-slate-950 py-2.5 text-center text-sm font-semibold text-slate-100 transition hover:border-blue-500 hover:text-white"
-        >
-          Entrar com Cognito
-        </a>
-
-        <p className="text-center text-sm text-slate-400">
-          Não tem conta?{' '}
+        {loginUrl ? (
           <a
-            href={buildCognitoLoginUrl(callbackUrl, true)}
-            className="font-semibold text-blue-400 transition hover:text-blue-300"
+            href={loginUrl}
+            className="block w-full rounded-lg border border-slate-700 bg-slate-950 py-2.5 text-center text-sm font-semibold text-slate-100 transition hover:border-blue-500 hover:text-white"
           >
-            Criar conta
+            Entrar com Auth0
           </a>
-        </p>
+        ) : (
+          <span className="block w-full rounded-lg border border-slate-800 bg-slate-950 py-2.5 text-center text-sm font-semibold text-slate-500">
+            Entrar com Auth0
+          </span>
+        )}
+
+        {configured && !fake && (
+          <p className="text-center text-sm text-slate-400">
+            Não tem conta?{' '}
+            <a
+              href="#signup"
+              onClick={(e) => void handleSignupClick(e)}
+              className="font-semibold text-blue-400 transition hover:text-blue-300"
+            >
+              Criar conta
+            </a>
+          </p>
+        )}
       </div>
     </div>
   );

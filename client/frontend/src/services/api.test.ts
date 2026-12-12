@@ -365,6 +365,7 @@ describe('isPublicAuthPath', () => {
     expect(isPublicAuthPath('/auth/logout')).toBe(true);
     expect(isPublicAuthPath('/auth/refresh?x=1')).toBe(true);
     expect(isPublicAuthPath('/auth/cognito/exchange')).toBe(true);
+    expect(isPublicAuthPath('/auth/auth0/exchange')).toBe(true);
     expect(isPublicAuthPath('/auth/login/')).toBe(true);
   });
 

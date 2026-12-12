@@ -19,6 +19,8 @@ import {
 const authService = vi.hoisted(() => ({
   login: vi.fn(),
   logout: vi.fn(),
+  buildAuth0LogoutUrl: vi.fn((): string | null => null),
+  clearLoginRedirect: vi.fn(),
 }));
 const apiService = vi.hoisted(() => ({
   refreshAccessToken: vi.fn(),
@@ -28,6 +30,8 @@ const apiService = vi.hoisted(() => ({
 vi.mock('../services/auth', () => ({
   login: authService.login,
   logout: authService.logout,
+  buildAuth0LogoutUrl: authService.buildAuth0LogoutUrl,
+  clearLoginRedirect: authService.clearLoginRedirect,
 }));
 vi.mock('../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/api')>();
@@ -103,6 +107,9 @@ describe('AuthContext', () => {
     authService.login.mockReset();
     authService.logout.mockReset();
     authService.logout.mockResolvedValue(undefined);
+    authService.buildAuth0LogoutUrl.mockReset();
+    authService.buildAuth0LogoutUrl.mockReturnValue(null);
+    authService.clearLoginRedirect.mockReset();
     apiService.refreshAccessToken.mockReset();
     apiService.refreshAccessToken.mockRejectedValue(
       new Error('no refresh cookie'),
@@ -184,10 +191,56 @@ describe('AuthContext', () => {
     });
 
     expect(authService.logout).toHaveBeenCalledTimes(1);
+    // O throttle do redirect de login não pode continuar bloqueado.
+    expect(authService.clearLoginRedirect).toHaveBeenCalledTimes(1);
     expect(result.current.accessToken).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.userId).toBeNull();
     expect(getAccessToken()).toBeNull();
+  });
+
+  it('signOut encerra o SSO do Auth0 após limpar a sessão local', async () => {
+    const assign = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        origin: 'http://localhost:3000',
+        pathname: '/tenants',
+        search: '',
+        hash: '',
+        assign,
+        replace: vi.fn(),
+      },
+    });
+    const logoutUrl = 'https://tenant.us.auth0.com/v2/logout?client_id=spa';
+    authService.buildAuth0LogoutUrl.mockReturnValue(logoutUrl);
+
+    try {
+      authService.login.mockResolvedValue({ access_token: makeAccessToken() });
+      const { result } = await renderAuth();
+
+      await act(async () => {
+        await result.current.login('user@example.com', 'secret');
+      });
+
+      await act(async () => {
+        result.current.signOut();
+      });
+
+      await waitFor(() => expect(assign).toHaveBeenCalledWith(logoutUrl));
+      expect(authService.buildAuth0LogoutUrl).toHaveBeenCalledWith(
+        'http://localhost:3000/login',
+      );
+      expect(authService.logout).toHaveBeenCalledTimes(1);
+      expect(result.current.accessToken).toBeNull();
+      expect(getAccessToken()).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
   });
 
   it('aguarda o logout pendente antes de um novo login', async () => {

@@ -3,8 +3,9 @@
 Dashboard web do ambiente isolado do cliente (`client/frontend/`). Console de
 gestão da plataforma LINX. Permite administrar **Tenants**,
 **Applications** e **Devices** consumindo o `identity_api` do `linx_core`.
-O login usa JWT: o `access_token` fica apenas em memória e o `refresh_token` é
-recebido em cookie `httpOnly` definido pelo backend.
+O login usa **Auth0 (Hosted UI + PKCE)** e o backend emite o JWT da
+plataforma: o `access_token` fica apenas em memória e o `refresh_token` é
+recebido em cookie `httpOnly` definido pelo `identity_api`.
 
 ## Stack
 
@@ -33,7 +34,8 @@ Drill-down hierárquico com breadcrumbs:
 
 ```
 /                                            → redireciona para /tenants
-/login                                       → tela de login JWT
+/login                                       → entrada Auth0 (redirect PKCE)
+/auth/callback                               → troca do code e destino pós-login
 /tenants                                     → lista de tenants
 /orgs                                        → alias de /tenants (pós-login)
 /tenants/:tenantId                           → workspace (Applications | Configurações)
@@ -69,7 +71,8 @@ frontend/
 │   │   └── useAsyncData.ts  # loading/erro/reload para fetches de página
 │   ├── mocks/               # handlers MSW (tenant, application, device, rule)
 │   ├── pages/
-│   │   ├── Login.tsx        # login JWT (redireciona para /orgs)
+│   │   ├── Login.tsx        # entrada Auth0 (PKCE + redirect)
+│   │   ├── AuthCallback.tsx # troca do code e redireciona pós-login
 │   │   ├── tenants/         # TenantListPage, TenantDetailPage, TenantFormModal
 │   │   ├── applications/    # ApplicationDetailPage, ApplicationFormModal
 │   │   ├── devices/         # DeviceListPage, DeviceNicknameModal
@@ -86,21 +89,58 @@ frontend/
 └── vite.config.ts
 ```
 
-## Autenticação JWT
+## Autenticação (Auth0)
 
-O fluxo de login segue o RNF-005 e usa a API real:
+O client usa **Auth0 Hosted UI com Authorization Code + PKCE**. Não há
+`client_secret` no browser e o access token fica apenas em memória.
 
-1. `Login.tsx` chama `login(email, password)` exposto pelo `AuthContext`.
-2. `services/auth.ts` envia `POST /auth/login` com `{ email, password }`.
-3. O backend devolve o `access_token` no corpo e define o `refresh_token` em um cookie `httpOnly`.
-4. O `AuthContext` mantém o `access_token` **apenas em memória** (estado do React + módulo `api.ts`). Nada é gravado em `localStorage` ou `sessionStorage`.
-5. O interceptor do Axios injeta `Authorization: Bearer <access_token>`; o `withCredentials: true` garante que o cookie de refresh seja enviado nas requisições.
-6. Após o login, a aplicação redireciona para `/orgs`. A rota canônica de organizações/tenants é `/tenants`; `/orgs` é mantida como alias aceito (destino pós-login e compatibilidade com o critério de aceite) para não criar dívida silenciosa enquanto a nomenclatura não é consolidada.
+1. `Login.tsx` monta a URL de `/authorize` do Auth0 (com `state`, `nonce`,
+   `code_challenge` S256 e `audience`) e guarda o transient em `sessionStorage`.
+   Um throttle de 60s evita loop de redirect quando o callback falha.
+2. O Auth0 autentica o usuário e volta para `/auth/callback` com `code`/`state`.
+3. `AuthCallback.tsx` valida o `state` contra o transient e chama
+   `POST /api/v1/auth/auth0/exchange` com `code`, `code_verifier`, `nonce` e
+   `redirect_uri`.
+4. O `identity_api` troca o code server-side, valida `id_token`
+   (assinatura via JWKS, issuer, audience e nonce) e emite o **access JWT da
+   plataforma** (o mesmo contrato do `control_api`). O navegador nunca usa o
+   `id_token` do Auth0 como bearer da API.
+5. O `AuthContext` mantém o access token **apenas em memória**; o refresh
+   token fica em cookie `httpOnly` definido pelo `identity_api`.
+6. Após o login, a aplicação redireciona para `/tenants` (ou `/onboarding`
+   quando o usuário ainda não tem tenant). `/orgs` continua como alias.
 
-Em caso de `401`, o token em memória é limpo e o usuário é redirecionado para `/login`.
-Como o `refresh_token` é `httpOnly`, ele não é acessível por JavaScript — não é necessário (nem possível) lê-lo com `js-cookie`.
+Em caso de `401`, o token em memória é limpo e o usuário é redirecionado para
+`/login`. O botão **Sair** do topo limpa a sessão local e redireciona para
+`/v2/logout` do Auth0 (`client_id` + `returnTo` permitido), encerrando também a
+sessão SSO.
 
-> O endpoint `POST /auth/login` precisa estar disponível no backend para o fluxo real. Com `VITE_ENABLE_MOCKS=true`, o MSW expõe um handler de `POST /auth/login` que aceita qualquer credencial não vazia e devolve um `access_token` sintético (com cookie `httpOnly` simulado no mock) para a demo local. Sem mocks, a chamada segue para a API real.
+### Configuração do tenant Auth0
+
+1. Crie uma aplicação **Single Page Application** e copie `domain` e
+   `client_id` para `VITE_AUTH0_DOMAIN`/`VITE_AUTH0_CLIENT_ID`.
+2. Cadastre a API da plataforma no Auth0 e use a mesma identifier em
+   `VITE_AUTH0_AUDIENCE` e `AUTH0_AUDIENCE` (backend). **A audience é
+   obrigatória**: sem ela o Auth0 emite token opaco (não JWT) e o login é
+   recusado com mensagem explícita.
+3. Em **Allowed Callback URLs**, **Allowed Logout URLs** e **Allowed Web
+   Origins**, inclua as origens por ambiente, por exemplo
+   `http://localhost:5173/auth/callback` e `http://localhost:5173`.
+4. Para RBAC, habilite **Add Permissions in the Access Token** na API e
+   conceda as permissões usadas pelo `Can` (`tenant:read`, `device:create`,
+   `user:read`, etc.). O `identity_api` mapeia o e-mail verificado para o
+   usuário local e emite `permissions`/`is_admin` no token da plataforma.
+5. No backend, configure `AUTH0_DOMAIN`, `AUTH0_CLIENT_ID`, `AUTH0_AUDIENCE`
+   (e opcionalmente `AUTH0_CLIENT_SECRET`) e mantenha a origem da SPA em
+   `PLATFORM_APP_URL`/`ALLOWED_ORIGINS`.
+
+Sem essas variáveis o `/login` exibe “Auth0 não configurado” com a lista do
+que falta, e `/api/v1/auth/auth0/exchange` responde `503`.
+
+> **Demo offline:** o fluxo Auth0 real não é mockado pelo MSW. Para uma demo
+> sem backend, use `VITE_ENABLE_MOCKS=true` **e** `VITE_AUTH_FAKE=true`: o
+> `Login.tsx` cria um token sintético em memória (com `exp` e permissões) e
+> entra direto em `/tenants`. Nunca habilite isso em produção.
 
 ### AuthGuard
 
@@ -138,7 +178,7 @@ O front consome o `identity_api` via `baseURL` `/api/v1`:
 
 | Recurso     | Endpoints                                                                              |
 | ----------- | -------------------------------------------------------------------------------------- |
-| Auth        | `POST /auth/login`                                                                     |
+| Auth        | `POST /auth/auth0/exchange`, `POST /auth/login` (legado/local)                          |
 | Tenant      | `POST/GET /tenant`, `GET/PATCH/DELETE /tenant/{id}`                                    |
 | Application | `POST/GET /tenant/{tid}/applications`, `GET/PATCH/DELETE .../applications/{aid}`       |
 | Device      | `GET /devices?app_id=`, `POST /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` |
@@ -362,6 +402,11 @@ npx vitest run --coverage   # cobertura (mínimo 70%)
 | `VITE_WS_URL`          | vazio                   | Base URL do WebSocket de telemetria. Vazio resolve para a mesma origem (`ws`/`wss`).                                               |
 | `VITE_WS_PROXY_TARGET` | `http://localhost:8000` | Alvo do proxy `/ws` no dev server. Aponte para um `telemetry_consumer` alcançável (o default `localhost:8000` é o `identity_api`). |
 | `VITE_ENABLE_MOCKS`    | `false`                 | Liga o MSW no bundle. Use `true` para demos sem backend.                                                                           |
+| `VITE_AUTH0_DOMAIN`    | vazio (obrigatório)     | Domínio do tenant Auth0, sem `https://` (ex.: `empresa.us.auth0.com`).                                                             |
+| `VITE_AUTH0_CLIENT_ID` | vazio (obrigatório)     | Client ID da aplicação SPA no Auth0.                                                                                               |
+| `VITE_AUTH0_AUDIENCE`  | vazio (obrigatório)     | Identifier da API no Auth0; garante access token JWT (não opaco). Deve casar com `AUTH0_AUDIENCE` no backend.                      |
+| `VITE_AUTH0_SCOPE`     | `openid profile email`  | Escopos OIDC pedidos na Hosted UI.                                                                                                 |
+| `VITE_AUTH_FAKE`       | `false`                 | Demo offline: com `VITE_ENABLE_MOCKS=true`, cria token sintético em memória. Nunca use em produção.                                |
 
 ## Docker
 
@@ -377,6 +422,18 @@ docker run --rm -p 8080:80 \
   -e BACKEND_URL=http://host.docker.internal:8000 \
   -e WS_BACKEND_URL=http://host.docker.internal:8000 \
   frontend:dev
+```
+
+Vite inlineia as variáveis em **build time**; a imagem de produção precisa
+receber os `ARG` do Auth0 no build (o Compose e o workflow de publish passam
+por ambiente). Sem eles a SPA sobe exibindo “Auth0 não configurado”:
+
+```bash
+docker build -t frontend:dev \
+  --build-arg VITE_AUTH0_DOMAIN=empresa.us.auth0.com \
+  --build-arg VITE_AUTH0_CLIENT_ID=<client_id_spa> \
+  --build-arg VITE_AUTH0_AUDIENCE=https://api.linx.example \
+  .
 ```
 
 Para habilitar mocks em um container de demonstração:
