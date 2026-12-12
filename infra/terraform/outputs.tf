@@ -68,3 +68,8 @@ output "alb_https_enabled" {
   description = "true quando o ALB está habilitado e há certificado ACM configurado."
   value       = var.enable_alb && var.alb_certificate_arn != ""
 }
+
+output "backup_bucket_name" {
+  description = "Bucket S3 dos dumps diários do PostgreSQL (issue #107)."
+  value       = aws_s3_bucket.backups.bucket
+}

@@ -21,6 +21,7 @@ opcional. O estado fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10
 | Observabilidade | Log Group `/linx/dev/k3s/containers`, dois filtros de métrica, tópico SNS, alarmes de CPU/status/erros, três dashboards por domínio e quatro consultas Logs Insights. O Fluent Bit é um DaemonSet em `infra/kubernetes/base/fluent-bit.yaml`, aplicado separadamente. |
 | ALB | Opt-in (`enable_alb = true`), público, em duas AZs. Target groups `instance` na 30080 (`identity-api`, health `GET /health`) e na 30081 (`frontend`, health `GET /`), além do listener dedicado 8080 para o CloudFront da SPA. HTTP 80 e HTTPS 443 opcional via certificado ACM. |
 | Segredos da app | Parâmetro SSM opcional `/linx/app-secrets` (`SecureString`, env-file) criado só quando `linx_app_secrets_env` é informado. |
+| Backup | Bucket S3 `linx-backups-<hex>` com versioning, SSE-S3, Public Access Block e lifecycle de 7 dias (`postgres/`); o CronJob `postgres-backup` sobe o dump diário. Policy mínima `PostgresBackupS3` no role do nó. |
 
 ## Backend S3 — bootstrap (uma única vez)
 
@@ -557,6 +558,20 @@ As imagens padrão são as tags `:dev` do Docker Hub. Detalhes de Namespace,
 Secrets, mTLS e overlays estão em
 [`infra/kubernetes/README.md`](../kubernetes/README.md).
 
+### Bucket de backup (issue #107)
+
+O Terraform cria `linx-backups-<hex>`. Depois do apply, preencha o ConfigMap
+`linx-config` com o nome do bucket (o CronJob `postgres-backup` lê essa chave):
+
+```bash
+terraform -chdir=infra/terraform output -raw backup_bucket_name
+# edite BACKUP_S3_BUCKET em infra/kubernetes/base/linx-config.yaml e reaplique
+kubectl apply -k infra/kubernetes
+```
+
+O runbook de backup/restore está em
+[`docs/devops/backup-restore.md`](../../docs/devops/backup-restore.md).
+
 ## Limitações e trade-offs
 
 - **Workloads em uma única AZ:** master e workers ficam na subnet da primeira
@@ -653,6 +668,7 @@ Sintomas comuns:
 | `sns_alerts_topic_arn` | ARN do tópico SNS de alarmes. |
 | `alb_dns_name` | DNS do ALB (null com `enable_alb = false`). |
 | `alb_https_enabled` | `true` se ALB + certificado ACM estão configurados. |
+| `backup_bucket_name` | Bucket S3 dos dumps diários do PostgreSQL (`postgres-backup`). |
 | `frontend_bucket_name` | Bucket S3 privado do site (null com `enable_alb = false`). |
 | `frontend_cloudfront_url` | URL pública do site no CloudFront (null com `enable_alb = false`). |
 | `frontend_cloudfront_distribution_id` | ID da distribuição (null com `enable_alb = false`). |
