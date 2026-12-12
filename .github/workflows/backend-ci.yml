@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api]
+        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api, services/integration_edge, services/telemetry_edge]
     defaults:
       run:
         working-directory: linx_core
@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api]
+        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api, services/integration_edge, services/telemetry_edge]
     services:
       postgres:
         image: postgres:15-alpine
@@ -111,6 +111,8 @@ jobs:
           poetry -C services/jobs_worker install
           poetry -C services/jobs_status_worker install
           poetry -C services/notifications_api install
+          poetry -C services/integration_edge install
+          poetry -C services/telemetry_edge install
 
       - name: Apply migrations
         run: poetry -C services/identity_api run alembic -c ../../alembic.ini upgrade head
