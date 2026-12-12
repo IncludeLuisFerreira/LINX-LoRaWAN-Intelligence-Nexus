@@ -30,7 +30,9 @@ def upgrade() -> None:
         sa.Column("dev_eui", sa.String(length=16), nullable=False),
         sa.Column("triggered_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("message", sa.Text(), nullable=False),
-        sa.Column("notified", sa.Boolean(), nullable=False, server_default="false"),
+        sa.Column(
+            "notified", sa.Boolean(), nullable=False, server_default="false"
+        ),
         sa.ForeignKeyConstraint(
             ["rule_id"],
             ["rule.id"],
