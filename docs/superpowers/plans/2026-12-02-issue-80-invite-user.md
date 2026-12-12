@@ -649,7 +649,7 @@ Em `infra/kubernetes/base/linx-config.yaml`, junto das variáveis de rate limit:
 ```bash
 cd /home/includeluisferreira/Documentos/projetos/reais/Linx-80-invite-user
 POSTGRES_PASSWORD=x CHIRPSTACK_API_TOKEN=x SERVICE_TOKEN=x \
-  PROVISIONER_SERVICE_TOKEN=x TENANT_SERVICE_TOKEN=x DOCKER_GID=990 \
+  PROVISIONER_SERVICE_TOKEN=x APP_SERVICE_TOKEN_PEPPER=x DOCKER_GID=990 \
   RABBITMQ_ADMIN_PASSWORD=x \
   docker compose -f linx_core/docker-compose.yml config -q
 kubectl kustomize infra/kubernetes/base >/dev/null

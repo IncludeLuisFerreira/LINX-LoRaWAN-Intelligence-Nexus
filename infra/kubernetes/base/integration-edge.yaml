@@ -1,0 +1,82 @@
+# Borda pública da API externa (#367). O api-gateway roteia
+# /api/v1/ext/ para cá; o edge aplica auth por API key, escopo, rate limit
+# e auditoria, e faz proxy para control-api/telemetry-edge.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: integration-edge
+  namespace: linx
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: integration-edge
+  template:
+    metadata:
+      labels:
+        app: integration-edge
+    spec:
+      containers:
+        - name: integration-edge
+          image: includeluisferreira/integration-edge:dev
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: linx-config
+            - secretRef:
+                name: linx-secrets
+          env:
+            - name: CONTROL_API_URL
+              value: http://control-api.linx.svc.cluster.local:8000
+            - name: TELEMETRY_EDGE_URL
+              value: http://telemetry-edge.linx.svc.cluster.local:8000
+            # Redis dedicado ao cache de credenciais/rate limit (DB 2).
+            - name: EXT_REDIS_URL
+              value: redis://redis.linx.svc.cluster.local:6379/2
+            - name: EXT_CACHE_TTL_SECONDS
+              value: "30"
+            - name: EXT_API_RATE_LIMIT_DEFAULT
+              value: 60/minute
+            - name: EXT_RATE_LIMIT_FAIL_OPEN
+              value: "false"
+            - name: ENVIRONMENT
+              value: production
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: integration-edge
+  namespace: linx
+spec:
+  selector:
+    app: integration-edge
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

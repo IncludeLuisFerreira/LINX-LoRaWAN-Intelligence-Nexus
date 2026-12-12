@@ -88,8 +88,9 @@ operacional do tenant.
 
 A imagem `linx-tenant-app:latest` é um alvo mínimo para validar o
 provisionamento Docker do Linx Core (issue #58). Ela expõe `/health` público e
-`/info` protegido por `TENANT_SERVICE_TOKEN`, e o provisioner injeta `APP_ID`,
-`DB_PASSWORD`, `MQTT_TOPIC` e `TENANT_SERVICE_TOKEN` no container — nunca o
+`/info` protegido por `APP_SERVICE_TOKEN` (derivado por aplicação), e o
+provisioner injeta `APP_ID`, `DB_PASSWORD`, `MQTT_TOPIC` e
+`APP_SERVICE_TOKEN` no container — nunca o
 `SERVICE_TOKEN` do plano de controle.
 
 ```bash

@@ -22,6 +22,8 @@ from linx_shared.models import (
 
 def test_all_tables_registered():
     assert set(Base.metadata.tables) == {
+        "api_credentials",
+        "api_request_log",
         "application",
         "application_instances",
         "devices",
@@ -30,6 +32,8 @@ def test_all_tables_registered():
         "tenant",
         "tenant_user",
         "user",
+        "webhook_deliveries",
+        "webhook_endpoints",
     }
 
 
@@ -122,8 +126,10 @@ def test_db_base_import_registers_models():
         check=True,
     )
     expected = (
-        "['application', 'application_instances', 'devices', 'job_outbox', "
-        "'jobs', 'tenant', 'tenant_user', 'user']"
+        "['api_credentials', 'api_request_log', 'application', "
+        "'application_instances', 'devices', 'job_outbox', 'jobs', "
+        "'tenant', 'tenant_user', 'user', 'webhook_deliveries', "
+        "'webhook_endpoints']"
     )
     assert result.stdout.strip() == expected
 

@@ -14,6 +14,7 @@ from concurrent import futures
 from uuid import UUID
 
 import grpc
+from linx_shared.app_service_token import app_service_token_matches
 from linx_shared.core.config import require_secret
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
 from sqlalchemy import select
@@ -53,13 +54,24 @@ def _authorize(context, expected_token: str) -> None:
         context.abort(grpc.StatusCode.UNAUTHENTICATED, "Not authorized")
 
 
+def validate_app_service_token(app_id: str, provided_token: str) -> bool:
+    """Valida a credencial interna da aplicação contra o ``app_id``.
+
+    Deriva o token esperado de ``APP_SERVICE_TOKEN_PEPPER`` e compara em
+    tempo constante. Uma credencial da aplicação A nunca valida a aplicação
+    B, pois o ``app_id`` entra na mensagem do HMAC.
+    """
+    pepper = (settings.app_service_token_pepper or "").strip()
+    return app_service_token_matches(provided_token, app_id, pepper)
+
+
 def ensure_agent_report_token(app_settings: ControleSettings) -> None:
     """Rejeita o startup quando o token do RPC está ausente, fraco ou repetido.
 
     Obrigatório quando GRPC_ENABLED=true: o processo falha rápido em vez de
     subir exposto. O valor também não pode coincidir com os outros tokens do
     sistema (SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN,
-    TENANT_AGENT_SERVICE_TOKEN e TENANT_SERVICE_TOKEN).
+    TENANT_AGENT_SERVICE_TOKEN e APP_SERVICE_TOKEN_PEPPER).
     """
     if not app_settings.grpc_enabled:
         return
@@ -79,7 +91,7 @@ def ensure_agent_report_token(app_settings: ControleSettings) -> None:
         "TENANT_AGENT_SERVICE_TOKEN": (
             app_settings.tenant_agent_service_token
         ),
-        "TENANT_SERVICE_TOKEN": app_settings.tenant_service_token,
+        "APP_SERVICE_TOKEN_PEPPER": app_settings.app_service_token_pepper,
     }
     for name, value in others.items():
         cleaned = (value or "").strip()

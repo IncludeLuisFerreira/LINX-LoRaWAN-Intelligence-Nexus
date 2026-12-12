@@ -68,30 +68,30 @@ def _validate_secret(token: str, name: str) -> None:
 def ensure_service_token() -> None:
     """Falha o startup se alguma credencial estiver ausente ou fraca.
 
-    ``tenant_service_token`` é injetado no container do tenant;
-    ``provisioner_service_token`` autentica a chamada gRPC do identity_api.
-    Eles precisam ser segredos reais e distintos entre si e do
+    ``app_service_token_pepper`` deriva o ``APP_SERVICE_TOKEN`` injetado em
+    cada container; ``provisioner_service_token`` autentica a chamada gRPC do
+    identity_api. Eles precisam ser segredos reais e distintos entre si e do
     ``SERVICE_TOKEN`` do plano de controle: um tenant comprometido não pode
     herdar credencial administrativa.
     """
-    tenant_token = (settings.tenant_service_token or "").strip()
+    pepper = (settings.app_service_token_pepper or "").strip()
     provisioner_token = (settings.provisioner_service_token or "").strip()
     control_plane_token = (settings.service_token or "").strip()
 
-    _validate_secret(tenant_token, "TENANT_SERVICE_TOKEN")
+    _validate_secret(pepper, "APP_SERVICE_TOKEN_PEPPER")
     _validate_secret(provisioner_token, "PROVISIONER_SERVICE_TOKEN")
     if secrets.compare_digest(
-        tenant_token.encode("utf-8"), provisioner_token.encode("utf-8")
+        pepper.encode("utf-8"), provisioner_token.encode("utf-8")
     ):
         raise RuntimeError(
-            "TENANT_SERVICE_TOKEN and PROVISIONER_SERVICE_TOKEN must be "
+            "APP_SERVICE_TOKEN_PEPPER and PROVISIONER_SERVICE_TOKEN must be "
             "different values."
         )
     if control_plane_token and secrets.compare_digest(
-        tenant_token.encode("utf-8"), control_plane_token.encode("utf-8")
+        pepper.encode("utf-8"), control_plane_token.encode("utf-8")
     ):
         raise RuntimeError(
-            "TENANT_SERVICE_TOKEN must differ from the control-plane "
+            "APP_SERVICE_TOKEN_PEPPER must differ from the control-plane "
             "SERVICE_TOKEN."
         )
 
@@ -155,7 +155,7 @@ class DockerProvisionerServicer(
                     bind_host=settings.provision_bind_host,
                     network_prefix=settings.provision_network_prefix,
                     container_port=settings.provision_container_port,
-                    tenant_service_token=settings.tenant_service_token,
+                    app_service_token_pepper=settings.app_service_token_pepper,
                 )
             finally:
                 # Cada requisição cria um DockerClient; fecha a sessão HTTP

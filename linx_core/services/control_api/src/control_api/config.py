@@ -1,3 +1,4 @@
+import secrets
 from typing import Literal
 
 from cryptography.hazmat.primitives import serialization
@@ -25,7 +26,7 @@ class ControleSettings(Settings):
     tenant_agent_grpc_timeout_seconds: float = 5.0
     tenant_agent_grpc_allow_insecure: bool = False
     tenant_agent_service_token: str = Field(default="", repr=False)
-    tenant_service_token: str = Field(default="", repr=False)
+    app_service_token_pepper: str = Field(default="", repr=False)
     chirpstack_host: str = "localhost:8080"
     chirpstack_api_token: str = Field(default="", repr=False)
     chirpstack_use_tls: bool = True
@@ -64,6 +65,12 @@ class ControleSettings(Settings):
     mosquitto_admin_ca_cert: str | None = None
     mosquitto_admin_timeout_seconds: float = 5.0
     mosquitto_tenant_secret: str = Field(default="", repr=False)
+    api_key_pepper: str = Field(repr=False)
+    edge_service_token: str = Field(repr=False)
+    ext_redis_url: str = "redis://redis:6379/2"
+    ext_cache_ttl_seconds: int = 30
+    ext_api_rate_limit_default: str = "60/minute"
+    ext_rate_limit_fail_open: bool = False
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -101,6 +108,11 @@ class ControleSettings(Settings):
     @classmethod
     def _validate_chirpstack_api_token(cls, value: str) -> str:
         return require_secret("CHIRPSTACK_API_TOKEN", value)
+
+    @field_validator("api_key_pepper")
+    @classmethod
+    def _validate_api_key_pepper(cls, value: str) -> str:
+        return require_secret("API_KEY_PEPPER", value)
 
     @field_validator("mosquitto_admin_ca_cert", mode="before")
     @classmethod
@@ -166,6 +178,28 @@ class ControleSettings(Settings):
         return self
 
     @model_validator(mode="after")
+    def _validate_edge_service_token(self) -> "ControleSettings":
+        token = require_secret("EDGE_SERVICE_TOKEN", self.edge_service_token)
+        others = {
+            "SERVICE_TOKEN": self.service_token,
+            "PROVISIONER_SERVICE_TOKEN": self.provisioner_service_token,
+            "TENANT_AGENT_SERVICE_TOKEN": self.tenant_agent_service_token,
+            "APP_SERVICE_TOKEN_PEPPER": self.app_service_token_pepper,
+            "AGENT_REPORT_TOKEN": self.agent_report_token,
+            "NOTIFICATIONS_SERVICE_TOKEN": self.notifications_service_token,
+        }
+        for name, value in others.items():
+            cleaned = (value or "").strip()
+            if cleaned and secrets.compare_digest(
+                token.encode("utf-8"), cleaned.encode("utf-8")
+            ):
+                raise ValueError(
+                    f"EDGE_SERVICE_TOKEN must differ from {name}."
+                )
+        self.edge_service_token = token
+        return self
+
+    @model_validator(mode="after")
     def _validate_mosquitto_admin(self) -> "ControleSettings":
         if self.mosquitto_admin_host:
             self.mosquitto_admin_password = require_secret(
@@ -221,4 +255,4 @@ class ControleSettings(Settings):
         return value
 
 
-settings = ControleSettings()
+settings = ControleSettings()  # type: ignore[call-arg]

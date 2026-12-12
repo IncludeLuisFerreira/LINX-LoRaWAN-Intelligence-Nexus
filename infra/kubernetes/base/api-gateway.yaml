@@ -30,6 +30,15 @@ data:
         location = /health {
           proxy_pass http://identity-api.linx.svc.cluster.local:8000/health;
         }
+        # API externa headless (#367). Sem buffering e com timeouts longos
+        # para preservar o SSE de /api/v1/ext/v1/apps/{app_id}/stream; o
+        # integration-edge cuida de auth, escopo, rate limit e auditoria.
+        location ^~ /api/v1/ext/ {
+          proxy_pass http://integration-edge.linx.svc.cluster.local:8000;
+          proxy_buffering off;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+        }
         # Convite continua no identity_api (usa Redis e token de convite).
         location ~ ^/api/v1/tenant/[^/]+/invite(/|$) {
           proxy_pass http://identity-api.linx.svc.cluster.local:8000;

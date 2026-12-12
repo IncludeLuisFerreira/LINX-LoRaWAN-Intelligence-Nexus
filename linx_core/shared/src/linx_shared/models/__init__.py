@@ -1,4 +1,6 @@
 from linx_shared.db.base_class import Base
+from linx_shared.models.api_credential import ApiCredential
+from linx_shared.models.api_request_log import ApiRequestLog
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.device import Device
@@ -7,6 +9,8 @@ from linx_shared.models.job_outbox import JobOutbox
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
+from linx_shared.models.webhook_delivery import WebhookDelivery
+from linx_shared.models.webhook_endpoint import WebhookEndpoint
 
 __all__ = [
     "Base",
@@ -18,4 +22,8 @@ __all__ = [
     "Device",
     "Job",
     "JobOutbox",
+    "ApiCredential",
+    "ApiRequestLog",
+    "WebhookEndpoint",
+    "WebhookDelivery",
 ]

@@ -27,6 +27,7 @@ from control_api.notifications_client import (
     ensure_notifications_configured,
 )
 from control_api.routes.alerts import router as alerts_router
+from control_api.routes.api_credentials import router as api_credentials_router
 from control_api.routes.application import router as application_router
 from control_api.routes.application_status import (
     router as application_status_router,
@@ -34,10 +35,16 @@ from control_api.routes.application_status import (
 from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
 from control_api.routes.downlinks import router as downlinks_router
+from control_api.routes.external import router as external_router
+from control_api.routes.internal_credentials import (
+    router as internal_credentials_router,
+)
 from control_api.routes.jobs import router as jobs_router
 from control_api.routes.membership import router as membership_router
 from control_api.routes.rules import router as rules_router
 from control_api.routes.tenant import router as tenant_router
+from control_api.routes.webhooks import router as webhooks_router
+from control_api.routes.webhooks_jwt import router as webhooks_jwt_router
 
 logger = logging.getLogger(__name__)
 
@@ -184,11 +191,16 @@ def create_app() -> FastAPI:
     application.include_router(devices_router)
     application.include_router(downlinks_router)
     application.include_router(application_router)
+    application.include_router(api_credentials_router)
     application.include_router(application_status_router)
     application.include_router(alerts_router)
     application.include_router(jobs_router)
     application.include_router(tenant_router)
     application.include_router(membership_router)
+    application.include_router(internal_credentials_router)
+    application.include_router(external_router)
+    application.include_router(webhooks_router)
+    application.include_router(webhooks_jwt_router)
 
     return application
 

@@ -76,7 +76,7 @@ cp infra/kubernetes/linx-secrets.example.env infra/kubernetes/linx-secrets.env
 #   DATABASE_URL  -> postgres-0.postgres.linx.svc.cluster.local:5432
 #   SERVICE_TOKEN
 #   PROVISIONER_SERVICE_TOKEN
-#   TENANT_SERVICE_TOKEN
+#   APP_SERVICE_TOKEN_PEPPER
 #   RABBITMQ_*
 #   CHIRPSTACK_API_TOKEN (deixe change-me; será criado no passo 6)
 
