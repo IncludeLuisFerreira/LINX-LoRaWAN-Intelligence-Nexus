@@ -144,12 +144,17 @@ class ApiCredentialService:
             )
 
         now = self._now()
+        # Rotação de chave expirada deve produzir chave utilizável: não herda
+        # uma expiração passada (só preserva expiração nula ou futura).
+        expires_at = old.expires_at
+        if expires_at is not None and _as_utc(expires_at) <= now:
+            expires_at = None
         new, full_key = self._build_credential(
             session,
             application_id=old.application_id,
             name=old.name,
             scopes=list(old.scopes or []),
-            expires_at=old.expires_at,
+            expires_at=expires_at,
             created_by=old.created_by,
             rotated_from_id=old.id,
         )

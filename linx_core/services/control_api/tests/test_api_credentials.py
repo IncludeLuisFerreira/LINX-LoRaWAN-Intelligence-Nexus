@@ -185,6 +185,30 @@ def test_rotate_revokes_old_and_sets_rotated_from(
         service.validate(old_key, session=db_session)
 
 
+def test_rotate_expired_yields_valid_key(
+    db_session, application, redis_client
+):
+    service = _service(redis_client)
+    credential, _ = service.create(
+        db_session,
+        application_id=application.id,
+        name="Expirada",
+        scopes=["devices:read"],
+        expires_at=None,
+        created_by=None,
+    )
+    # A criação rejeita expiração passada, então forçamos no banco.
+    credential.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    db_session.commit()
+
+    new, new_key = service.rotate(db_session, credential.id)
+
+    assert new.expires_at is None
+    validated = service.validate(new_key, session=db_session)
+    assert validated["credential_id"] == new.id
+    assert validated["expires_at"] is None
+
+
 def test_revoke_idempotent(db_session, application, redis_client):
     service = _service(redis_client)
     credential, _ = service.create(
