@@ -58,7 +58,9 @@ def _reset_fake_exchanges():
 def _settings(**overrides):
     values = {
         "rabbit_url": "amqp://telemetry:telemetry@localhost:5672/",
-        "store_url": "postgresql://tenant:tenantpass@localhost:55442/telemetry",
+        "store_url": (
+            "postgresql://tenant:tenantpass@localhost:55442/telemetry"
+        ),
     }
     values.update(overrides)
     return Settings(**values)

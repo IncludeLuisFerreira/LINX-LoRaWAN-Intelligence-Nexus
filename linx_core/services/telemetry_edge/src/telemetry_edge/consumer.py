@@ -130,7 +130,9 @@ class TelemetryConsumer:
         self._handler = handler
         self._loop = loop
         if amqp is None:
-            from linx_shared.messaging import pika_compat as amqp  # noqa: PLC0415
+            from linx_shared.messaging import (  # noqa: PLC0415
+                pika_compat as amqp,
+            )
         self._amqp = amqp
         self._connection_factory = connection_factory or amqp.Connection
         self._connection: Any = None

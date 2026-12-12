@@ -47,7 +47,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.fanout = fanout
     app.state.consumer = consumer
     consumer.start(asyncio.get_running_loop())
-    logger.info("telemetry-edge iniciado (fila %s)", settings.central_queue_name)
+    logger.info(
+        "telemetry-edge iniciado (fila %s)", settings.central_queue_name
+    )
     try:
         yield
     finally:
