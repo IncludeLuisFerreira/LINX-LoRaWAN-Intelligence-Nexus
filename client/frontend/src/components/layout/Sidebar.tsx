@@ -1,6 +1,14 @@
 import { NavLink } from 'react-router-dom';
 import { cn } from '../../utils/cn';
-import { Bell, Building, Cpu, Device, Layers, Rules } from '../ui/icons';
+import {
+  Bell,
+  Building,
+  Cpu,
+  Device,
+  History,
+  Layers,
+  Rules,
+} from '../ui/icons';
 
 const navItems = [
   { label: 'Tenants', path: '/tenants', icon: Building },
@@ -8,6 +16,7 @@ const navItems = [
   { label: 'Regras', path: '/rules', icon: Rules },
   { label: 'Alertas', path: '/alerts', icon: Bell },
   { label: 'Dashboard', path: '/dashboard', icon: Layers },
+  { label: 'Histórico', path: '/history', icon: History },
   { label: 'Onboarding', path: '/onboarding', icon: Cpu },
 ];
 

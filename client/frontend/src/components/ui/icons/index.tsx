@@ -94,6 +94,14 @@ export const Rules = (p: IconProps) => (
   </Base>
 );
 
+export const History = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M3 3v5h5" />
+    <path d="M3.05 13A9 9 0 1 0 6 5.3L3 8" />
+    <path d="M12 7v5l4 2" />
+  </Base>
+);
+
 export const Bell = (p: IconProps) => (
   <Base {...p}>
     <path d="M6 8a6 6 0 1 1 12 0c0 7 3 7 3 7H3s3 0 3-7" />

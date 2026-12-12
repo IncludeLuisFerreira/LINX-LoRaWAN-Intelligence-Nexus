@@ -284,6 +284,38 @@ describe('telemetry handlers', () => {
     expect(body.next_cursor).toContain('aabbccddeeff0004');
   });
 
+  it('paginates older events with the before cursor without repeating', async () => {
+    const first = (await (
+      await fetch(`${base}/telemetry?dev_eui=aabbccddeeff0004&limit=5`)
+    ).json()) as {
+      items: { time: string }[];
+      next_cursor: string;
+    };
+    const second = (await (
+      await fetch(
+        `${base}/telemetry?dev_eui=aabbccddeeff0004&limit=5&before=${encodeURIComponent(
+          first.next_cursor,
+        )}`,
+      )
+    ).json()) as {
+      items: { time: string }[];
+      next_cursor: string | null;
+    };
+
+    expect(second.items).toHaveLength(5);
+    expect(Date.parse(second.items[0].time)).toBeLessThan(
+      Date.parse(first.items[first.items.length - 1].time),
+    );
+  });
+
+  it('rejects an invalid before cursor with 422', async () => {
+    const res = await fetch(
+      `${base}/telemetry?dev_eui=aabbccddeeff0004&before=not-a-cursor`,
+    );
+
+    expect(res.status).toBe(422);
+  });
+
   it('rejects a missing dev_eui with 422', async () => {
     const res = await fetch(`${base}/telemetry`);
 
