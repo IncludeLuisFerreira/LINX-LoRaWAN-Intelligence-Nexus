@@ -11,6 +11,7 @@ import {
   getAccessToken,
   getAccessTokenSnapshot,
   getErrorMessage,
+  getRefreshCooldownUntil,
   isPublicAuthPath,
   REFRESH_TIMEOUT_MS,
   refreshAccessToken,
@@ -487,6 +488,32 @@ describe('api 401 refresh', () => {
     expect(unauthorized).toHaveBeenCalledTimes(1);
     expect(getAccessToken()).toBeNull();
     expect(results.every((result) => result.status === 'rejected')).toBe(true);
+  });
+
+  it('preserva o cooldown anti-storm de refresh em clearAccessToken', async () => {
+    installAdapter(async (config) => {
+      if (config.url === '/auth/refresh') {
+        // Falha de rede (sem response): não é 401, então o interceptor marca
+        // cooldown antes de encerrar a sessão.
+        throw requestError(config);
+      }
+      throw requestError(config, 401);
+    });
+
+    await expect(api.get('/protected')).rejects.toBeTruthy();
+
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+    expect(getAccessToken()).toBeNull();
+
+    const cooldown = getRefreshCooldownUntil();
+    expect(cooldown).toBeGreaterThan(Date.now());
+
+    // Regressão: quando clearAccessToken delegava a setAccessToken(null), o
+    // cooldown era zerado e o backend degradado levava uma nova rajada de
+    // refresh.
+    clearAccessToken();
+
+    expect(getRefreshCooldownUntil()).toBe(cooldown);
   });
 
   it('does not refresh without an in-memory token', async () => {
