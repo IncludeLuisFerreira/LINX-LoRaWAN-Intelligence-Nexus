@@ -14,6 +14,7 @@ from linx_shared.models.api_request_log import ApiRequestLog
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from control_api.api_credentials import ApiCredentialService
 from control_api.config import settings
@@ -79,6 +80,22 @@ def test_validate_invalid_401(db_session, application, service):
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Invalid API key"}
+
+
+def test_validate_infrastructure_failure_503(monkeypatch):
+    def _raise(*_args, **_kwargs):
+        raise SQLAlchemyError("database unavailable")
+
+    monkeypatch.setattr(ApiCredentialService, "validate", _raise)
+
+    response = client.post(
+        VALIDATE_URL,
+        json={"key": KEY_PREFIX + "x" * 43},
+        headers=EDGE_HEADERS,
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Credential validation unavailable"}
 
 
 def test_validate_revoked_401(db_session, application, service):

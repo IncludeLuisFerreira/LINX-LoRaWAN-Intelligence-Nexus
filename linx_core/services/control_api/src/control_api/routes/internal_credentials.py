@@ -28,7 +28,10 @@ from pydantic import (
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from control_api.api_credentials import ApiCredentialService
+from control_api.api_credentials import (
+    ApiCredentialService,
+    InvalidApiKeyError,
+)
 from control_api.config import settings
 
 logger = logging.getLogger(__name__)
@@ -160,15 +163,22 @@ def validate_api_credential(
 ) -> dict[str, object]:
     try:
         return service.validate(payload.key, session=db)
-    except Exception as exc:  # noqa: BLE001 - qualquer falha vira 401 genérico
-        # Nunca logar a chave: apenas a classe do erro.
-        logger.warning(
-            "internal api credential validation failed: %s",
-            type(exc).__name__,
-        )
+    except InvalidApiKeyError as exc:
+        # Chave inválida/revogada/expirada: resposta genérica, nunca logar key.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=INVALID_API_KEY_DETAIL,
+        ) from exc
+    except SQLAlchemyError as exc:
+        # Falha de infraestrutura não é credencial inválida: o edge deve poder
+        # distinguir indisponibilidade de chave inválida.
+        logger.warning(
+            "internal api credential validation unavailable: %s",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Credential validation unavailable",
         ) from exc
 
 
@@ -212,8 +222,12 @@ def ingest_api_request_logs(
         try:
             db.add(log)
             db.commit()
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
             db.rollback()
+            logger.warning(
+                "internal api request log ingest failed: %s",
+                type(exc).__name__,
+            )
             skipped += 1
             continue
         ingested += 1
