@@ -16,4 +16,5 @@ resources:
   - frontend.yaml
   - jobs-worker.yaml
   - jobs-status-worker.yaml
+  - postgres-backup.yaml
   - fluent-bit.yaml

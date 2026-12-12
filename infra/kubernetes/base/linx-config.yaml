@@ -57,6 +57,11 @@ data:
   RATE_LIMIT_DEFAULT: "100/minute"
   RATE_LIMIT_LOGIN: "10/minute"
   REDIS_URL: "redis://redis.linx.svc.cluster.local:6379/1"
+  # Backup do PostgreSQL (issue #107). Preencha BACKUP_S3_BUCKET com
+  #   terraform -chdir=infra/terraform output -raw backup_bucket_name
+  BACKUP_S3_BUCKET: ""
+  BACKUP_S3_PREFIX: "postgres"
+  AWS_REGION: "us-east-2"
   # Pod network do k3s (10.42.0.0/16). Ajuste para o CIDR real do
   # ingress/proxy do cluster; nunca use "*". Não inclua redes de clientes.
   FORWARDED_ALLOW_IPS: "10.42.0.0/16"
