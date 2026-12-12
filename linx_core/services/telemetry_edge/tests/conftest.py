@@ -16,3 +16,7 @@ os.environ.setdefault(
     "WEBHOOK_DB_URL",
     "postgresql+psycopg://linx:ci-db-pass@localhost:55440/linx",
 )
+# Slice I: autenticação do stream (edge/bearer/ticket).
+os.environ.setdefault("EDGE_SERVICE_TOKEN", "test-edge-token")
+os.environ.setdefault("STREAM_TICKET_SECRET", "test-stream-ticket-secret")
+os.environ.setdefault("CONTROL_API_URL", "http://control_api.test")
