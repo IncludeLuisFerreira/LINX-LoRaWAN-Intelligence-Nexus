@@ -22,13 +22,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Reject mocks enabled in production build
+        working-directory: .
         run: |
-          matches=$(grep -rniE 'VITE_ENABLE_MOCKS[[:space:]]*=[[:space:]]*.?true' .env* Dockerfile* nginx* 2>/dev/null || true)
-          if [ -n "$matches" ]; then
-            printf '%s\n' "$matches"
-            echo "::error::VITE_ENABLE_MOCKS=true não pode ser habilitado em build de produção."
-            exit 1
-          fi
+          ./scripts/check_mocks_disabled.sh
+          python3 scripts/test_check_mocks_disabled.py
 
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

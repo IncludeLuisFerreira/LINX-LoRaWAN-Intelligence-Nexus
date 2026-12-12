@@ -228,6 +228,9 @@ export function refreshAccessToken(): Promise<string> {
     .post<RefreshResponse>('/auth/refresh', undefined, {
       withCredentials: true,
       signal: controller.signal,
+      // Anti-CSRF exigido pelo backend (#297): formulários HTML cross-site
+      // não conseguem definir este header; um 403 encerra a sessão.
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
     })
     .then(({ data }) => {
       if (generation !== sessionGeneration) {

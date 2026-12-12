@@ -46,9 +46,12 @@ Request:
 ```http
 POST /api/v1/auth/refresh HTTP/1.1
 Cookie: refresh_token=<jwt>
+X-Requested-With: XMLHttpRequest
 ```
 
-Sem body.
+Sem body. O header `X-Requested-With: XMLHttpRequest` é obrigatório desde o
+hardening do cookie (#297): formulários HTML cross-site não conseguem definir
+headers customizados, então a ausência/diferença retorna `403`.
 
 Response `200`:
 
@@ -74,6 +77,13 @@ Erros:
 | Status | Condição |
 | --- | --- |
 | `401` | cookie ausente, JWT malformado, assinatura inválida, expirado, `alg` diferente de RS256, claims obrigatórias ausentes, `type != "refresh"`, `sub` inválido, usuário inexistente ou inativo |
+| `403` | header `X-Requested-With: XMLHttpRequest` ausente ou com valor diferente |
+
+Corpo do `403`:
+
+```json
+{"detail": "Missing or invalid anti-CSRF header"}
+```
 
 Corpo do `401`:
 
@@ -159,8 +169,12 @@ Nenhuma alteração de schema, migration ou tabela. A tabela `user` já contém
 
 1. **Sem rotação:** token roubado continua válido por até 7 dias. Rotação e
    revogação por `jti` ficam para follow-up, conforme a issue.
-2. **CSRF:** mitigado por `SameSite=Lax` e `Path=/api/v1/auth`; não há token
-   CSRF nesta issue.
+2. **CSRF:** mitigado por `SameSite=Strict` em produção (`Lax` fora) e
+   `Path=/api/v1/auth`, complementados pelo header obrigatório
+   `X-Requested-With: XMLHttpRequest` (#297). Não há token CSRF stateful.
+   O frontend é servido pelo proxy same-origin do Vite/nginx, então o
+   `Strict` não bloqueia o fluxo legítimo: o `POST /auth/refresh` parte da
+   mesma origem da página.
 3. **Cache da chave:** assume chave imutável durante o processo; troca exige
    restart, comportamento já existente do startup fail-fast.
 4. **Enumeração de usuários:** o `401` é idêntico para todas as falhas.
@@ -174,6 +188,8 @@ Nenhuma alteração de schema, migration ou tabela. A tabela `user` já contém
 - [ ] Refresh expirado, inválido, adulterado, `type != "refresh"`, `sub`
       inválido, usuário inexistente ou inativo retorna `401` uniforme.
 - [ ] `401` inclui `WWW-Authenticate: Bearer` e não inclui `Set-Cookie`.
+- [ ] Ausência/valor incorreto de `X-Requested-With` retorna `403` uniforme
+      (`Missing or invalid anti-CSRF header`).
 - [ ] Resposta de sucesso não contém `refresh_token` no corpo e não envia
       `Set-Cookie`.
 - [ ] Endpoint usa PyJWT; nenhuma dependência nova.
