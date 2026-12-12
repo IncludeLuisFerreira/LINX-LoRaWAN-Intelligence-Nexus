@@ -34,6 +34,9 @@ from control_api.routes.application_status import (
 from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
 from control_api.routes.downlinks import router as downlinks_router
+from control_api.routes.internal_credentials import (
+    router as internal_credentials_router,
+)
 from control_api.routes.jobs import router as jobs_router
 from control_api.routes.membership import router as membership_router
 from control_api.routes.rules import router as rules_router
@@ -189,6 +192,7 @@ def create_app() -> FastAPI:
     application.include_router(jobs_router)
     application.include_router(tenant_router)
     application.include_router(membership_router)
+    application.include_router(internal_credentials_router)
 
     return application
 

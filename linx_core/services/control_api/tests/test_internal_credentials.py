@@ -1,0 +1,192 @@
+"""Rotas internas de validação de credencial e auditoria (#367).
+
+As rotas ``/internal/v1/...`` são chamadas apenas pelo integration-edge e
+exigem ``X-Edge-Service-Token``; nunca aceitam JWT de usuário.
+"""
+
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from linx_shared.api_keys import KEY_PREFIX
+from linx_shared.models.api_request_log import ApiRequestLog
+from linx_shared.models.application import Application
+from linx_shared.models.tenant import Tenant
+from sqlalchemy import select
+
+from control_api.api_credentials import ApiCredentialService
+from control_api.config import settings
+from control_api.main import app
+from control_api.redis_client import get_redis
+
+client = TestClient(app)
+
+VALIDATE_URL = "/internal/v1/api-credentials/validate"
+LOGS_URL = "/internal/v1/api-request-logs"
+
+EDGE_HEADERS = {"X-Edge-Service-Token": settings.edge_service_token}
+
+
+@pytest.fixture
+def application(db_session):
+    tenant = Tenant(id=uuid4(), name="ACME")
+    application = Application(id=uuid4(), tenant_id=tenant.id, name="Fábrica")
+    db_session.add_all([tenant, application])
+    db_session.commit()
+    return application
+
+
+@pytest.fixture
+def service():
+    return ApiCredentialService(redis_client=get_redis())
+
+
+def _create_credential(db_session, service, application, expires_at=None):
+    credential, full_key = service.create(
+        db_session,
+        application_id=application.id,
+        name="Integração",
+        scopes=["devices:read"],
+        expires_at=expires_at,
+        created_by=None,
+    )
+    return credential, full_key
+
+
+def test_validate_valid_key(db_session, application, service):
+    credential, full_key = _create_credential(db_session, service, application)
+
+    response = client.post(
+        VALIDATE_URL, json={"key": full_key}, headers=EDGE_HEADERS
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "credential_id": str(credential.id),
+        "application_id": str(application.id),
+        "scopes": ["devices:read"],
+        "expires_at": None,
+    }
+
+
+def test_validate_invalid_401(db_session, application, service):
+    response = client.post(
+        VALIDATE_URL,
+        json={"key": KEY_PREFIX + "x" * 43},
+        headers=EDGE_HEADERS,
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid API key"}
+
+
+def test_validate_revoked_401(db_session, application, service):
+    credential, full_key = _create_credential(db_session, service, application)
+    service.revoke(db_session, credential.id)
+
+    response = client.post(
+        VALIDATE_URL, json={"key": full_key}, headers=EDGE_HEADERS
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid API key"}
+
+
+def test_validate_expired_401(db_session, application, service):
+    credential, full_key = _create_credential(db_session, service, application)
+    # A criação rejeita expiração passada; força no banco.
+    credential.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    db_session.commit()
+
+    response = client.post(
+        VALIDATE_URL, json={"key": full_key}, headers=EDGE_HEADERS
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid API key"}
+
+
+def test_ingest_logs_batch(db_session, application, service):
+    credential, _ = _create_credential(db_session, service, application)
+    request_id = uuid4()
+    batch = [
+        {
+            "credential_id": str(credential.id),
+            "application_id": str(application.id),
+            "method": "GET",
+            "path": "/api/v1/ext/v1/apps",
+            "status_code": 200,
+            "latency_ms": 12,
+            "client_ip": "203.0.113.10",
+            "user_agent": "linx-client/1.0",
+            "request_id": str(request_id),
+            # Campos proibidos nunca são persistidos; devem ser ignorados.
+            "authorization": "Bearer linx_live_secret",
+            "body": {"secret": "nope"},
+        },
+        {
+            "credential_id": str(credential.id),
+            "application_id": str(application.id),
+            "method": "POST",
+            "path": "/api/v1/ext/v1/apps?token=secret",
+            "status_code": 201,
+            "latency_ms": 34,
+            "client_ip": "198.51.100.20",
+            "user_agent": "linx-client/2.0",
+            "request_id": None,
+        },
+        # Entrada malformada: não pode derrubar o lote.
+        {"path": "/broken", "status_code": "nope"},
+    ]
+
+    response = client.post(LOGS_URL, json=batch, headers=EDGE_HEADERS)
+
+    assert response.status_code == 202, response.text
+    assert response.json() == {"ingested": 2, "skipped": 1}
+
+    db_session.expire_all()
+    rows = db_session.scalars(
+        select(ApiRequestLog).order_by(ApiRequestLog.id)
+    ).all()
+    assert len(rows) == 2
+
+    assert rows[0].credential_id == credential.id
+    assert rows[0].application_id == application.id
+    assert rows[0].method == "GET"
+    assert rows[0].path == "/api/v1/ext/v1/apps"
+    assert rows[0].status_code == 200
+    assert rows[0].latency_ms == 12
+    assert str(rows[0].client_ip) == "203.0.113.10"
+    assert rows[0].user_agent == "linx-client/1.0"
+    assert rows[0].request_id == request_id
+    assert not hasattr(rows[0], "authorization")
+    assert not hasattr(rows[0], "body")
+
+    assert rows[1].method == "POST"
+    assert rows[1].path == "/api/v1/ext/v1/apps"
+    assert rows[1].status_code == 201
+    assert rows[1].request_id is None
+
+
+@pytest.mark.parametrize("url", [VALIDATE_URL, LOGS_URL])
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Edge-Service-Token": "wrong-edge-token"},
+    ],
+)
+def test_edge_token_required(url, headers):
+    response = client.post(url, json={}, headers=headers)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Could not validate credentials"}
+
+
+def test_internal_routes_do_not_accept_jwt(auth_headers):
+    response = client.post(
+        VALIDATE_URL, json={"key": "linx_live_invalid"}, headers=auth_headers
+    )
+
+    assert response.status_code == 401
