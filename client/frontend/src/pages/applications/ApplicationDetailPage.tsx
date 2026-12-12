@@ -25,7 +25,9 @@ import { Spinner } from '../../components/ui/Spinner';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { UuidDisplay } from '../../components/ui/UuidDisplay';
-import { Edit, Layers, Plus, Trash } from '../../components/ui/icons';
+import { Edit, Layers, Plus, Send, Trash } from '../../components/ui/icons';
+import { Can } from '../../components/Can';
+import { DownlinkModal } from '../../components/DownlinkModal';
 import { DeviceNicknameModal } from '../devices/DeviceNicknameModal';
 import {
   ApplicationFormModal,
@@ -64,6 +66,7 @@ export default function ApplicationDetailPage() {
     null,
   );
   const [editingDevice, setEditingDevice] = useState<DeviceOutput | null>(null);
+  const [commandDevice, setCommandDevice] = useState<DeviceOutput | null>(null);
   const [deletingApp, setDeletingApp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
@@ -221,6 +224,16 @@ export default function ApplicationDetailPage() {
       className: 'text-right',
       render: (device) => (
         <div className="flex justify-end gap-1">
+          <Can permission="downlink:create">
+            <Button
+              variant="ghost"
+              title="Enviar Comando"
+              aria-label={`Enviar Comando ${device.dev_eui}`}
+              onClick={() => setCommandDevice(device)}
+            >
+              <Send className="h-4 w-4 text-slate-500" />
+            </Button>
+          </Can>
           <Button
             variant="ghost"
             aria-label={`Editar nickname ${device.dev_eui}`}
@@ -389,6 +402,14 @@ export default function ApplicationDetailPage() {
           reload();
         }}
       />
+
+      {commandDevice && (
+        <DownlinkModal
+          open
+          devEui={commandDevice.dev_eui}
+          onClose={() => setCommandDevice(null)}
+        />
+      )}
     </div>
   );
 }

@@ -339,6 +339,36 @@ paths:
         '422':
           description: Dados inválidos
 
+  /downlinks:
+    post:
+      summary: Enfileirar comando downlink manual
+      operationId: createDownlink
+      description: >
+        Enfileira um downlink para o device. O payload é um JSON UTF-8
+        codificado em base64 (até 242 bytes) e a rota exige a permissão
+        `downlink:create` no escopo do tenant do device.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DownlinkCreate'
+      responses:
+        '202':
+          description: Comando enfileirado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownlinkResponse'
+        '403':
+          description: Sem a permissão downlink:create
+        '404':
+          description: Device não encontrado
+        '422':
+          description: Payload/FPort inválidos
+        '502':
+          description: Falha ao enfileirar no ChirpStack
+
   /tenant/{tenant_id}/invite:
     parameters:
       - $ref: '#/components/parameters/TenantId'
@@ -765,6 +795,41 @@ components:
         next_cursor:
           type: string
           nullable: true
+
+    DownlinkCreate:
+      type: object
+      additionalProperties: false
+      required:
+        - dev_eui
+        - payload
+      properties:
+        dev_eui:
+          type: string
+          pattern: '^[0-9a-fA-F]{16}$'
+          description: DevEUI em hexadecimal (16 caracteres).
+        payload:
+          type: string
+          description: >
+            JSON UTF-8 codificado em base64, com no máximo 242 bytes após
+            decodificar.
+        f_port:
+          type: integer
+          minimum: 1
+          maximum: 223
+          default: 1
+        confirmed:
+          type: boolean
+          default: false
+
+    DownlinkResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - queued
 
     DeviceResponse:
       type: object

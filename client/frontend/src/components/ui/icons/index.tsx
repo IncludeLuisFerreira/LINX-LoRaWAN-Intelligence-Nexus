@@ -100,3 +100,10 @@ export const Bell = (p: IconProps) => (
     <path d="M10 19a2 2 0 0 0 4 0" />
   </Base>
 );
+
+export const Send = (p: IconProps) => (
+  <Base {...p}>
+    <path d="m22 2-7 20-4-9-9-4Z" />
+    <path d="M22 2 11 13" />
+  </Base>
+);

@@ -418,3 +418,101 @@ describe('user handlers', () => {
     expect(body.invite_token).toBe('mock-invite-token');
   });
 });
+
+function fakeJwt(payload: Record<string, unknown>): string {
+  const encode = (value: object) =>
+    btoa(JSON.stringify(value))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  return `${encode({ alg: 'none', typ: 'JWT' })}.${encode(payload)}.mock`;
+}
+
+describe('downlink handlers', () => {
+  async function createDevice(devEui: string): Promise<void> {
+    const appId = await firstAppId();
+    const res = await post(`${base}/devices`, validDevice(appId, devEui));
+    expect(res.status).toBe(201);
+  }
+
+  const payload = btoa('{"cmd":"on"}');
+
+  it('accepts a valid downlink and returns 202 queued', async () => {
+    await createDevice('aabbccddeeff0a01');
+
+    const res = await post(`${base}/downlinks`, {
+      dev_eui: 'aabbccddeeff0a01',
+      payload,
+      f_port: 10,
+      confirmed: true,
+    });
+
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ status: 'queued' });
+  });
+
+  it('rejects payload that is not strict base64', async () => {
+    await createDevice('aabbccddeeff0a02');
+
+    const res = await post(`${base}/downlinks`, {
+      dev_eui: 'aabbccddeeff0a02',
+      payload: 'not-base64!',
+    });
+
+    expect(res.status).toBe(422);
+  });
+
+  it('rejects payloads above 242 bytes', async () => {
+    await createDevice('aabbccddeeff0a03');
+
+    const res = await post(`${base}/downlinks`, {
+      dev_eui: 'aabbccddeeff0a03',
+      payload: btoa('a'.repeat(243)),
+    });
+
+    expect(res.status).toBe(422);
+    expect((await res.json()) as { detail: string }).toEqual({
+      detail: 'payload must be at most 242 bytes',
+    });
+  });
+
+  it('rejects f_port outside 1..223', async () => {
+    await createDevice('aabbccddeeff0a04');
+
+    const res = await post(`${base}/downlinks`, {
+      dev_eui: 'aabbccddeeff0a04',
+      payload,
+      f_port: 224,
+    });
+
+    expect(res.status).toBe(422);
+  });
+
+  it('returns 404 for an unregistered device', async () => {
+    const res = await post(`${base}/downlinks`, {
+      dev_eui: 'ffffffffffffffff',
+      payload,
+    });
+
+    expect(res.status).toBe(404);
+  });
+
+  it('returns 403 when the token lacks downlink:create', async () => {
+    await createDevice('aabbccddeeff0a05');
+    const token = fakeJwt({ sub: 'mock', permissions: ['device:read'] });
+
+    const res = await fetch(`${base}/downlinks`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        dev_eui: 'aabbccddeeff0a05',
+        payload,
+      }),
+    });
+
+    expect(res.status).toBe(403);
+  });
+});

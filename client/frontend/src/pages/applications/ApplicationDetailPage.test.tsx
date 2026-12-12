@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -7,10 +16,19 @@ import { setupServer } from 'msw/node';
 import { handlers } from '../../mocks/handlers';
 import ApplicationDetailPage from './ApplicationDetailPage';
 
+const auth = vi.hoisted(() => ({ permissions: ['downlink:create'] }));
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ permissions: auth.permissions }),
+}));
+
 const server = setupServer(...handlers);
 const base = 'http://localhost:8000/api/v1';
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeEach(() => {
+  auth.permissions = ['downlink:create'];
+});
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -305,6 +323,31 @@ describe('ApplicationDetailPage', () => {
     expect(screen.getByText(device.id)).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: `Copiar UUID ${device.id}` }),
+    ).toBeInTheDocument();
+  });
+
+  it('esconde Enviar Comando sem a permissão downlink:create', async () => {
+    auth.permissions = ['device:read'];
+    const { tenantId, appId } = await firstTenantAndApp();
+    await createDevice(appId, 'aabbccddeeff0809');
+
+    renderDetail(tenantId, appId);
+    await screen.findByText('aabbccddeeff0809');
+
+    expect(
+      screen.queryByRole('button', { name: 'Enviar Comando aabbccddeeff0809' }),
+    ).toBeNull();
+  });
+
+  it('mostra Enviar Comando com a permissão downlink:create', async () => {
+    const { tenantId, appId } = await firstTenantAndApp();
+    await createDevice(appId, 'aabbccddeeff0810');
+
+    renderDetail(tenantId, appId);
+    await screen.findByText('aabbccddeeff0810');
+
+    expect(
+      screen.getByRole('button', { name: 'Enviar Comando aabbccddeeff0810' }),
     ).toBeInTheDocument();
   });
 });

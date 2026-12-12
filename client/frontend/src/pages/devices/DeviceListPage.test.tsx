@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -7,10 +16,19 @@ import { setupServer } from 'msw/node';
 import { handlers } from '../../mocks/handlers';
 import DeviceListPage from './DeviceListPage';
 
+const auth = vi.hoisted(() => ({ permissions: ['downlink:create'] }));
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ permissions: auth.permissions }),
+}));
+
 const server = setupServer(...handlers);
 const base = 'http://localhost:8000/api/v1';
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeEach(() => {
+  auth.permissions = ['downlink:create'];
+});
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
@@ -235,5 +253,30 @@ describe('DeviceListPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Salvar' }));
 
     expect(await screen.findByText('patch boom')).toBeInTheDocument();
+  });
+
+  it('mostra Enviar Comando com a permissão downlink:create', async () => {
+    const { appId } = await firstTenantAndApp();
+    await createDevice(appId, 'aabbccddeeff1401');
+
+    renderPage();
+    await screen.findByText('aabbccddeeff1401');
+
+    expect(
+      screen.getByRole('button', { name: 'Enviar Comando aabbccddeeff1401' }),
+    ).toBeInTheDocument();
+  });
+
+  it('esconde Enviar Comando sem a permissão downlink:create', async () => {
+    auth.permissions = ['device:read'];
+    const { appId } = await firstTenantAndApp();
+    await createDevice(appId, 'aabbccddeeff1402');
+
+    renderPage();
+    await screen.findByText('aabbccddeeff1402');
+
+    expect(
+      screen.queryByRole('button', { name: 'Enviar Comando aabbccddeeff1402' }),
+    ).toBeNull();
   });
 });
