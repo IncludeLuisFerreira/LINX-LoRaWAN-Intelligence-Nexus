@@ -9,6 +9,7 @@ import {
   auth0Configured,
   buildAuth0LoginUrl,
   buildAuth0LogoutUrl,
+  devLoginEnabled,
   exchangeAuth0Code,
   login,
   missingAuth0Config,
@@ -61,6 +62,14 @@ describe('auth service', () => {
     expect(auth0Configured()).toBe(true);
     vi.stubEnv('VITE_AUTH0_DOMAIN', '');
     expect(auth0Configured()).toBe(false);
+  });
+
+  it('enables local dev login only when VITE_DEV_LOGIN is "true"', () => {
+    expect(devLoginEnabled()).toBe(false);
+    vi.stubEnv('VITE_DEV_LOGIN', 'true');
+    expect(devLoginEnabled()).toBe(true);
+    vi.stubEnv('VITE_DEV_LOGIN', 'false');
+    expect(devLoginEnabled()).toBe(false);
   });
 
   it('requires audience and reports every missing variable', () => {
@@ -128,7 +137,11 @@ describe('auth service', () => {
     post.mockResolvedValue({ data: { access_token: token } });
 
     await expect(
-      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+      exchangeAuth0Code(
+        'code-123',
+        state,
+        'http://localhost:5173/auth/callback',
+      ),
     ).resolves.toEqual({ access_token: token });
 
     expect(post).toHaveBeenCalledWith(
@@ -163,7 +176,11 @@ describe('auth service', () => {
     post.mockResolvedValue({ data: { access_token: 'opaque-token' } });
 
     await expect(
-      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+      exchangeAuth0Code(
+        'code-123',
+        state,
+        'http://localhost:5173/auth/callback',
+      ),
     ).rejects.toThrow('Resposta de autenticação inválida.');
   });
 
@@ -172,7 +189,11 @@ describe('auth service', () => {
     post.mockResolvedValue({ data: {} });
 
     await expect(
-      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+      exchangeAuth0Code(
+        'code-123',
+        state,
+        'http://localhost:5173/auth/callback',
+      ),
     ).rejects.toThrow('Resposta de autenticação inválida.');
   });
 
@@ -181,7 +202,11 @@ describe('auth service', () => {
     post.mockRejectedValue(new Error('network down'));
 
     await expect(
-      exchangeAuth0Code('code-123', state, 'http://localhost:5173/auth/callback'),
+      exchangeAuth0Code(
+        'code-123',
+        state,
+        'http://localhost:5173/auth/callback',
+      ),
     ).rejects.toThrow('network down');
     expect(sessionStorage.getItem('linx.auth0.state')).toBeNull();
   });

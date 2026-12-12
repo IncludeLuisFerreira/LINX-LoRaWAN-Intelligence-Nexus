@@ -183,11 +183,9 @@ export function buildAuth0LoginUrl(
   const pending = pendingLoginUrls.get(key);
   if (pending) return pending;
 
-  const request = buildAuth0LoginUrlInternal(redirectTo, signup).finally(
-    () => {
-      pendingLoginUrls.delete(key);
-    },
-  );
+  const request = buildAuth0LoginUrlInternal(redirectTo, signup).finally(() => {
+    pendingLoginUrls.delete(key);
+  });
   pendingLoginUrls.set(key, request);
   return request;
 }
@@ -255,7 +253,8 @@ export async function exchangeAuth0Code(
       { timeout: 15_000 },
     );
 
-    const token = typeof data.access_token === 'string' ? data.access_token : '';
+    const token =
+      typeof data.access_token === 'string' ? data.access_token : '';
     if (!token || isTokenExpired(token)) {
       throw new Error('Resposta de autenticação inválida.');
     }
@@ -275,6 +274,17 @@ export function buildAuth0LogoutUrl(returnTo: string): string | null {
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('returnTo', returnTo);
   return url.toString();
+}
+
+/**
+ * Login local de desenvolvimento (sem Auth0/Cognito).
+ *
+ * Diferente de `fakeAuthEnabled`, NÃO exige mocks: o formulário chama o
+ * backend real (`POST /api/v1/auth/login`) e recebe um JWT assinado pelo
+ * `identity_api`. Nunca habilite em produção.
+ */
+export function devLoginEnabled(): boolean {
+  return import.meta.env.VITE_DEV_LOGIN === 'true';
 }
 
 /** Token sintético para demo offline (VITE_AUTH_FAKE=true + mocks). */

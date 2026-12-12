@@ -1,15 +1,41 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '../contexts/AuthContext';
 import Login from './Login';
+
+const { loginMock } = vi.hoisted(() => ({ loginMock: vi.fn() }));
+
+vi.mock('../services/auth', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/auth')>();
+  return { ...actual, login: loginMock };
+});
 
 function renderLogin() {
   return render(
     <MemoryRouter>
       <AuthProvider>
         <Login />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
+function renderDevLogin() {
+  return render(
+    <MemoryRouter initialEntries={['/login']}>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+          <Route path="/tenants" element={<div>pagina de tenants</div>} />
+        </Routes>
       </AuthProvider>
     </MemoryRouter>,
   );
@@ -108,5 +134,94 @@ describe('Login page (Auth0)', () => {
 
     expect(await screen.findByText(/Auth0 não configurado/)).toBeTruthy();
     expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+describe('Login page (dev local)', () => {
+  beforeEach(() => {
+    loginMock.mockReset();
+    replace.mockReset();
+    sessionStorage.clear();
+    stubLocation();
+    vi.stubEnv('VITE_DEV_LOGIN', 'true');
+  });
+
+  afterEach(() => {
+    cleanup();
+    sessionStorage.clear();
+    vi.unstubAllEnvs();
+  });
+
+  it('exibe o formulário local quando VITE_DEV_LOGIN=true', () => {
+    renderDevLogin();
+
+    expect(screen.getByLabelText('E-mail')).toBeTruthy();
+    expect(screen.getByLabelText('Senha')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Entrar' })).toBeTruthy();
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('envia as credenciais e navega para a aplicação autenticada', async () => {
+    loginMock.mockResolvedValue({ access_token: 'dev-access-token' });
+    renderDevLogin();
+
+    fireEvent.change(screen.getByLabelText('E-mail'), {
+      target: { value: 'admin@linx.local' },
+    });
+    fireEvent.change(screen.getByLabelText('Senha'), {
+      target: { value: 'admin12345' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    expect(await screen.findByText('pagina de tenants')).toBeTruthy();
+    expect(loginMock).toHaveBeenCalledWith('admin@linx.local', 'admin12345');
+  });
+
+  it('mostra mensagem clara para credenciais inválidas', async () => {
+    loginMock.mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 401 },
+    });
+    renderDevLogin();
+
+    fireEvent.change(screen.getByLabelText('E-mail'), {
+      target: { value: 'admin@linx.local' },
+    });
+    fireEvent.change(screen.getByLabelText('Senha'), {
+      target: { value: 'senha-errada' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('E-mail ou senha inválidos.');
+  });
+
+  it('mostra mensagem de falha de rede', async () => {
+    loginMock.mockRejectedValue({ isAxiosError: true });
+    renderDevLogin();
+
+    fireEvent.change(screen.getByLabelText('E-mail'), {
+      target: { value: 'admin@linx.local' },
+    });
+    fireEvent.change(screen.getByLabelText('Senha'), {
+      target: { value: 'admin12345' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Entrar' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Falha de rede');
+  });
+
+  it('não expõe o formulário local quando a flag está desligada', () => {
+    vi.stubEnv('VITE_DEV_LOGIN', 'false');
+    vi.stubEnv('VITE_AUTH0_DOMAIN', 'tenant.example.auth0.com');
+    vi.stubEnv('VITE_AUTH0_CLIENT_ID', 'client-id');
+    vi.stubEnv('VITE_AUTH0_AUDIENCE', 'https://api.linx.test');
+    sessionStorage.setItem('linx.login-redirect-at', String(Date.now()));
+
+    renderDevLogin();
+
+    expect(screen.queryByLabelText('E-mail')).toBeNull();
+    expect(screen.getByText('Entrar com Auth0')).toBeTruthy();
   });
 });

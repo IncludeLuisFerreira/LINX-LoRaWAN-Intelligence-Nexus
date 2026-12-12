@@ -72,6 +72,9 @@ services:
       # Só as redes bridge do Docker (containers nginx). Não confie em 10/8
       # ou 192.168/16 por default: a porta 8000 é publicada no host.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
+    # Porta canônica do identity_api no host (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8001:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -132,6 +135,10 @@ services:
       # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
       # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
       # container falha rápido no startup (fail-closed).
+    # Porta canônica do control_api REST no host (loopback). Interno: 8000.
+    # gRPC (50051) permanece interno.
+    ports:
+      - "127.0.0.1:8002:8000"
     volumes:
       # CA do broker Mosquitto gerada por infra/scripts/gen-mosquitto-certs.sh.
       # Read-only; se ausente, MOSQUITTO_ADMIN_CA_CERT pode ser esvaziada para
@@ -203,6 +210,9 @@ services:
       - EXT_API_RATE_LIMIT_DEFAULT=${EXT_API_RATE_LIMIT_DEFAULT:-60/minute}
       - EXT_RATE_LIMIT_FAIL_OPEN=${EXT_RATE_LIMIT_FAIL_OPEN:-false}
       - AUDIT_WORKER_ENABLED=${AUDIT_WORKER_ENABLED:-true}
+    # Porta canônica do integration_edge no host (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8012:8000"
     depends_on:
       control_api:
         condition: service_started
@@ -248,6 +258,9 @@ services:
       - EXT_REDIS_URL=redis://redis:6379/3
       - HTTP_HOST=0.0.0.0
       - HTTP_PORT=8000
+    # Porta canônica do telemetry_edge no host (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8013:8000"
     depends_on:
       # RabbitMQ e TimescaleDB central vivem na stack de infra (fora deste
       # Compose), tanto quanto o broker consumido pelo jobs_worker. O

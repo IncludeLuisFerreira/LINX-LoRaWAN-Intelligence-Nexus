@@ -35,12 +35,15 @@ não existirem) via `infra/scripts/gen-mosquitto-certs.sh`. Há também casos
 negativos: 1883 rejeitada, CA não confiável e hostname divergente.
 
 A stack roda na rede `lynx-it-network` (parametrizada por `LINX_NETWORK`),
-separada do ambiente de desenvolvimento. As portas publicadas no host vêm do
-`test.env`:
+separada do ambiente de desenvolvimento. As portas publicadas no host usam o
+**mapa canônico único** (o mesmo de dev/produção), definidas no `test.env`:
 
-- `RABBITMQ_AMQP_PORT=5673`
-- `RABBITMQ_MGMT_PORT=15673`
-- `MQTT_HOST_PORT=11883`
+- `RABBITMQ_AMQP_PORT=5672`
+- `RABBITMQ_MGMT_PORT=15672`
+- `MQTT_HOST_PORT=8883`
+
+Como as portas são as canônicas, a suíte **não roda ao mesmo tempo** que a
+stack de dev usando os mesmos serviços (RabbitMQ/Mosquitto).
 
 O compose base lê essas variáveis; não há mais override de portas com
 `!override`.
