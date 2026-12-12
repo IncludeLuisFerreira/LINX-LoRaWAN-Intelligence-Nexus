@@ -47,6 +47,21 @@ def test_alert_defaults(db_session):
     assert alert.triggered_at.tzinfo is not None
 
 
+def test_alert_generates_id_when_omitted(db_session):
+    rule = _make_rule(db_session)
+
+    alert = Alert(
+        rule_id=rule.id,
+        dev_eui="AABBCCDDEEFF0011",
+        message="temperature > 50.0",
+    )
+    db_session.add(alert)
+    db_session.commit()
+    db_session.refresh(alert)
+
+    assert alert.id is not None
+
+
 def test_alert_triggered_at_is_utc_now(db_session):
     rule = _make_rule(db_session)
 

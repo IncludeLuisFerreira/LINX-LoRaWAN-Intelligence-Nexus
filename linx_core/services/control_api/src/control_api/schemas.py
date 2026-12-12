@@ -110,6 +110,16 @@ class DownlinkResponse(BaseModel):
     status: Literal["queued"]
 
 
+class AlertResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID4
+    rule_id: UUID4
+    dev_eui: str
+    triggered_at: datetime
+    message: str
+
+
 class JobErrorResponse(BaseModel):
     code: str
     message: str
