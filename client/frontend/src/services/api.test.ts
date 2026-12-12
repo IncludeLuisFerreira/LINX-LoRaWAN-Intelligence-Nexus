@@ -9,12 +9,14 @@ import {
   clearAccessToken,
   configureApiRetry,
   getAccessToken,
+  getAccessTokenSnapshot,
   getErrorMessage,
   isPublicAuthPath,
   REFRESH_TIMEOUT_MS,
   refreshAccessToken,
   setAccessToken,
   setUnauthorizedHandler,
+  subscribeAccessToken,
 } from './api';
 
 // O token vive no módulo api.ts; sem este reset ele vazaria entre os casos.
@@ -230,6 +232,126 @@ describe('api retry interceptor', () => {
     });
 
     expect(adapter).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('api access token store', () => {
+  afterEach(() => {
+    clearAccessToken();
+    setUnauthorizedHandler(null);
+    vi.unstubAllGlobals();
+  });
+
+  it('notifica os assinantes em set/clear e o unsubscribe interrompe', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAccessToken(listener);
+
+    setAccessToken('memory-jwt');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(getAccessTokenSnapshot()).toBe('memory-jwt');
+
+    clearAccessToken();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(getAccessTokenSnapshot()).toBeNull();
+
+    unsubscribe();
+    setAccessToken('outro-jwt');
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('zera o token e notifica assinantes em 401', async () => {
+    vi.stubGlobal('window', {
+      location: { pathname: '/login', href: '/login' },
+    });
+    const listener = vi.fn();
+    const unsubscribe = subscribeAccessToken(listener);
+    setAccessToken('jwt');
+    listener.mockClear();
+
+    const originalAdapter = api.defaults.adapter;
+    // O interceptor da #381 tenta `/auth/refresh` antes de expirar; o adapter
+    // precisa responder 401 também nessa rota.
+    api.defaults.adapter = (async (config) => {
+      throw requestError(config, 401);
+    }) as typeof api.defaults.adapter;
+
+    try {
+      await expect(api.get('/secured')).rejects.toMatchObject({
+        response: { status: 401 },
+      });
+    } finally {
+      api.defaults.adapter = originalAdapter;
+    }
+
+    expect(getAccessToken()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it('não deixa token residual em 401 com unauthorizedHandler nulo', async () => {
+    vi.stubGlobal('window', { location: { pathname: '/app', href: '/app' } });
+    setUnauthorizedHandler(null);
+    setAccessToken('residual-jwt');
+
+    const originalAdapter = api.defaults.adapter;
+    api.defaults.adapter = (async (config) => {
+      throw requestError(config, 401);
+    }) as typeof api.defaults.adapter;
+
+    try {
+      await expect(api.get('/secured')).rejects.toMatchObject({
+        response: { status: 401 },
+      });
+    } finally {
+      api.defaults.adapter = originalAdapter;
+    }
+
+    expect(getAccessToken()).toBeNull();
+    expect(getAccessTokenSnapshot()).toBeNull();
+  });
+
+  it('mantém um listener ao remover outro', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const unsubscribeFirst = subscribeAccessToken(first);
+    const unsubscribeSecond = subscribeAccessToken(second);
+
+    setAccessToken('jwt-1');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+
+    unsubscribeFirst();
+    setAccessToken('jwt-2');
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(2);
+
+    unsubscribeSecond();
+  });
+
+  it('refresh bem-sucedido atualiza o token e notifica sem invalidar a sessão', async () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAccessToken(listener);
+    setAccessToken('expired-token');
+    listener.mockClear();
+
+    const originalAdapter = api.defaults.adapter;
+    api.defaults.adapter = (async (config) =>
+      responseWith(config, 200, {
+        access_token: 'refreshed-token',
+      })) as typeof api.defaults.adapter;
+
+    try {
+      const token = await refreshAccessToken();
+
+      expect(token).toBe('refreshed-token');
+      expect(getAccessToken()).toBe('refreshed-token');
+      expect(listener).toHaveBeenCalledTimes(1);
+      // A geração não avançou: um novo refresh continua funcionando.
+      await expect(refreshAccessToken()).resolves.toBe('refreshed-token');
+    } finally {
+      api.defaults.adapter = originalAdapter;
+      unsubscribe();
+    }
   });
 });
 

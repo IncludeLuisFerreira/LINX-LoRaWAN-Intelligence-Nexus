@@ -3,7 +3,37 @@ import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios';
 // O access token vive apenas em memória (nunca em localStorage/sessionStorage),
 // reduzindo a superfície de ataque de XSS. O refresh token fica em cookie
 // httpOnly controlado pelo backend.
+//
+// Este módulo é a fonte única de verdade do token: `setAccessToken` e
+// `clearAccessToken` são as únicas mutações e notificam os assinantes. O
+// AuthContext consome via `useSyncExternalStore`, evitando estado duplicado.
 let accessToken: string | null = null;
+const accessTokenListeners = new Set<() => void>();
+
+function notifyAccessTokenChange(): void {
+  // Snapshot + try/catch: um listener que falha ou se desinscreve durante a
+  // notificação não impede os demais de receberem o novo token.
+  for (const listener of [...accessTokenListeners]) {
+    try {
+      listener();
+    } catch {
+      // Erros de listener são isolados; o estado do módulo já foi atualizado.
+    }
+  }
+}
+
+/** Assina mudanças no access token. Retorna a função de cleanup. */
+export function subscribeAccessToken(listener: () => void): () => void {
+  accessTokenListeners.add(listener);
+  return () => {
+    accessTokenListeners.delete(listener);
+  };
+}
+
+/** Snapshot atual para `useSyncExternalStore`. */
+export function getAccessTokenSnapshot(): string | null {
+  return accessToken;
+}
 
 /**
  * Geração da sessão. Incrementada em qualquer login/logout/expiração; um
@@ -83,9 +113,6 @@ async function retryWithBackoff(error: AxiosError) {
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 
-type TokenRefreshedHandler = (token: string) => void;
-let tokenRefreshedHandler: TokenRefreshedHandler | null = null;
-
 /**
  * Registra o handler global de sessão expirada/inválida (401). O AuthProvider
  * deve registrar um callback que limpe o estado de auth e navegue para /login
@@ -96,20 +123,26 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
 }
 
 /**
- * Notifica o consumidor (AuthProvider) quando o interceptor renova o token,
- * mantendo o estado React em sincronia com o token em memória.
+ * Aplica um token de uma sessão existente (login/troca de token). Inicia uma
+ * nova geração de sessão e invalida qualquer refresh antigo em voo.
  */
-export function setTokenRefreshedHandler(
-  handler: TokenRefreshedHandler | null,
-) {
-  tokenRefreshedHandler = handler;
-}
-
 export function setAccessToken(token: string | null) {
   sessionGeneration += 1;
   refreshCooldownUntil = 0;
   invalidateRefresh();
+  const changed = !Object.is(token, accessToken);
   accessToken = token;
+  if (changed) notifyAccessTokenChange();
+}
+
+/**
+ * Aplica o token renovado pelo refresh: pertence à mesma sessão, então NÃO
+ * incrementa a geração nem invalida o refresh em voo (é ele próprio).
+ */
+function applyRefreshedToken(token: string): void {
+  accessToken = token;
+  refreshCooldownUntil = 0;
+  notifyAccessTokenChange();
 }
 
 export function getAccessToken(): string | null {
@@ -117,9 +150,12 @@ export function getAccessToken(): string | null {
 }
 
 export function clearAccessToken() {
+  // Não delega a `setAccessToken(null)`: o logout não deve zerar o cooldown
+  // anti-storm de refresh, apenas encerrar a sessão atual.
   sessionGeneration += 1;
   invalidateRefresh();
   accessToken = null;
+  notifyAccessTokenChange();
 }
 
 export const api = axios.create({
@@ -233,10 +269,9 @@ export function refreshAccessToken(): Promise<string> {
       if (generation !== sessionGeneration) {
         throw new Error('refresh invalidado por uma sessão mais nova');
       }
-      // Token renovado pertence à mesma sessão: não incrementa a geração.
-      accessToken = data.access_token;
-      refreshCooldownUntil = 0;
-      tokenRefreshedHandler?.(data.access_token);
+      // Token renovado pertence à mesma sessão: aplica sem incrementar a
+      // geração nem invalidar o refresh.
+      applyRefreshedToken(data.access_token);
       return data.access_token;
     });
 

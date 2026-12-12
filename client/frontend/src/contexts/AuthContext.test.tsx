@@ -9,13 +9,21 @@ import {
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, useAuth } from './AuthContext';
-import { clearAccessToken, getAccessToken } from '../services/api';
+import {
+  api,
+  clearAccessToken,
+  getAccessToken,
+  setUnauthorizedHandler,
+} from '../services/api';
 
 const authService = vi.hoisted(() => ({
   login: vi.fn(),
   logout: vi.fn(),
 }));
-const apiService = vi.hoisted(() => ({ refreshAccessToken: vi.fn() }));
+const apiService = vi.hoisted(() => ({
+  refreshAccessToken: vi.fn(),
+  lastSubscriptionCleanup: null as (() => void) | null,
+}));
 
 vi.mock('../services/auth', () => ({
   login: authService.login,
@@ -23,7 +31,15 @@ vi.mock('../services/auth', () => ({
 }));
 vi.mock('../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/api')>();
-  return { ...actual, refreshAccessToken: apiService.refreshAccessToken };
+  return {
+    ...actual,
+    refreshAccessToken: apiService.refreshAccessToken,
+    subscribeAccessToken: (listener: () => void) => {
+      const cleanup = vi.fn(actual.subscribeAccessToken(listener));
+      apiService.lastSubscriptionCleanup = cleanup;
+      return cleanup;
+    },
+  };
 });
 
 function wrapper({ children }: { children: ReactNode }) {
@@ -97,6 +113,7 @@ describe('AuthContext', () => {
 
   afterEach(() => {
     cleanup();
+    setUnauthorizedHandler(null);
     clearAccessToken();
     window.history.replaceState({}, '', '/');
   });
@@ -209,21 +226,40 @@ describe('AuthContext', () => {
   });
 
   it('restaura a sessão via refresh na montagem', async () => {
+    // O refresh real aplica o token na fonte única; um mock que só resolve o
+    // valor não atualizaria o store observado pelo AuthContext.
+    const actual =
+      await vi.importActual<typeof import('../services/api')>(
+        '../services/api',
+      );
+    apiService.refreshAccessToken.mockImplementation(actual.refreshAccessToken);
+
+    const originalAdapter = actual.api.defaults.adapter;
     const token = makeAccessToken();
-    apiService.refreshAccessToken.mockResolvedValue(token);
+    actual.api.defaults.adapter = (async (config) =>
+      responseWith(config, 200, {
+        access_token: token,
+        token_type: 'bearer',
+        expires_in: 60,
+      })) as typeof actual.api.defaults.adapter;
 
-    const { result } = renderHook(() => useAuth(), { wrapper });
+    try {
+      const { result } = renderHook(() => useAuth(), { wrapper });
 
-    expect(result.current.isInitializing).toBe(true);
-    expect(result.current.accessToken).toBeNull();
+      expect(result.current.isInitializing).toBe(true);
+      expect(result.current.accessToken).toBeNull();
 
-    await waitFor(() => expect(result.current.isInitializing).toBe(false));
+      await waitFor(() => expect(result.current.isInitializing).toBe(false));
 
-    expect(apiService.refreshAccessToken).toHaveBeenCalledTimes(1);
-    expect(result.current.accessToken).toBe(token);
-    expect(result.current.isAuthenticated).toBe(true);
-    expect(result.current.userId).toBe('user-1');
-    expect(result.current.email).toBe('user@example.com');
+      expect(apiService.refreshAccessToken).toHaveBeenCalledTimes(1);
+      expect(result.current.accessToken).toBe(token);
+      expect(result.current.isAuthenticated).toBe(true);
+      expect(result.current.userId).toBe('user-1');
+      expect(result.current.email).toBe('user@example.com');
+    } finally {
+      actual.api.defaults.adapter = originalAdapter;
+      actual.clearAccessToken();
+    }
   });
 
   it('permanece deslogado quando o refresh inicial falha', async () => {
@@ -395,5 +431,56 @@ describe('AuthContext', () => {
       actual.api.defaults.adapter = originalAdapter;
       actual.clearAccessToken();
     }
+  });
+
+  it('encerra a sessão em 401 mesmo sem unauthorizedHandler registrado', async () => {
+    authService.login.mockResolvedValue({ access_token: makeAccessToken() });
+    const { result } = await renderAuth();
+
+    await act(async () => {
+      await result.current.login('user@example.com', 'secret');
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+
+    // Simula a janela sem handler (provider desmontado ou ainda não registrado).
+    act(() => {
+      setUnauthorizedHandler(null);
+    });
+    // Sem navegação real no jsdom: o fallback de redirect é inócuo aqui.
+    window.history.replaceState({}, '', '/login');
+
+    const originalAdapter = api.defaults.adapter;
+    // Também responde 401 no refresh: a #381 tenta renovar antes de expirar.
+    api.defaults.adapter = (async (config) => {
+      throw requestError(config, 401);
+    }) as typeof api.defaults.adapter;
+
+    try {
+      await act(async () => {
+        await expect(api.get('/protected')).rejects.toMatchObject({
+          response: { status: 401 },
+        });
+      });
+
+      await waitFor(() => {
+        expect(result.current.accessToken).toBeNull();
+        expect(result.current.isAuthenticated).toBe(false);
+        expect(getAccessToken()).toBeNull();
+      });
+    } finally {
+      api.defaults.adapter = originalAdapter;
+    }
+  });
+
+  it('remove a assinatura do store ao desmontar', async () => {
+    const { unmount } = await renderAuth();
+    const cleanup = apiService.lastSubscriptionCleanup;
+
+    expect(cleanup).not.toBeNull();
+    expect(cleanup).not.toHaveBeenCalled();
+
+    unmount();
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 });
