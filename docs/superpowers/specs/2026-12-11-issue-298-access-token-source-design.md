@@ -12,7 +12,17 @@ autenticado.
 
 - `client/frontend/src/services/api.ts` é a dona única do token em memória.
 - `setAccessToken` e `clearAccessToken` são as únicas mutações e notificam os
-  assinantes; `clearAccessToken` delega para `setAccessToken(null)`.
+  assinantes.
+- `setAccessToken` incrementa a geração da sessão, invalida qualquer refresh em
+  voo e zera o cooldown anti-storm (`refreshCooldownUntil`).
+- `clearAccessToken` tem corpo próprio (não delega para
+  `setAccessToken(null)`): incrementa a geração, invalida o refresh em voo e
+  notifica os assinantes, mas **não** zera `refreshCooldownUntil`. Um logout ou
+  expiração não deve reabrir a janela de storm de refresh contra um backend
+  degradado.
+- `applyRefreshedToken` é interno ao refresh: aplica o token renovado da mesma
+  sessão sem incrementar a geração nem invalidar o refresh em voo (é ele
+  próprio).
 - A assinatura externa é exposta por `subscribeAccessToken(listener)` e
   `getAccessTokenSnapshot()`.
 - `AuthContext` remove o `useState` duplicado e lê o token via

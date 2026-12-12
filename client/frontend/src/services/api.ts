@@ -149,6 +149,15 @@ export function getAccessToken(): string | null {
   return accessToken;
 }
 
+/**
+ * Introspecção somente-leitura do cooldown anti-storm de refresh. Existe para
+ * diagnóstico e testes (ex.: garantir que `clearAccessToken` não o zera);
+ * não faz parte do fluxo da aplicação e não altera comportamento.
+ */
+export function getRefreshCooldownUntil(): number {
+  return refreshCooldownUntil;
+}
+
 export function clearAccessToken() {
   // Não delega a `setAccessToken(null)`: o logout não deve zerar o cooldown
   // anti-storm de refresh, apenas encerrar a sessão atual.
