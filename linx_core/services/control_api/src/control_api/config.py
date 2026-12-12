@@ -56,6 +56,14 @@ class ControleSettings(Settings):
     notifications_api_url: str = ""
     notifications_service_token: str = Field(default="", repr=False)
     notifications_timeout_seconds: float = 10.0
+    mosquitto_admin_host: str = ""
+    mosquitto_admin_port: int = 8883
+    mosquitto_admin_username: str = "linx-admin"
+    mosquitto_admin_password: str = Field(default="", repr=False)
+    mosquitto_admin_use_tls: bool = True
+    mosquitto_admin_ca_cert: str | None = None
+    mosquitto_admin_timeout_seconds: float = 5.0
+    mosquitto_tenant_secret: str = Field(default="", repr=False)
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -93,6 +101,16 @@ class ControleSettings(Settings):
     @classmethod
     def _validate_chirpstack_api_token(cls, value: str) -> str:
         return require_secret("CHIRPSTACK_API_TOKEN", value)
+
+    @field_validator("mosquitto_admin_ca_cert", mode="before")
+    @classmethod
+    def _normalize_mosquitto_admin_ca_cert(cls, value: object) -> str | None:
+        # String vazia (default do Compose/env) significa "usar as CAs do
+        # sistema". Normaliza para None para nunca chamar tls_set com "".
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
 
     @field_validator("app_key_encryption_key", mode="before")
     @classmethod
@@ -147,6 +165,21 @@ class ControleSettings(Settings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _validate_mosquitto_admin(self) -> "ControleSettings":
+        if self.mosquitto_admin_host:
+            self.mosquitto_admin_password = require_secret(
+                "MOSQUITTO_ADMIN_PASSWORD",
+                self.mosquitto_admin_password,
+                min_length=16,
+            )
+            self.mosquitto_tenant_secret = require_secret(
+                "MOSQUITTO_TENANT_SECRET",
+                self.mosquitto_tenant_secret,
+                min_length=16,
+            )
+        return self
+
     @field_validator("chirpstack_use_tls")
     @classmethod
     def _validate_chirpstack_tls(
@@ -167,6 +200,7 @@ class ControleSettings(Settings):
         "rule_sync_backoff_max_seconds",
         "rule_sync_claim_ttl_seconds",
         "notifications_timeout_seconds",
+        "mosquitto_admin_timeout_seconds",
     )
     @classmethod
     def _validate_positive_float(cls, value: float) -> float:

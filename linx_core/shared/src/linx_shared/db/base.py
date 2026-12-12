@@ -13,7 +13,10 @@ from linx_shared.models.user import User  # noqa: F401
 
 engine = create_engine(
     settings.database_url,
-    connect_args={"connect_timeout": settings.db_connect_timeout},
+    connect_args={
+        "connect_timeout": settings.db_connect_timeout,
+        "options": f"-c lock_timeout={settings.db_lock_timeout_ms}",
+    },
     pool_pre_ping=True,
 )
 

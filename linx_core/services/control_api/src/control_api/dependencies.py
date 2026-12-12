@@ -6,6 +6,7 @@ from linx_shared.clients.docker_provisioner import DockerProvisionerClient
 
 from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
+from control_api.mqtt_admin import MqttAdminClient
 from control_api.rabbitmq_client import RabbitMQClient
 from control_api.sync import RuleSyncService
 
@@ -57,6 +58,25 @@ def _build_rabbitmq_client() -> RabbitMQClient:
 
 def get_rabbitmq_client() -> RabbitMQClient:
     return _build_rabbitmq_client()
+
+
+@lru_cache
+def _build_mqtt_admin_client() -> MqttAdminClient | None:
+    if not settings.mosquitto_admin_host:
+        return None
+    return MqttAdminClient(
+        settings.mosquitto_admin_host,
+        settings.mosquitto_admin_port,
+        settings.mosquitto_admin_username,
+        settings.mosquitto_admin_password,
+        use_tls=settings.mosquitto_admin_use_tls,
+        ca_cert=settings.mosquitto_admin_ca_cert,
+        timeout=settings.mosquitto_admin_timeout_seconds,
+    )
+
+
+def get_mqtt_admin_client() -> MqttAdminClient | None:
+    return _build_mqtt_admin_client()
 
 
 def get_docker_provisioner_client() -> (

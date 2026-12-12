@@ -254,7 +254,7 @@ Serviço interno que cria e reaproveita containers Docker por aplicação. É o
 | RPC | Direção | Uso |
 | --- | ------- | --- |
 | `ProvisionApplication` | jobs_worker → docker_provisioner | Cria/reaproveita o container da aplicação e devolve porta/rede. |
-| `DeprovisionApplication` | identity_api → docker_provisioner | Remove o container e a rede dedicada no delete da aplicação. |
+| `DeprovisionApplication` | control_api → docker_provisioner | Remove o container e a rede dedicada no delete da aplicação. |
 
 Contrato em `proto/linx_docker_provisioner.proto`. A chamada exige o metadado
 `authorization: Bearer <PROVISIONER_SERVICE_TOKEN>` e a porta não é publicada no host.
@@ -273,7 +273,7 @@ com `Location` e deixa a execução para o `jobs_worker`.
 
 Fluxo:
 
-1. `identity_api` valida o `tenant_id` e a `application_id` no Postgres.
+1. `control_api` valida o `tenant_id` e a `application_id` no Postgres.
 2. Cria (ou reaproveita um job ativo com a mesma `deduplication_key`) e grava a
    mensagem na tabela `job_outbox`.
 3. O relay da outbox publica o comando em `linx.jobs.provisioning` no RabbitMQ.
@@ -338,7 +338,7 @@ provisioner (o Compose do `linx_core` usa `docker_provisioner:50052`). Em stacks
 sem esse serviço, deixe a variável vazia para preservar o delete sem Docker.
 
 Ordem de upgrade obrigatória: **suba o `docker_provisioner` (com
-`DeprovisionApplication`) antes do `identity_api`**. Um `identity_api` novo
+`DeprovisionApplication`) antes do `control_api`**. Um `control_api` novo
 chamando um provisioner antigo degrada para "limpeza ignorada" (item 5), mas o
 container/rede da aplicação ficam órfãos até o provisioner ser atualizado.
 
@@ -355,7 +355,7 @@ Antes de subir a nova versão:
 1. defina `PROVISIONER_SERVICE_TOKEN` (mín. 32 caracteres, diferente de
    `SERVICE_TOKEN`) no `.env` do Compose ou recrie o Secret do Kubernetes;
 2. drene o `jobs_worker` (pare o consumo) para não perder jobs em voo;
-3. suba `docker_provisioner`, `identity_api` e `jobs_worker` juntos com o mesmo
+3. suba `docker_provisioner`, `control_api` e `jobs_worker` juntos com o mesmo
    token; o Compose falha no startup se a chave nova faltar (`:?`);
 4. reprocesse os jobs que falharam durante a janela.
 
@@ -546,7 +546,7 @@ verdade do estado de provisionamento. O model fica em
 O `UNIQUE (app_id)` garante no máximo uma instância por aplicação. O
 `CHECK` aceita apenas os estados `PENDING`, `PROVISIONING`, `RUNNING` e
 `ERROR`. O default `PENDING` é aplicado pelo banco e também pelo ORM. A linha
-é criada pelo `identity_api` na criação da aplicação e atualizada pelo
+é criada pelo `control_api` na criação da aplicação e atualizada pelo
 `jobs_worker` conforme o ciclo do job de provisionamento.
 
 ## Contratos gRPC
@@ -708,7 +708,7 @@ Resposta esperada (`200`):
    Expor a porta 8000 direto na internet exige
    `IDENTITY_API_BIND_IP=0.0.0.0` e não é o default seguro.
 6. **Ordem de upgrade:** ao atualizar, suba o `docker_provisioner` (com
-   `DeprovisionApplication`) **antes** do `identity_api`. Um `identity_api` novo
+   `DeprovisionApplication`) **antes** do `control_api`. Um `control_api` novo
    contra um provisioner antigo apenas ignora a limpeza Docker no delete (ver
    *Deprovisionamento e isolamento de rede*), deixando container/rede órfãos.
 7. **Cutover de credencial:** ao introduzir `PROVISIONER_SERVICE_TOKEN`, siga a

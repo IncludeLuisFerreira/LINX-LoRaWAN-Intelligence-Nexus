@@ -87,7 +87,7 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 | :------------------------------ | :------------------------------- | :-------------------- | :------ | :----------------------------------------------------- | :------------ |
 | `tenant (agent)`                 | `control_api`                    | gRPC                  | `50051` (interna) | `ReportViolation` (#95/#98; exige `AGENT_REPORT_TOKEN`) | por violação |
 | `jobs_worker`                   | `docker_provisioner`             | gRPC                  | `50052` | `ProvisionApplication` (cria/reaproveita container)    | job de provisionamento |
-| `identity_api`                  | `docker_provisioner`             | gRPC                  | `50052` | `DeprovisionApplication` (remove container e rede)     | delete da aplicação |
+| `identity_api`                  | `control_api`                    | HTTP/REST             | `8000` (interna) | `POST /api/v1/tenant/provision` (`X-Service-Token`) | signup Cognito |
 | `docker_provisioner`            | Docker daemon                    | Docker API            | socket  | Criar/remover rede e container; publicar porta         | sob demanda   |
 | Broker MQTT                     | `routing`                        | MQTT/TLS              | `8883`  | Receber uplinks LoRaWAN do ChirpStack                  | contínuo      |
 | `routing`                       | `rabbitmq` (exchange `linx.telemetry.{app_id}`) | AMQP            | `5672`  | Publicar envelope normalizado (routing key por tópico) | por uplink    |
@@ -239,7 +239,7 @@ durável `linx.telemetry.{app_id}` com binding `application.{app_id}.#` no excha
 tenant, persiste na hypertable `telemetry` de forma idempotente e retransmite os
 eventos via WebSocket. Cada tenant usa um usuário RabbitMQ próprio
 (`tenant.{app_id}`) com permissões `configure`/`write`/`read` restritas ao seu
-namespace `^linx\.telemetry\.{app_id}(\.|$)`, provisionado pelo `identity_api` na
+namespace `^linx\.telemetry\.{app_id}(\.|$)`, provisionado pelo `control_api` na
 criação da aplicação (ver `docs/telemetry-consumer/rabbitmq-isolation.md`).
 
 ### 5.1 Sequência
@@ -322,7 +322,7 @@ vai para a DLQ `linx.telemetry.{app_id}.dlq` e recebe ack.
 > stack base e o Mosquitto do `infra` na rede `linx-network`. O `routing` publica
 > no exchange do tenant (`linx.telemetry.{app_id}`); o `telemetry_consumer` sobe
 > junto de `timescaledb` e consome a fila do tenant com credencial própria. O
-> `identity_api` provisiona essa credencial na criação da aplicação (management
+> `control_api` provisiona essa credencial na criação da aplicação (management
 > API do RabbitMQ). A ingestão REST via `POST /ingest` foi **removida**: o
 > RabbitMQ é o único caminho de ingestão.
 > Detalhes de isolamento: `docs/telemetry-consumer/rabbitmq-isolation.md`.
@@ -378,11 +378,22 @@ primeiro ponto de comunicação de um cliente com a plataforma.
 | :------- | :---------------------------------------------------- | :----------------------------------- |
 | `GET`    | `/health`                                             | Health check (`200`).                |
 | `POST`   | `/api/v1/auth/login`                                  | Login e emissão do access/refresh JWT. |
-| `POST`   | `/api/v1/auth/refresh`                                | Renova o access JWT.                 |
+| `POST`   | `/api/v1/auth/refresh`                                | Renova o access JWT (exige anti-CSRF). |
 | `POST`   | `/api/v1/tenant/{id}/invite`                          | Gera convite admin-only (TTL 48h).   |
 
 > Tenant/members, applications/status e jobs vivem no `control_api` desde as
 > fases C, D e E do #334; o gateway mantém as URLs externas inalteradas.
+
+`POST /api/v1/auth/refresh` **e** `POST /api/v1/auth/token` exigem o header
+`X-Requested-With: XMLHttpRequest`, como defesa anti-CSRF do cookie de
+refresh (#297). O `/api/v1/auth/token` deixou de aceitar clientes OAuth2
+form "puros": integrações não-browser que usam esse endpoint precisam enviar
+o header explicitamente. Ausência ou valor diferente retorna `403` com
+`{"detail": "Missing or invalid anti-CSRF header"}` em ambos os endpoints. O
+cookie é `HttpOnly`, `Path=/api/v1/auth`, `SameSite=Strict` em produção e com
+`Secure` derivado de `SITE_URL` (esquema `https://`, case-insensitive). Em
+dev/test, `SameSite=Lax` sem `Secure` permite o fluxo entre Vite/API em
+origens distintas.
 
 A autenticação é dupla: o browser envia `Authorization: Bearer <access JWT>`
 (emitido por `/api/v1/auth/login` ou `/api/v1/auth/token`); chamadas
@@ -426,9 +437,9 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `RABBIT_URL`             | `routing`, `telemetry_consumer` | `amqp://linx:linx@rabbitmq:5672/%2f`  | Conexão AMQP. O `routing` usa a credencial administrativa; o `telemetry_consumer` usa a credencial do tenant (`tenant.{app_id}`). |
 | `RABBIT_EXCHANGE_PREFIX` | `routing`                  | `linx.telemetry`                           | Prefixo do exchange `topic` durável por tenant (`{prefix}.{app_id}`). |
 | `RABBIT_AUDIT_QUEUE`     | `routing`                  | `linx.telemetry.audit`                     | Fila durável ligada a todos os exchanges de tenant (binding `#`); leitura admin-only. |
-| `RABBITMQ_MANAGEMENT_URL` | `identity_api`            | `http://rabbitmq:15672`                    | Management API para provisionar usuário/permissões por tenant.   |
-| `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` | `identity_api` | `linx` / `...`              | Credencial administrativa do broker.                            |
-| `RABBITMQ_TENANT_SECRET` | `identity_api`             | `change-me`                                | Chave HMAC da senha determinística do usuário de tenant.         |
+| `RABBITMQ_MANAGEMENT_URL` | `control_api`            | `http://rabbitmq:15672`                    | Management API para provisionar usuário/permissões por tenant.   |
+| `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` | `control_api` | `linx` / `...`              | Credencial administrativa do broker.                            |
+| `RABBITMQ_TENANT_SECRET` | `control_api`             | `change-me`                                | Chave HMAC da senha determinística do usuário de tenant.         |
 | `RABBIT_CONNECT_MAX_ATTEMPTS` | `routing`, `telemetry_consumer` | `5`                                | Tentativas de conexão ao RabbitMQ.                               |
 | `RABBIT_CONNECT_BACKOFF_SECONDS` | `routing`, `telemetry_consumer` | `1.0`                          | Backoff (s) entre tentativas de conexão.                         |
 | `RABBIT_PREFETCH_COUNT`  | `telemetry_consumer`       | `10`                                       | Mensagens em voo no consumidor.                                  |
@@ -440,17 +451,25 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `DB_USER` / `DB_PASSWORD` / `DB_NAME` | `telemetry_consumer`, `timescaledb` | `tenant` / `...` / `tenantdb` | Credenciais do banco do tenant.                        |
 | `HTTP_HOST` / `HTTP_PORT` | `telemetry_consumer`      | `0.0.0.0` / `8000`                         | Bind do FastAPI de leitura.                                      |
 | `DATABASE_URL`           | `control_api`, `identity_api` | `postgresql+psycopg://...@db:5432/linx` | Banco do plano de controle.                                      |
-| `PROVISIONER_GRPC_HOST`  | `identity_api`, `jobs_worker` | `docker_provisioner:50052` (vazio desabilita o deprovisionamento) | Endereço gRPC do provisioner.                |
-| `PROVISIONER_GRPC_TIMEOUT_SECONDS` | `identity_api`, `jobs_worker` | `10`                           | Timeout das chamadas `ProvisionApplication`/`DeprovisionApplication`. |
-| `SERVICE_TOKEN`          | `identity_api` | `openssl rand -hex 32` | Token interno do header `X-Service-Token` do plano de controle. Não é compartilhado com tenants nem com o stack `client`. |
+| `PROVISIONER_GRPC_HOST`  | `control_api`, `jobs_worker` | `docker_provisioner:50052` (vazio desabilita o deprovisionamento) | Endereço gRPC do provisioner.                |
+| `PROVISIONER_GRPC_TIMEOUT_SECONDS` | `control_api`, `jobs_worker` | `10`                           | Timeout das chamadas `ProvisionApplication`/`DeprovisionApplication`. |
+| `SERVICE_TOKEN`          | `identity_api`, `control_api` | `openssl rand -hex 32` | Token interno do header `X-Service-Token` do plano de controle. Não é compartilhado com tenants nem com o stack `client`. |
+| `CONTROL_API_URL`        | `identity_api` | `http://control_api:8000` | URL interna do plano de controle para provisionar tenant no signup Cognito. No Kubernetes use o Service `control-api` (`http://control-api.linx.svc.cluster.local:8000`). |
+| `CONTROL_API_TIMEOUT_SECONDS` | `identity_api` | `10` | Timeout (segundos) da chamada HTTP de provisionamento; há 1 retry apenas em timeout. |
 | `TELEMETRY_SERVICE_TOKEN` | `telemetry_consumer` | `openssl rand -hex 32` | Token do REST interno de telemetria; valor distinto do `SERVICE_TOKEN` do plano de controle. |
 | `TENANT_SERVICE_TOKEN`   | `docker_provisioner`, `tenant_app` | `openssl rand -hex 32` | Token injetado no container do tenant e validado em `/info`; distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
-| `PROVISIONER_SERVICE_TOKEN` | `identity_api`, `control_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `TENANT_SERVICE_TOKEN`, nunca injetado no tenant. |
+| `PROVISIONER_SERVICE_TOKEN` | `control_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `TENANT_SERVICE_TOKEN`, nunca injetado no tenant. |
 | `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent` e no `telemetry_consumer`. |
 | `APP_KEY_ENCRYPTION_KEY` | `identity_api`, `control_api` | `openssl rand -base64 32` | Chave mestra AES-256-GCM para `devices.app_key`; use o mesmo valor nos dois serviços. Fica nos envs privados/`linx-app-key-secret`. |
 | `DOCKER_GID`             | `docker_provisioner`       | `990`                                      | GID do grupo dono de `/var/run/docker.sock`.                     |
 | `PROVISION_IMAGE`        | `docker_provisioner`       | `linx-tenant-app:latest`                   | Imagem provisionada por aplicação.                               |
 | `PROVISION_PORT_MIN` / `PROVISION_PORT_MAX` | `docker_provisioner` | `8100` / `9100`                    | Range de portas publicado no host.                               |
+
+> `SERVICE_TOKEN` precisa ser **idêntico** em `identity_api` e `control_api`;
+> se os valores divergirem, a chamada interna do signup Cognito recebe 401 e o
+> `identity_api` responde ao callback com 502 (`auth_error=provisioning_failed`).
+> O startup não compara os segredos entre serviços, então valide isso no
+> deploy/runbook.
 
 > Em containers, os hosts são **nomes de serviço do Compose** (`db`, `control_api`,
 > `telemetry_consumer`, `mosquitto`, `rabbitmq`), não `localhost`.

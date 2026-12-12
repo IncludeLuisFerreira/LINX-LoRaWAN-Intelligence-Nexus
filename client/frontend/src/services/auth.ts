@@ -30,6 +30,18 @@ export function authBaseUrl(): string {
   return import.meta.env.VITE_AUTH_URL ?? '/api/auth';
 }
 
+export const LOGOUT_TIMEOUT_MS = 5_000;
+
+/**
+ * Invalida o refresh token no backend (apaga o cookie httpOnly). Best-effort:
+ * o chamador deve limpar o estado local mesmo se esta requisição falhar. O
+ * timeout limita a espera quando quem chama precisa serializar um novo login
+ * para não apagar o cookie recém-emitido.
+ */
+export async function logout(): Promise<void> {
+  await api.post('/auth/logout', undefined, { timeout: LOGOUT_TIMEOUT_MS });
+}
+
 /** URL da Hosted UI via identity_api; volta para `redirectTo` com um code. */
 export function buildCognitoLoginUrl(
   redirectTo: string,
