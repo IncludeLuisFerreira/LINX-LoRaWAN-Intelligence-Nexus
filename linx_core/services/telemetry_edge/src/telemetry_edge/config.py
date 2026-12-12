@@ -62,6 +62,17 @@ class Settings(SharedSettings):
     webhook_http_timeout_seconds: float = 10.0
     webhook_worker_poll_seconds: float = 1.0
     webhook_worker_batch_size: int = 50
+
+    # Stream/histórico (slice I). O token do edge revalida a identidade já
+    # autenticada pelo integration-edge; o ticket efêmero permite que o
+    # browser (EventSource não envia header) abra o SSE sem expor a API key.
+    edge_service_token: str = Field(default="", repr=False)
+    control_api_url: str = "http://control_api:8000"
+    stream_ticket_secret: str = Field(default="", repr=False)
+    stream_ticket_ttl_seconds: int = 60
+    stream_heartbeat_seconds: float = 20.0
+    stream_resume_limit: int = 50
+
     http_host: str = "0.0.0.0"
     http_port: int = 8000
 

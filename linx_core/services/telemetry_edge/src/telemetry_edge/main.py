@@ -19,7 +19,9 @@ from fastapi.responses import JSONResponse
 from telemetry_edge.config import settings
 from telemetry_edge.consumer import TelemetryConsumer
 from telemetry_edge.fanout import Fanout
+from telemetry_edge.history import router as history_router
 from telemetry_edge.store import TelemetryStore
+from telemetry_edge.stream import router as stream_router
 from telemetry_edge.webhook_delivery import WebhookDeliveryService
 from telemetry_edge.webhook_dispatch import (
     SqlAlchemyWebhookRepository,
@@ -28,6 +30,11 @@ from telemetry_edge.webhook_dispatch import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Prefixo interno usado pelo integration-edge (proxy) e alias público direto
+# (mesmo contrato externo, útil para operação/testes).
+INTERNAL_PREFIX = "/internal/v1"
+EXTERNAL_PREFIX = "/api/v1/ext/v1"
 
 
 @asynccontextmanager
@@ -88,21 +95,35 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await store.close()
 
 
-app = FastAPI(title="telemetry-edge", lifespan=lifespan)
+def create_app(*, with_lifespan: bool = True) -> FastAPI:
+    """Monta a aplicação; testes usam ``with_lifespan=False``."""
+    application = FastAPI(
+        title="telemetry-edge",
+        lifespan=lifespan if with_lifespan else None,
+    )
+    register_routes(application)
+    return application
 
 
-@app.get("/healthz")
-async def healthz() -> dict[str, str]:
-    return {"status": "ok"}
+def register_routes(application: FastAPI) -> None:
+    @application.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @application.get("/readyz")
+    async def readyz() -> JSONResponse:
+        store: TelemetryStore = application.state.store
+        try:
+            pool = store._require_pool()
+            await pool.fetchval("SELECT 1")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("store indisponível no readyz: %s", exc)
+            return JSONResponse({"status": "unavailable"}, status_code=503)
+        return JSONResponse({"status": "ok"})
+
+    for prefix in (INTERNAL_PREFIX, EXTERNAL_PREFIX):
+        application.include_router(stream_router, prefix=prefix)
+        application.include_router(history_router, prefix=prefix)
 
 
-@app.get("/readyz")
-async def readyz() -> JSONResponse:
-    store: TelemetryStore = app.state.store
-    try:
-        pool = store._require_pool()
-        await pool.fetchval("SELECT 1")
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("store indisponível no readyz: %s", exc)
-        return JSONResponse({"status": "unavailable"}, status_code=503)
-    return JSONResponse({"status": "ok"})
+app = create_app()
