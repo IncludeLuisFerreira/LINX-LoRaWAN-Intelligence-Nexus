@@ -18,6 +18,7 @@ import httpx
 from fastapi import Request
 
 from integration_edge.config import settings
+from integration_edge.proxy import client_ip as _client_ip
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ def build_entry(
     user_agent = request.headers.get("user-agent")
     if user_agent is not None:
         user_agent = user_agent[:MAX_USER_AGENT_LENGTH]
-    ip = request.client.host if request.client is not None else None
+    ip = _client_ip(request)
     entry: dict[str, Any] = {
         "method": request.method.upper(),
         "path": request.url.path.split("?", 1)[0],

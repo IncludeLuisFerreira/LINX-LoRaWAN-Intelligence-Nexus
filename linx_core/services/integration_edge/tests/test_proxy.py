@@ -82,6 +82,11 @@ def test_forwarded_client_ip_is_validated(redis_client):
                     "X-Forwarded-For": "203.0.113.10, 10.0.0.1",
                 },
             )
+            from integration_edge.audit import audit_queue
+
+            # A entrada é enfileirada no fim do request, antes do shutdown.
+            assert len(audit_queue) == 1
+            assert audit_queue._items[0]["client_ip"] == "203.0.113.10"
     finally:
         app.state.http_client = None
 
