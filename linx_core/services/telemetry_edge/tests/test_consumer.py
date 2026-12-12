@@ -1,0 +1,146 @@
+"""Testes do consumidor central (G1), sem broker real."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+import pytest
+
+from telemetry_edge import consumer
+from telemetry_edge.config import Settings
+
+
+class FakeExchange:
+    instances: list["FakeExchange"] = []
+
+    def __init__(self, channel, name, exchange_type="topic", durable=False):
+        self.channel = channel
+        self.name = name
+        self.exchange_type = exchange_type
+        self.durable = durable
+        self.declared = False
+        FakeExchange.instances.append(self)
+
+    def declare(self):
+        self.declared = True
+
+
+class FakeQueue:
+    def __init__(self, channel, name, durable=False, auto_delete=False):
+        self.channel = channel
+        self.name = name
+        self.durable = durable
+        self.auto_delete = auto_delete
+        self.declared = False
+        self.bindings: list[tuple[str, str]] = []
+
+    def declare(self):
+        self.declared = True
+
+    def bind(self, exchange, routing_key):
+        self.bindings.append((exchange.name, routing_key))
+
+
+class FakeAmqp:
+    Queue = FakeQueue
+    Exchange = FakeExchange
+    Connection = staticmethod(lambda url: None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_fake_exchanges():
+    FakeExchange.instances = []
+    yield
+    FakeExchange.instances = []
+
+
+def _settings(**overrides):
+    values = {
+        "rabbit_url": "amqp://telemetry:telemetry@localhost:5672/",
+        "store_url": (
+            "postgresql://tenant:tenantpass@localhost:55442/telemetry"
+        ),
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def test_decodes_routing_key():
+    body = json.dumps(
+        {
+            "app_id": "app-1",
+            "dev_eui": "aabbcc",
+            "event_type": "up",
+            "payload": {"temperature": 21.5},
+            "timestamp": "2026-12-12T10:00:00Z",
+            "rssi": -42,
+            "snr": 9.5,
+        }
+    ).encode()
+
+    app_id, item = consumer.decode_envelope(
+        "application.app-1.device.aabbcc.up", body
+    )
+
+    assert app_id == "app-1"
+    assert item.dev_eui == "aabbcc"
+    assert item.event_type == "up"
+    assert item.payload == {"temperature": 21.5}
+    assert item.rssi == -42
+    assert item.snr == 9.5
+    assert item.timestamp == datetime(2026, 12, 12, 10, tzinfo=timezone.utc)
+
+
+def test_parse_routing_key_rejects_malformed():
+    with pytest.raises(ValueError):
+        consumer.parse_routing_key("application.app-1.device.aabbcc")
+    with pytest.raises(ValueError):
+        consumer.parse_routing_key("tenant.app-1.device.aabbcc.up")
+
+
+def test_decode_rejects_app_id_mismatch():
+    body = json.dumps(
+        {
+            "app_id": "app-2",
+            "payload": {},
+            "timestamp": "2026-12-12T10:00:00Z",
+        }
+    ).encode()
+    with pytest.raises(ValueError):
+        consumer.decode_envelope(
+            "application.app-1.device.aabbcc.up", body
+        )
+
+
+def test_decode_rejects_invalid_json():
+    with pytest.raises(ValueError):
+        consumer.decode_envelope(
+            "application.app-1.device.aabbcc.up", b"not-json"
+        )
+
+
+def test_binds_central_queue():
+    settings = _settings(
+        central_exchanges=(
+            "linx.telemetry.app-1,linx.telemetry.app-2"
+        )
+    )
+    telemetry_consumer = consumer.TelemetryConsumer(
+        settings, handler=None, amqp=FakeAmqp
+    )
+
+    queue = telemetry_consumer.declare_topology(channel=object())
+
+    assert queue.name == "linx.telemetry.central"
+    assert queue.durable is True
+    assert queue.auto_delete is False
+    assert queue.declared is True
+    assert sorted(exchange.name for exchange in FakeExchange.instances) == [
+        "linx.telemetry.app-1",
+        "linx.telemetry.app-2",
+    ]
+    assert queue.bindings == [
+        ("linx.telemetry.app-1", "#"),
+        ("linx.telemetry.app-2", "#"),
+    ]

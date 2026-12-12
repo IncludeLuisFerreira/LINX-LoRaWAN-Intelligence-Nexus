@@ -27,6 +27,7 @@ class RabbitPublisher:
         backoff_seconds: float = 1.0,
         backoff_max_seconds: float = 30.0,
         audit_queue: str | None = None,
+        central_queue: str | None = None,
     ) -> None:
         self._url = url
         self._exchange_prefix = exchange_prefix
@@ -34,9 +35,11 @@ class RabbitPublisher:
         self._backoff_seconds = backoff_seconds
         self._backoff_max_seconds = backoff_max_seconds
         self._audit_queue_name = audit_queue
+        self._central_queue_name = central_queue
         self._connection: Any = None
         self._channel: Any = None
         self._audit_queue: Any = None
+        self._central_queue: Any = None
         self._exchanges: dict[str, Any] = {}
 
     def _exchange_name(self, app_id: str) -> str:
@@ -55,6 +58,7 @@ class RabbitPublisher:
         self._channel.enable_publisher_confirms()
         self._exchanges = {}
         self._audit_queue = None
+        self._central_queue = None
         if self._audit_queue_name:
             queue = amqp.Queue(
                 self._channel,
@@ -64,6 +68,15 @@ class RabbitPublisher:
             )
             queue.declare()
             self._audit_queue = queue
+        if self._central_queue_name:
+            queue = amqp.Queue(
+                self._channel,
+                self._central_queue_name,
+                durable=True,
+                auto_delete=False,
+            )
+            queue.declare()
+            self._central_queue = queue
 
     def _ensure_namespace(self, app_id: str) -> Any:
         exchange = self._exchanges.get(app_id)
@@ -82,6 +95,15 @@ class RabbitPublisher:
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "falha ao ligar a fila de auditoria ao exchange %s: %s",
+                    self._exchange_name(app_id),
+                    exc,
+                )
+        if self._central_queue is not None:
+            try:
+                self._central_queue.bind(exchange, routing_key="#")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "falha ao ligar a fila central ao exchange %s: %s",
                     self._exchange_name(app_id),
                     exc,
                 )

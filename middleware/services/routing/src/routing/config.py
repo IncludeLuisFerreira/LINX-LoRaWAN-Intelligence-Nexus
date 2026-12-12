@@ -20,6 +20,9 @@ class RoutingSettings(Settings):
     rabbit_url: str = ""
     rabbit_exchange_prefix: str = "linx.telemetry"
     rabbit_audit_queue: str = "linx.telemetry.audit"
+    # Fila agregada consumida pelo telemetry-edge (#367). O publisher a liga
+    # com binding ``#`` a cada exchange de app, junto com a fila de auditoria.
+    rabbit_central_queue: str = "linx.telemetry.central"
     max_payload_bytes: int = 65536
     rabbit_connect_max_attempts: int = 5
     rabbit_connect_backoff_seconds: float = 1.0
