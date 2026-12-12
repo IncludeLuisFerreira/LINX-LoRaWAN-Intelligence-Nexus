@@ -22,3 +22,12 @@ def redis_client():
     yield client
     client.flushdb()
 
+
+@pytest.fixture(autouse=True)
+def _clear_audit_queue():
+    from integration_edge.audit import audit_queue
+
+    audit_queue.clear()
+    yield
+    audit_queue.clear()
+

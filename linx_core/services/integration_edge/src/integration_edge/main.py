@@ -2,17 +2,36 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+import time
+import uuid
+from contextlib import asynccontextmanager
+from typing import Any
 
-from fastapi import FastAPI, Response, status
+import httpx
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response, status
+from starlette.responses import StreamingResponse
 
+from integration_edge.audit import audit_queue, build_entry
+from integration_edge.auth import authenticate
+from integration_edge.cache import CredentialCache
+from integration_edge.clients import close_http_client, get_http_client
 from integration_edge.config import settings
+from integration_edge.proxy import (
+    BACKEND_CONTROL,
+    EXT_PREFIX,
+    proxy,
+)
+from integration_edge.rate_limit import rate_limit
 from integration_edge.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
-API_PREFIX = "/api/v1/ext/v1"
+API_PREFIX = EXT_PREFIX
 OPENAPI_PATH = f"{API_PREFIX}/openapi.json"
+NOT_FOUND_DETAIL = "Application not found!"
 
 
 def redis_ready() -> bool:
@@ -20,6 +39,143 @@ def redis_ready() -> bool:
         return bool(get_redis().ping())
     except Exception:  # pragma: no cover - depende do ambiente
         return False
+
+
+def get_request_client(request: Request) -> httpx.AsyncClient:
+    injected = getattr(request.app.state, "http_client", None)
+    if injected is not None:
+        return injected
+    return get_http_client()
+
+
+def get_request_cache(request: Request) -> CredentialCache:
+    injected = getattr(request.app.state, "credential_cache", None)
+    if injected is not None:
+        return injected
+    return CredentialCache()
+
+
+async def authenticate_request(request: Request) -> None:
+    credential = await authenticate(
+        request.headers.get("authorization"),
+        cache=get_request_cache(request),
+        client=get_request_client(request),
+    )
+    request.state.credential = credential
+
+
+def _credential(request: Request) -> dict[str, Any]:
+    credential = getattr(request.state, "credential", None)
+    if credential is None:  # defensivo: a dependency já autenticou
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key",
+        )
+    return credential
+
+
+async def dispatch(
+    request: Request,
+    *,
+    scope: str,
+    backend: str,
+    streaming: bool = False,
+) -> Response:
+    """Pipeline pós-auth: isolamento de app, rate limit, escopo e proxy."""
+    credential = _credential(request)
+
+    app_id = request.path_params.get("app_id")
+    if app_id is not None and str(credential.get("application_id")) != str(
+        app_id
+    ):
+        # Nunca repassa nem revela a existência de outra aplicação.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND_DETAIL
+        )
+
+    limit_result = rate_limit(str(credential["credential_id"]))
+
+    if scope not in (credential.get("scopes") or []):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient scope",
+        )
+
+    request.state.request_id = str(uuid.uuid4())
+    response = await proxy(
+        request,
+        credential,
+        backend,
+        streaming=streaming,
+        request_id=request.state.request_id,
+        client=get_request_client(request),
+    )
+    response.headers.update(limit_result.headers())
+    return response
+
+
+def _make_endpoint(scope: str, backend: str, streaming: bool = False):
+    async def endpoint(request: Request) -> Response:
+        return await dispatch(
+            request, scope=scope, backend=backend, streaming=streaming
+        )
+
+    return endpoint
+
+
+def register_external_routes(router: APIRouter) -> None:
+    """Rotas REST externas: proxy puro para os backends internos."""
+    routes = [
+        ("GET", "/apps/{app_id}", "apps:read", BACKEND_CONTROL, False),
+        ("GET", "/apps/{app_id}/devices", "devices:read", BACKEND_CONTROL, False),
+        ("POST", "/apps/{app_id}/devices", "devices:write", BACKEND_CONTROL, False),
+        (
+            "DELETE",
+            "/apps/{app_id}/devices/{dev_eui}",
+            "devices:write",
+            BACKEND_CONTROL,
+            False,
+        ),
+        ("GET", "/apps/{app_id}/alerts", "alerts:read", BACKEND_CONTROL, False),
+        (
+            "POST",
+            "/apps/{app_id}/devices/{dev_eui}/downlinks",
+            "downlinks:write",
+            BACKEND_CONTROL,
+            False,
+        ),
+    ]
+    for method, path, scope, backend, streaming in routes:
+        router.add_api_route(
+            path,
+            _make_endpoint(scope, backend, streaming),
+            methods=[method],
+            name=f"external_{method.lower()}_{path}",
+        )
+
+    router.add_api_route(
+        "/apps/{app_id}/stream",
+        _make_endpoint("telemetry:read", "telemetry_edge", True),
+        methods=["GET"],
+        name="external_get_stream",
+    )
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = None
+    if settings.audit_worker_enabled:
+        task = asyncio.create_task(audit_queue.run_forever())
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        with contextlib.suppress(Exception):
+            await audit_queue.flush()
+        await close_http_client()
 
 
 def create_app() -> FastAPI:
@@ -31,7 +187,25 @@ def create_app() -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
+
+    @application.middleware("http")
+    async def audit_middleware(request: Request, call_next):
+        start = time.perf_counter()
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith(API_PREFIX) and path != OPENAPI_PATH:
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            audit_queue.enqueue(
+                build_entry(
+                    request,
+                    response.status_code,
+                    latency_ms,
+                    getattr(request.state, "credential", None),
+                )
+            )
+        return response
 
     @application.get("/health")
     def health() -> dict[str, str]:
@@ -44,7 +218,23 @@ def create_app() -> FastAPI:
             return {"status": "unavailable", "redis": False}
         return {"status": "ok", "redis": True}
 
+    external_router = APIRouter(
+        prefix=API_PREFIX,
+        dependencies=[Depends(authenticate_request)],
+    )
+    register_external_routes(external_router)
+    application.include_router(external_router)
     return application
 
 
 app = create_app()
+
+
+__all__ = [
+    "app",
+    "audit_queue",
+    "create_app",
+    "dispatch",
+    "redis_ready",
+    "register_external_routes",
+]
