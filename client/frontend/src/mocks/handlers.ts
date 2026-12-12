@@ -212,6 +212,45 @@ function createdLocation(request: Request, path: string) {
   return `${new URL(request.url).origin}${path}`;
 }
 
+const MAX_DOWNLINK_BYTES = 242;
+
+/** Base64 padrão, com padding (o backend usa `validate=True`). */
+function decodeBase64(value: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 !== 0) {
+    return null;
+  }
+  try {
+    return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lê as permissões do JWT sintético, quando a requisição traz Authorization.
+ * Sem header (chamadas de teste diretas) a checagem é ignorada.
+ */
+function tokenPermissions(request: Request): string[] | null {
+  const header = request.headers.get('Authorization') ?? '';
+  if (!header.startsWith('Bearer ')) return null;
+  const segment = header.slice('Bearer '.length).split('.')[1];
+  if (!segment) return null;
+  const padded = segment
+    .replace(/-/g, '+')
+    .replace(/_/g, '/')
+    .padEnd(Math.ceil(segment.length / 4) * 4, '=');
+  try {
+    const payload = JSON.parse(atob(padded)) as { permissions?: unknown };
+    return Array.isArray(payload.permissions)
+      ? payload.permissions.filter(
+          (permission): permission is string => typeof permission === 'string',
+        )
+      : [];
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Gera um JWT sintético (sem assinatura real) para a demo com
  * `VITE_ENABLE_MOCKS=true`. Inclui `exp` futuro para não ser tratado como
@@ -234,6 +273,7 @@ function mockAccessToken(): string {
       'application:read',
       'device:read',
       'device:create',
+      'downlink:create',
       'telemetry:read',
       'user:read',
       'user:create',
@@ -494,13 +534,62 @@ export const handlers = [
 
   // --- Downlinks (UC07) ---
   http.post('*/api/v1/downlinks', async ({ request }) => {
-    const body = (await request.json()) as {
-      dev_eui?: string;
-      payload?: string;
-    };
-    if (!body.dev_eui || !body.payload) {
-      return HttpResponse.json({ detail: 'Payload inválido' }, { status: 422 });
+    const permissions = tokenPermissions(request);
+    if (permissions && !permissions.includes('downlink:create')) {
+      return HttpResponse.json(
+        { detail: 'Missing permission: downlink:create' },
+        { status: 403 },
+      );
     }
+
+    const body = (await request.json()) as {
+      dev_eui?: unknown;
+      payload?: unknown;
+      f_port?: unknown;
+      confirmed?: unknown;
+    };
+
+    if (typeof body.dev_eui !== 'string' || !HEX16.test(body.dev_eui)) {
+      return validationError('dev_eui must be 16 hex chars');
+    }
+    if (typeof body.payload !== 'string') {
+      return validationError('payload must be valid base64');
+    }
+    const decoded = decodeBase64(body.payload);
+    if (decoded === null) {
+      return validationError('payload must be valid base64');
+    }
+    if (decoded.length === 0) {
+      return validationError('payload must not be empty');
+    }
+    if (decoded.length > MAX_DOWNLINK_BYTES) {
+      return validationError(
+        `payload must be at most ${MAX_DOWNLINK_BYTES} bytes`,
+      );
+    }
+
+    const fPort = body.f_port ?? 1;
+    if (
+      typeof fPort !== 'number' ||
+      !Number.isInteger(fPort) ||
+      fPort < 1 ||
+      fPort > 223
+    ) {
+      return validationError('f_port must be between 1 and 223');
+    }
+    if (body.confirmed !== undefined && typeof body.confirmed !== 'boolean') {
+      return validationError('confirmed must be boolean');
+    }
+
+    const devEui = body.dev_eui.toLowerCase();
+    const device = mockDevices.find((item) => item.dev_eui === devEui);
+    if (!device) {
+      return HttpResponse.json(
+        { detail: 'Device not found!' },
+        { status: 404 },
+      );
+    }
+
     return HttpResponse.json({ status: 'queued' }, { status: 202 });
   }),
 
