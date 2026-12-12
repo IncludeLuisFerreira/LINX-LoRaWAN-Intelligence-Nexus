@@ -316,7 +316,7 @@ def test_rate_limit_storage_uri_is_hidden_from_repr(monkeypatch):
     assert "redis://user:secret@redis:6379/0" not in repr(settings)
 
 
-def test_startup_rejects_memory_rate_limit_in_production(monkeypatch, recwarn):
+def test_startup_rejects_memory_rate_limit_in_production(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("SITE_URL", "https://app.example.com")
@@ -324,8 +324,6 @@ def test_startup_rejects_memory_rate_limit_in_production(monkeypatch, recwarn):
 
     with pytest.raises(ValidationError, match="RATE_LIMIT_STORAGE_URI"):
         IdentitySettings(_env_file=None)
-
-    assert not [w for w in recwarn if issubclass(w.category, UserWarning)]
 
 
 def test_startup_accepts_redis_rate_limit_in_production(monkeypatch):

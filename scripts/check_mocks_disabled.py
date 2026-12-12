@@ -45,11 +45,19 @@ TRUTHY = re.compile(
 )
 
 
-def strip_comment(line: str) -> str:
-    """Remove comentário inline preservando ``#`` dentro de aspas.
+# Aspas só abrem token em fronteira (início, ``=``/``:``, espaço, ``,``,
+# ``[``/``{``), evitando que apóstrofo no meio de palavra (``don't``) vire
+# string. O espaço está incluído no conjunto.
+QUOTE_BOUNDARY = frozenset("=: [{,")
 
-    Só corta em ``#`` fora de aspas simples/duplas, tratando escapes como
-    ``\\"``/``\\'``. Assim ``FOO="a#b" VITE_ENABLE_MOCKS=true`` é mantido.
+
+def strip_comment(line: str) -> str:
+    """Remove comentário inline preservando ``#`` dentro de aspas/escapado.
+
+    Só corta em ``#`` fora de aspas simples/duplas e não escapado como ``\\#``.
+    Aspas só abrem em fronteira de token; escapes (``\\"``/``\\'``) são
+    tratados. Assim ``FOO="a#b" VITE_ENABLE_MOCKS=true`` e
+    ``FOO=a\\#b VITE_ENABLE_MOCKS=true`` são mantidos.
     """
     quote = ""
     escaped = False
@@ -57,14 +65,15 @@ def strip_comment(line: str) -> str:
         if escaped:
             escaped = False
             continue
-        if quote and char == "\\":
+        if char == "\\":
             escaped = True
             continue
         if quote:
             if char == quote:
                 quote = ""
             continue
-        if char in ("'", '"'):
+        is_boundary = index == 0 or line[index - 1] in QUOTE_BOUNDARY
+        if char in ("'", '"') and is_boundary:
             quote = char
             continue
         if char == "#":
