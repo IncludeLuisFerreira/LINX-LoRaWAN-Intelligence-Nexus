@@ -34,6 +34,7 @@ from telemetry_edge.webhook_delivery import (
     WebhookDeliveryService,
     endpoint_accepts,
 )
+from telemetry_edge.webhook_retry import RetryEntry, RetryQueue
 
 logger = logging.getLogger(__name__)
 
@@ -83,9 +84,11 @@ class WebhookDispatcher:
         self,
         endpoints: EndpointRepository,
         delivery: WebhookDeliveryService,
+        retry_queue: RetryQueue | None = None,
     ) -> None:
         self._endpoints = endpoints
         self._delivery = delivery
+        self._retry_queue = retry_queue
 
     async def dispatch(
         self,
@@ -123,7 +126,7 @@ class WebhookDispatcher:
             if not endpoint_accepts(endpoint, event_type):
                 continue
             try:
-                await self._delivery.deliver(
+                record = await self._delivery.deliver(
                     endpoint,
                     event_id,
                     event_type,
@@ -138,8 +141,51 @@ class WebhookDispatcher:
                     exc,
                 )
                 continue
+            if (
+                record is not None
+                and getattr(record, "status", None) == "failed"
+                and getattr(record, "next_attempt_at", None) is not None
+            ):
+                await self._schedule_retry(
+                    endpoint,
+                    event_id,
+                    event_type,
+                    event,
+                    record,
+                )
             delivered += 1
         return delivered
+
+    async def _schedule_retry(
+        self,
+        endpoint: WebhookEndpoint,
+        event_id: uuid.UUID,
+        event_type: str,
+        payload: dict[str, Any],
+        record: DeliveryRecord,
+    ) -> None:
+        """Agenda o retry sem que uma falha da fila quebre o despacho."""
+        if self._retry_queue is None or record.next_attempt_at is None:
+            return
+        try:
+            await self._retry_queue.schedule(
+                RetryEntry.from_delivery(
+                    endpoint,
+                    event_id,
+                    event_type,
+                    payload,
+                    record.next_attempt_at,
+                    attempts=record.attempts,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "não foi possível agendar retry webhook_id=%s event_id=%s "
+                "erro=%s",
+                endpoint.id,
+                event_id,
+                exc,
+            )
 
 
 class WebhookWorker:
@@ -269,6 +315,14 @@ class SqlAlchemyWebhookRepository:
                 )
             )
             return list(result.all())
+
+    async def get(
+        self, webhook_id: uuid.UUID
+    ) -> WebhookEndpoint | None:
+        """Carrega um endpoint por id para o executor de retries."""
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            return await session.get(WebhookEndpoint, webhook_id)
 
     async def find(
         self, webhook_id: uuid.UUID, event_id: uuid.UUID
