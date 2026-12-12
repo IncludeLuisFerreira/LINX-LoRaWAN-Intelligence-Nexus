@@ -1,0 +1,346 @@
+"""Rotas internas da API externa consumidas pelo integration-edge (#367).
+
+Todas as rotas vivem sob ``/internal/v1`` e exigem ``X-Edge-Service-Token``.
+A identidade é revalidada no banco (``get_revalidated_credential``) e o
+``app_id`` do path **sempre** precisa coincidir com o da credencial; qualquer
+divergência responde ``404`` sem vazar dados de outra aplicação.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import datetime
+
+from chirpstack_api import api
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from linx_shared.core.exceptions import ExternalServiceError
+from linx_shared.core.uuid4 import UUID4
+from linx_shared.crypto import encrypt_app_key
+from linx_shared.db.base import get_db
+from linx_shared.models.api_credential import ApiCredential
+from linx_shared.models.application import Application
+from linx_shared.models.device import Device
+from linx_shared.schemas.application import ApplicationResponse
+from linx_shared.schemas.device import (
+    DeviceCreate,
+    DeviceResponse,
+)
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    model_validator,
+)
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from control_api.chirpstack import ChirpStackClient
+from control_api.config import settings
+from control_api.dependencies import get_chirpstack_client
+from control_api.models import Alert, Rule
+from control_api.require_scope import require_edge_token, require_scope
+from control_api.schemas import DownlinkResponse, _decode_downlink_payload
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/internal/v1",
+    tags=["Internal"],
+    dependencies=[Depends(require_edge_token)],
+)
+
+
+class ExternalDeviceCreate(DeviceCreate):
+    """Payload externo: ``app_id`` vem sempre do path/credencial."""
+
+    app_id: UUID4 | None = None  # type: ignore[assignment]
+
+
+class ExternalDownlinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    payload: str = Field(min_length=1)
+    f_port: int = Field(default=1, ge=1, le=223)
+    confirmed: bool = False
+
+    _payload_bytes: bytes = PrivateAttr()
+
+    @model_validator(mode="after")
+    def _cache_decoded_payload(self) -> "ExternalDownlinkCreate":
+        self._payload_bytes = _decode_downlink_payload(self.payload)
+        return self
+
+    def decoded_payload(self) -> bytes:
+        return self._payload_bytes
+
+
+class ExternalAlertResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID4
+    rule_id: UUID4
+    dev_eui: str
+    triggered_at: datetime
+    message: str
+    notified: bool
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Application not found!",
+    )
+
+
+def _ensure_app(credential: ApiCredential, app_id: uuid.UUID) -> None:
+    """O app do path tem que ser o app da credencial revalidada."""
+    if credential.application_id != app_id:
+        raise _not_found()
+
+
+def _load_app(db: Session, app_id: uuid.UUID) -> Application:
+    application = db.get(Application, app_id)
+    if application is None:
+        raise _not_found()
+    return application
+
+
+def _delete_device_best_effort(
+    chirpstack: ChirpStackClient, dev_eui: str
+) -> None:
+    try:
+        chirpstack.delete_device(dev_eui)
+    except ExternalServiceError:
+        logger.warning(
+            "Failed to delete device %s in ChirpStack; continuing", dev_eui
+        )
+
+
+@router.get(
+    "/apps/{app_id}",
+    status_code=status.HTTP_200_OK,
+    response_model=ApplicationResponse,
+)
+def get_app(
+    app_id: UUID4,
+    db: Session = Depends(get_db),
+    credential: ApiCredential = Depends(require_scope("apps:read")),
+):
+    _ensure_app(credential, app_id)
+    return _load_app(db, app_id)
+
+
+@router.get(
+    "/apps/{app_id}/devices",
+    status_code=status.HTTP_200_OK,
+    response_model=list[DeviceResponse],
+)
+def list_app_devices(
+    app_id: UUID4,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
+    db: Session = Depends(get_db),
+    credential: ApiCredential = Depends(require_scope("devices:read")),
+):
+    _ensure_app(credential, app_id)
+    return db.scalars(
+        select(Device)
+        .filter(Device.app_id == app_id)
+        .order_by(Device.created_at, Device.id)
+        .offset(skip)
+        .limit(limit)
+    ).all()
+
+
+@router.post(
+    "/apps/{app_id}/devices",
+    status_code=status.HTTP_201_CREATED,
+    response_model=DeviceResponse,
+)
+def create_app_device(
+    app_id: UUID4,
+    payload: ExternalDeviceCreate,
+    db: Session = Depends(get_db),
+    chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    credential: ApiCredential = Depends(require_scope("devices:write")),
+):
+    _ensure_app(credential, app_id)
+    application = _load_app(db, app_id)
+
+    # O app_id do corpo, se enviado, é ignorado: o path/credencial manda.
+    device_payload = DeviceCreate(
+        **{**payload.model_dump(exclude={"app_id"}), "app_id": app_id}
+    )
+
+    try:
+        profiles = chirpstack.list_device_profiles(str(application.tenant_id))
+    except ExternalServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=(
+                "Failed to validate device profile in ChirpStack: "
+                f"{exc.message}"
+            ),
+        ) from exc
+
+    if str(device_payload.device_profile_id) not in {
+        profile.id for profile in profiles
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Device profile not found for this tenant!",
+        )
+
+    existing = db.scalar(
+        select(Device).where(Device.dev_eui == device_payload.dev_eui)
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device already exists!",
+        )
+
+    encrypted_app_key = encrypt_app_key(
+        device_payload.app_key, settings.app_key_encryption_key_bytes
+    )
+
+    chirpstack_device = api.Device(
+        dev_eui=device_payload.dev_eui,
+        name=f"device-{device_payload.dev_eui}",
+        application_id=str(app_id),
+        device_profile_id=str(device_payload.device_profile_id),
+        join_eui=device_payload.join_eui,
+    )
+    created = False
+    try:
+        chirpstack.create_device(chirpstack_device)
+        created = True
+        chirpstack.create_device_keys(
+            device_payload.dev_eui, device_payload.app_key
+        )
+    except ExternalServiceError as exc:
+        if created:
+            _delete_device_best_effort(chirpstack, device_payload.dev_eui)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to provision device in ChirpStack: {exc.message}",
+        ) from exc
+
+    new_device = Device(
+        dev_eui=device_payload.dev_eui,
+        app_id=app_id,
+        join_eui=device_payload.join_eui,
+        app_key=encrypted_app_key,
+        device_profile_id=device_payload.device_profile_id,
+        nickname=device_payload.nickname,
+    )
+    db.add(new_device)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device already exists!",
+        ) from None
+    db.refresh(new_device)
+    return new_device
+
+
+@router.delete(
+    "/apps/{app_id}/devices/{dev_eui}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_app_device(
+    app_id: UUID4,
+    dev_eui: str,
+    db: Session = Depends(get_db),
+    chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    credential: ApiCredential = Depends(require_scope("devices:write")),
+):
+    _ensure_app(credential, app_id)
+    normalized = dev_eui.lower()
+    device = db.scalar(
+        select(Device).where(
+            Device.dev_eui == normalized, Device.app_id == app_id
+        )
+    )
+    if device is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device not found!",
+        )
+
+    db.delete(device)
+    db.commit()
+    _delete_device_best_effort(chirpstack, normalized)
+    return None
+
+
+@router.get(
+    "/apps/{app_id}/alerts",
+    status_code=status.HTTP_200_OK,
+    response_model=list[ExternalAlertResponse],
+)
+def list_app_alerts(
+    app_id: UUID4,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
+    db: Session = Depends(get_db),
+    credential: ApiCredential = Depends(require_scope("alerts:read")),
+):
+    _ensure_app(credential, app_id)
+    # Alert não guarda application_id: o vínculo vem pela Rule.
+    return db.scalars(
+        select(Alert)
+        .join(Rule, Alert.rule_id == Rule.id)
+        .where(Rule.application_id == app_id)
+        .order_by(Alert.triggered_at.desc(), Alert.id)
+        .offset(skip)
+        .limit(limit)
+    ).all()
+
+
+@router.post(
+    "/apps/{app_id}/devices/{dev_eui}/downlinks",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=DownlinkResponse,
+)
+def enqueue_app_downlink(
+    app_id: UUID4,
+    dev_eui: str,
+    payload: ExternalDownlinkCreate,
+    db: Session = Depends(get_db),
+    chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    credential: ApiCredential = Depends(require_scope("downlinks:write")),
+) -> DownlinkResponse:
+    _ensure_app(credential, app_id)
+    normalized = dev_eui.lower()
+    device = db.scalar(
+        select(Device).where(
+            Device.dev_eui == normalized, Device.app_id == app_id
+        )
+    )
+    if device is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Device not found!",
+        )
+
+    try:
+        chirpstack.enqueue(
+            dev_eui=device.dev_eui,
+            data=payload.decoded_payload(),
+            f_port=payload.f_port,
+            confirmed=payload.confirmed,
+        )
+    except ExternalServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to enqueue downlink in ChirpStack: {exc.message}",
+        ) from exc
+
+    return DownlinkResponse(status="queued")

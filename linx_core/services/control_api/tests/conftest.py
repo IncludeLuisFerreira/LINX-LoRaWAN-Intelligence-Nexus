@@ -143,6 +143,48 @@ def mqtt_admin():
 
 
 @pytest.fixture
+def external_context(db_session):
+    """Rota externa interna com ChirpStack falso e uma app/credencial base."""
+    import uuid as _uuid
+
+    from linx_shared.models.application import Application
+    from linx_shared.models.tenant import Tenant
+
+    from control_api.api_credentials import ApiCredentialService
+    from control_api.dependencies import get_chirpstack_client
+    from control_api.main import app
+    from control_api.redis_client import get_redis
+    from tests.external_helpers import ExternalContext
+    from tests.fakes import FakeChirpStackClient
+
+    fake = FakeChirpStackClient()
+
+    def override_chirpstack() -> FakeChirpStackClient:
+        return fake
+
+    app.dependency_overrides[get_chirpstack_client] = override_chirpstack
+
+    tenant = Tenant(id=_uuid.uuid4(), name="ACME")
+    application = Application(
+        id=_uuid.uuid4(), tenant_id=tenant.id, name="Fábrica"
+    )
+    db_session.add_all([tenant, application])
+    db_session.commit()
+
+    service = ApiCredentialService(redis_client=get_redis())
+    try:
+        yield ExternalContext(
+            db=db_session,
+            chirpstack=fake,
+            service=service,
+            application=application,
+            tenant=tenant,
+        )
+    finally:
+        app.dependency_overrides.pop(get_chirpstack_client, None)
+
+
+@pytest.fixture
 def jwt_private_key() -> str:
     return JWT_PRIVATE_KEY
 

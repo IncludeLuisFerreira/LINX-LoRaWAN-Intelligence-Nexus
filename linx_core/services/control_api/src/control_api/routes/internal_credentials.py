@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-import secrets
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_request_log import ApiRequestLog
@@ -32,41 +31,12 @@ from control_api.api_credentials import (
     ApiCredentialService,
     InvalidApiKeyError,
 )
-from control_api.config import settings
+from control_api.require_scope import require_edge_token
 
 logger = logging.getLogger(__name__)
 
-EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
 MAX_USER_AGENT_LENGTH = 512
 INVALID_API_KEY_DETAIL = "Invalid API key"
-
-
-def _unauthorized() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Could not validate credentials",
-    )
-
-
-def require_edge_token(
-    x_edge_service_token: str | None = Header(
-        default=None, alias=EDGE_SERVICE_TOKEN_HEADER
-    ),
-) -> None:
-    """Aceita apenas o token interno do edge, nunca JWT ou token de serviço."""
-    expected = (settings.edge_service_token or "").strip()
-    if x_edge_service_token is None:
-        raise _unauthorized()
-    if not expected:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Edge service token is not configured",
-        )
-    if not secrets.compare_digest(
-        x_edge_service_token.encode("utf-8"), expected.encode("utf-8")
-    ):
-        raise _unauthorized()
-
 
 router = APIRouter(
     prefix="/internal/v1",

@@ -1,0 +1,125 @@
+"""Cadeia de autenticação interna edge -> control_api (#367).
+
+As rotas ``/internal/v1/...`` são chamadas apenas pelo integration-edge. Além
+do ``X-Edge-Service-Token``, o edge encaminha a identidade já validada da
+credencial; o backend **não confia** nela e recarrega a credencial do banco
+para revalidar revogação, expiração, aplicação e escopo a cada requisição.
+"""
+
+from __future__ import annotations
+
+import secrets
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import Depends, Header, HTTPException, status
+from linx_shared.db.base import get_db
+from linx_shared.models.api_credential import ApiCredential
+from sqlalchemy.orm import Session
+
+from control_api.config import settings
+
+EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
+CREDENTIAL_ID_HEADER = "X-Linx-Credential-Id"
+APP_ID_HEADER = "X-Linx-App-Id"
+REQUEST_ID_HEADER = "X-Linx-Request-Id"
+CLIENT_IP_HEADER = "X-Linx-Client-IP"
+
+
+def _unauthorized() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+    )
+
+
+def _not_found() -> HTTPException:
+    # Aplicação divergente nunca revela a existência de outra app.
+    return HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Application not found!",
+    )
+
+
+def require_edge_token(
+    x_edge_service_token: str | None = Header(
+        default=None, alias=EDGE_SERVICE_TOKEN_HEADER
+    ),
+) -> None:
+    """Aceita apenas o token interno do edge, nunca JWT ou token de serviço."""
+    expected = (settings.edge_service_token or "").strip()
+    if x_edge_service_token is None:
+        raise _unauthorized()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Edge service token is not configured",
+        )
+    if not secrets.compare_digest(
+        x_edge_service_token.encode("utf-8"), expected.encode("utf-8")
+    ):
+        raise _unauthorized()
+
+
+def _is_expired(value: datetime) -> bool:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value <= datetime.now(timezone.utc)
+
+
+def _parse_uuid(value: str | None) -> uuid.UUID | None:
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def get_revalidated_credential(
+    x_linx_credential_id: str | None = Header(
+        default=None, alias=CREDENTIAL_ID_HEADER
+    ),
+    x_linx_app_id: str | None = Header(default=None, alias=APP_ID_HEADER),
+    db: Session = Depends(get_db),
+    _edge: None = Depends(require_edge_token),
+) -> ApiCredential:
+    """Recarrega a credencial do banco e revalida toda a identidade.
+
+    Ordem de falha: credencial ausente/inválida/revogada/expirada -> ``401``;
+    aplicação divergente -> ``404`` (nunca vaza dados de outra app).
+    """
+    credential_id = _parse_uuid(x_linx_credential_id)
+    header_app_id = _parse_uuid(x_linx_app_id)
+    if credential_id is None or header_app_id is None:
+        raise _unauthorized()
+
+    credential = db.get(ApiCredential, credential_id)
+    if credential is None:
+        raise _unauthorized()
+    if credential.revoked_at is not None:
+        raise _unauthorized()
+    if credential.expires_at is not None and _is_expired(
+        credential.expires_at
+    ):
+        raise _unauthorized()
+    if credential.application_id != header_app_id:
+        raise _not_found()
+
+    return credential
+
+
+def require_scope(scope: str):
+    """Dependency factory: exige ``scope`` na credencial revalidada."""
+
+    def dependency(
+        credential: ApiCredential = Depends(get_revalidated_credential),
+    ) -> ApiCredential:
+        if scope not in (credential.scopes or []):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required scope: {scope}",
+            )
+        return credential
+
+    return dependency
