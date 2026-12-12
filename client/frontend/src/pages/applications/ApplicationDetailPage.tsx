@@ -33,6 +33,7 @@ import {
   ApplicationFormModal,
   type ApplicationFormData,
 } from './ApplicationFormModal';
+import { ApiCredentialsCard } from './ApiCredentialsCard';
 
 type LoadResult = {
   tenant: TenantOutput;
@@ -336,6 +337,15 @@ export default function ApplicationDetailPage() {
                     rowKey={(device) => device.id}
                   />
                 )}
+              </div>
+            ),
+          },
+          {
+            id: 'integrations',
+            label: 'Integrações',
+            content: (
+              <div className="space-y-4">
+                <ApiCredentialsCard tenantId={tenantId} appId={appId} />
               </div>
             ),
           },
