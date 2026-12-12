@@ -1,0 +1,50 @@
+[project]
+name = "telemetry-edge"
+version = "0.1.0"
+description = "Caminho central de telemetria: stream agregado, store e fan-out (#367)."
+authors = [
+    {name = "includeLuisFerreira",email = "prgluisfelipe@gmail.com"}
+]
+requires-python = ">=3.12,<4.0"
+dynamic = ["dependencies"]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+packages = [{include = "telemetry_edge", from = "src"}]
+
+[tool.poetry.dependencies]
+linx-shared = { path = "../../shared", develop = true }
+fastapi = ">=0.141.1,<0.142.0"
+uvicorn = { version = ">=0.52.4,<0.53.0", extras = ["standard"] }
+pydantic-settings = ">=2.15.0,<3.0.0"
+asyncpg = ">=0.31.0,<0.32.0"
+redis = ">=5,<6"
+pika = ">=1.5.0,<2.0.0"
+
+[dependency-groups]
+dev = [
+    "pytest (>=9.1.1,<10.0.0)",
+    "pytest-asyncio (>=1.0.0,<2.0.0)",
+    "httpx (>=0.28.0,<1.0.0)",
+    "asyncpg-stubs (>=0.31.3,<0.32.0)",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+python_functions = ["test_*"]
+asyncio_mode = "auto"
+
+[tool.black]
+line-length = 79
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+line_length = 79
+
+[tool.mypy]
+exclude = [".venv/"]

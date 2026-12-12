@@ -1,0 +1,83 @@
+"""Configuração do telemetry-edge (#367).
+
+O serviço fala com três dependências: RabbitMQ central (stream agregado),
+TimescaleDB central (store) e Redis dedicado ao fan-out. Nenhuma delas usa o
+banco por-aplicação nem os containers DinD.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from linx_shared.core.config import (
+    Settings as SharedSettings,
+    require_connection_string,
+)
+from pydantic import AliasChoices, Field, field_validator
+from pydantic_settings import SettingsConfigDict
+
+# Arquivo .env único na raiz de linx_core (mesmo padrão dos demais serviços).
+_ENV_FILE = Path(__file__).resolve().parents[4] / ".env"
+
+
+class Settings(SharedSettings):
+    model_config = SettingsConfigDict(
+        env_file=_ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        populate_by_name=True,
+    )
+
+    rabbit_url: str = Field(default="", repr=False)
+    rabbit_exchange_prefix: str = "linx.telemetry"
+    central_queue_name: str = "linx.telemetry.central"
+    # Lista CSV de exchanges conhecidos para ligar a fila central com ``#``.
+    # Vazia = confiar nas declarações do middleware, que liga a fila central
+    # a cada exchange de app no momento em que o exchange é criado.
+    central_exchanges: str = ""
+    rabbit_prefetch_count: int = 50
+    rabbit_connect_max_attempts: int = 5
+    rabbit_connect_backoff_seconds: float = 1.0
+    consumer_handler_timeout_seconds: float = 30.0
+
+    store_url: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices(
+            "TELEMETRY_STORE_URL", "STORE_URL", "store_url"
+        ),
+    )
+    store_schema: str = "public"
+    store_min_size: int = 1
+    store_max_size: int = 10
+
+    ext_redis_url: str = "redis://localhost:6379/0"
+    http_host: str = "0.0.0.0"
+    http_port: int = 8000
+
+    @field_validator("rabbit_url")
+    @classmethod
+    def _validate_rabbit_url(cls, value: str) -> str:
+        return require_connection_string(
+            "RABBIT_URL", value, ("guest:guest",)
+        )
+
+    @field_validator("store_url")
+    @classmethod
+    def _validate_store_url(cls, value: str) -> str:
+        return require_connection_string("TELEMETRY_STORE_URL", value)
+
+    @property
+    def exchange_list(self) -> list[str]:
+        return [
+            name.strip()
+            for name in self.central_exchanges.split(",")
+            if name.strip()
+        ]
+
+    @property
+    def app_exchange_prefix(self) -> str:
+        return f"{self.rabbit_exchange_prefix}."
+
+
+settings = Settings()
