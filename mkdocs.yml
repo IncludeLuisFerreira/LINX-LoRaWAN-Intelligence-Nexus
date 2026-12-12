@@ -23,6 +23,8 @@ nav:
   - Arquitetura (PRD): PRD_PLATAFORMA_IOT.md
   - Comunicação entre Serviços: comunicacao_entre_servicos.md
   - Entrega 4 (Tolerância a Falhas e Segurança): entrega-4.md
+  - API Externa:
+      - Referência OpenAPI: api-externa/openapi.md
   - Módulos do Sistema:
       - Linx Core: linx_core/README.md
       - Middleware: middleware/README.md
