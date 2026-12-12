@@ -1,0 +1,279 @@
+"""Entrega de webhooks com assinatura HMAC e retry (H1, #367).
+
+O envelope é assinado no padrão Stripe: ``X-Linx-Signature: t=<unix>,
+v1=<hmac>`` com ``v1 = HMAC-SHA256(secret, t + "." + corpo)``. A entrega é
+idempotente por ``(webhook_id, event_id)``: um evento já entregue com sucesso
+não é reenviado e a mesma linha de ``webhook_deliveries`` é atualizada nas
+tentativas de retry.
+
+Falhas de rede/HTTP nunca propagam para o chamador. O stream e o fan-out
+continuam funcionando mesmo quando um integrador está indisponível.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Protocol
+
+import httpx
+from linx_shared.models.webhook_endpoint import WebhookEndpoint
+
+logger = logging.getLogger(__name__)
+
+# Backoff exponencial da spec §4.8: 5s, 25s, 2m, 10m, 30m, 1h...
+# O último valor só é usado se MAX_ATTEMPTS for aumentado no futuro.
+BACKOFF_SCHEDULE: tuple[int, ...] = (
+    5,
+    25,
+    120,
+    600,
+    1800,
+    3600,
+    7200,
+    14400,
+)
+MAX_ATTEMPTS = 8
+MAX_ERROR_LENGTH = 512
+DELIVERY_NAMESPACE = uuid.UUID("8f8f7a1e-6b1f-4f4e-9a5e-8c7d6e5f4a3b")
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_secret_bytes(secret: bytes | str) -> bytes:
+    if isinstance(secret, bytes):
+        return secret
+    return secret.encode("utf-8")
+
+
+def sign_payload(
+    secret: bytes | str,
+    timestamp: int,
+    body: bytes,
+) -> str:
+    """Monta o header ``X-Linx-Signature`` para um corpo já serializado."""
+    digest = hmac.new(
+        _as_secret_bytes(secret),
+        f"{timestamp}.".encode("utf-8") + body,
+        hashlib.sha256,
+    ).hexdigest()
+    return f"t={timestamp},v1={digest}"
+
+
+def encode_payload(payload: dict[str, Any]) -> bytes:
+    """Serializa o envelope uma única vez; os mesmos bytes são assinados."""
+    return json.dumps(
+        payload,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+
+
+def delivery_uuid(webhook_id: uuid.UUID, event_id: uuid.UUID) -> uuid.UUID:
+    """Id estável por (endpoint, evento), inclusive entre retries."""
+    return uuid.uuid5(
+        DELIVERY_NAMESPACE,
+        f"linx:webhook:{webhook_id}:{event_id}",
+    )
+
+
+def endpoint_accepts(endpoint: WebhookEndpoint, event_type: str) -> bool:
+    """Aplica ``enabled`` e a allowlist ``events`` do endpoint."""
+    if not endpoint.enabled:
+        return False
+    events = endpoint.events or []
+    return "*" in events or event_type in events
+
+
+@dataclass
+class DeliveryRecord:
+    """Estado de entrega independente do ORM, usado pelo repositório."""
+
+    id: int | None
+    webhook_id: uuid.UUID
+    application_id: uuid.UUID
+    event_id: uuid.UUID
+    event_type: str
+    status: str = "pending"
+    attempts: int = 0
+    last_status_code: int | None = None
+    last_error: str | None = None
+    next_attempt_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime | None = None
+
+
+class DeliveryRepository(Protocol):
+    """Persistência de ``webhook_deliveries`` (Postgres principal)."""
+
+    async def find(
+        self,
+        webhook_id: uuid.UUID,
+        event_id: uuid.UUID,
+    ) -> DeliveryRecord | None:
+        """Retorna a entrega existente para idempotência."""
+
+    async def save(self, record: DeliveryRecord) -> DeliveryRecord:
+        """Insere ou atualiza o registro e devolve o estado persistido."""
+
+
+class WebhookDeliveryService:
+    """Executa uma tentativa de entrega e agenda o retry quando falha."""
+
+    def __init__(
+        self,
+        repository: DeliveryRepository,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float = 10.0,
+        backoff: tuple[int, ...] = BACKOFF_SCHEDULE,
+        max_attempts: int = MAX_ATTEMPTS,
+        now_factory=utcnow,
+    ) -> None:
+        self._repository = repository
+        self._client = httpx.AsyncClient(
+            transport=transport,
+            timeout=timeout,
+        )
+        self._backoff = backoff
+        self._max_attempts = max_attempts
+        self._now = now_factory
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    async def deliver(
+        self,
+        endpoint: WebhookEndpoint,
+        event_id: uuid.UUID | str,
+        event_type: str,
+        payload: dict[str, Any],
+        *,
+        now: datetime | None = None,
+    ) -> DeliveryRecord | None:
+        """Tenta entregar o evento ao endpoint.
+
+        Retorna ``None`` quando o endpoint está desabilitado ou não assina o
+        tipo de evento. Caso contrário devolve o estado persistido, mesmo em
+        falha (não levanta exceção para não interromper o stream).
+        """
+        event_id = uuid.UUID(str(event_id))
+        if not endpoint_accepts(endpoint, event_type):
+            return None
+
+        reference = now or self._now()
+        record = await self._repository.find(endpoint.id, event_id)
+        if record is not None:
+            if record.status in ("success", "dead"):
+                return record
+            if (
+                record.next_attempt_at is not None
+                and reference < record.next_attempt_at
+            ):
+                return record
+        else:
+            record = DeliveryRecord(
+                id=None,
+                webhook_id=endpoint.id,
+                application_id=endpoint.application_id,
+                event_id=event_id,
+                event_type=event_type,
+                created_at=reference,
+            )
+            record = await self._repository.save(record)
+
+        body = encode_payload(payload)
+        timestamp = int(reference.timestamp())
+        headers = {
+            "Content-Type": "application/json",
+            "X-Linx-Signature": sign_payload(endpoint.secret, timestamp, body),
+            "X-Linx-Event": event_type,
+            "X-Linx-Event-Id": str(event_id),
+            "X-Linx-Delivery": str(delivery_uuid(endpoint.id, event_id)),
+        }
+
+        status_code: int | None = None
+        error: str | None = None
+        try:
+            response = await self._client.post(
+                endpoint.url,
+                content=body,
+                headers=headers,
+            )
+            status_code = response.status_code
+            if 200 <= status_code < 300:
+                record.status = "success"
+                record.attempts += 1
+                record.last_status_code = status_code
+                record.last_error = None
+                record.next_attempt_at = None
+                record.completed_at = reference
+                return await self._repository.save(record)
+            error = f"HTTP {status_code}"
+        except Exception as exc:  # noqa: BLE001
+            error = f"{exc.__class__.__name__}: {exc}"
+            logger.warning(
+                "falha de rede ao entregar webhook webhook_id=%s "
+                "event_id=%s erro=%s",
+                endpoint.id,
+                event_id,
+                error,
+            )
+
+        record.attempts += 1
+        record.last_status_code = status_code
+        record.last_error = (error or "erro desconhecido")[:MAX_ERROR_LENGTH]
+        if record.attempts >= self._max_attempts:
+            record.status = "dead"
+            record.next_attempt_at = None
+            record.completed_at = reference
+            logger.error(
+                "webhook marcado dead após %s tentativas webhook_id=%s "
+                "event_id=%s",
+                record.attempts,
+                endpoint.id,
+                event_id,
+            )
+        else:
+            record.status = "failed"
+            index = min(record.attempts - 1, len(self._backoff) - 1)
+            record.next_attempt_at = reference + timedelta(
+                seconds=self._backoff[index]
+            )
+        return await self._repository.save(record)
+
+
+async def deliver(
+    endpoint: WebhookEndpoint,
+    event_id: uuid.UUID | str,
+    event_type: str,
+    payload: dict[str, Any],
+    *,
+    repository: DeliveryRepository,
+    transport: httpx.AsyncBaseTransport | None = None,
+    now: datetime | None = None,
+    timeout: float = 10.0,
+) -> DeliveryRecord | None:
+    """Conveniência para uma entrega avulsa com repositório explícito."""
+    service = WebhookDeliveryService(
+        repository,
+        transport=transport,
+        timeout=timeout,
+    )
+    try:
+        return await service.deliver(
+            endpoint,
+            event_id,
+            event_type,
+            payload,
+            now=now,
+        )
+    finally:
+        await service.close()
