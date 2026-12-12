@@ -26,6 +26,7 @@ from control_api.notifications_client import (
     NotificationsClient,
     ensure_notifications_configured,
 )
+from control_api.routes.api_credentials import router as api_credentials_router
 from control_api.routes.application import router as application_router
 from control_api.routes.application_status import (
     router as application_status_router,
@@ -183,6 +184,7 @@ def create_app() -> FastAPI:
     application.include_router(devices_router)
     application.include_router(downlinks_router)
     application.include_router(application_router)
+    application.include_router(api_credentials_router)
     application.include_router(application_status_router)
     application.include_router(jobs_router)
     application.include_router(tenant_router)

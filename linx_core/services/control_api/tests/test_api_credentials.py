@@ -1,13 +1,16 @@
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+import jwt
 import pytest
+from fastapi.testclient import TestClient
 from linx_shared.api_keys import (
     KEY_PREFIX,
     hash_api_key,
     key_prefix_from_key,
     verify_api_key,
 )
+from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.models.api_credential import ApiCredential
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
@@ -19,7 +22,10 @@ from control_api.api_credentials import (
     InvalidScopeError,
 )
 from control_api.config import settings
+from control_api.main import app
 from control_api.redis_client import get_redis
+
+client = TestClient(app)
 
 CACHE_KEY = "ext:cred:{prefix}"
 LAST_USED_KEY = "ext:lastused:{credential_id}"
@@ -267,3 +273,194 @@ def test_last_used_throttled_once_per_minute(
     assert _row(db_session, credential.id).last_used_at == clock[0]
 
     redis_client.delete(redis_key)
+
+
+# --- Rotas JWT de gestão de credenciais (#367) ---
+
+
+def _credentials_url(tenant_id, application_id) -> str:
+    return (
+        f"/api/v1/tenant/{tenant_id}/applications/{application_id}"
+        "/credentials"
+    )
+
+
+def _jwt_headers(
+    jwt_private_key: str,
+    tenant_id,
+    *,
+    is_admin: bool = False,
+    permissions: list[str] | None = None,
+) -> dict[str, str]:
+    now = datetime.now(timezone.utc)
+    claims = {
+        "sub": str(uuid4()),
+        "type": "access",
+        "is_admin": is_admin,
+        "permissions": (
+            [f"tenant:{tenant_id}:read"]
+            if permissions is None
+            else permissions
+        ),
+        "iss": JWT_ISSUER,
+        "aud": ACCESS_TOKEN_AUDIENCE,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(minutes=5)).timestamp()),
+    }
+    token = jwt.encode(claims, jwt_private_key, algorithm="RS256")
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _admin_headers(jwt_private_key: str, tenant_id) -> dict[str, str]:
+    return _jwt_headers(
+        jwt_private_key,
+        tenant_id,
+        permissions=[f"tenant:{tenant_id}:admin"],
+    )
+
+
+def _create_credential(
+    application, jwt_private_key: str, *, name: str = "Integração"
+) -> dict:
+    headers = _admin_headers(jwt_private_key, application.tenant_id)
+    response = client.post(
+        _credentials_url(application.tenant_id, application.id),
+        json={"name": name, "scopes": ["devices:read"]},
+        headers=headers,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_admin_creates_credential(application, jwt_private_key):
+    headers = _admin_headers(jwt_private_key, application.tenant_id)
+
+    response = client.post(
+        _credentials_url(application.tenant_id, application.id),
+        json={
+            "name": "Integração",
+            "scopes": ["devices:read", "telemetry:read"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["key"].startswith(KEY_PREFIX)
+    assert data["key_prefix"] == key_prefix_from_key(data["key"])
+    assert data["key_prefix"] != data["key"]
+    assert data["name"] == "Integração"
+    assert data["scopes"] == ["devices:read", "telemetry:read"]
+    assert data["expires_at"] is None
+    assert data["revoked_at"] is None
+    assert "key_hash" not in data
+
+
+def test_member_cannot_create(application, jwt_private_key):
+    headers = _jwt_headers(
+        jwt_private_key,
+        application.tenant_id,
+        permissions=[f"tenant:{application.tenant_id}:read"],
+    )
+
+    response = client.post(
+        _credentials_url(application.tenant_id, application.id),
+        json={"name": "Sem permissão", "scopes": ["devices:read"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant admin privileges required"}
+
+
+def test_create_returns_key_once(application, jwt_private_key):
+    created = _create_credential(application, jwt_private_key)
+    full_key = created["key"]
+
+    listing = client.get(
+        _credentials_url(application.tenant_id, application.id),
+        headers=_jwt_headers(jwt_private_key, application.tenant_id),
+    )
+
+    assert listing.status_code == 200, listing.text
+    items = listing.json()
+    assert len(items) == 1
+    assert items[0]["id"] == created["id"]
+    assert items[0]["key_prefix"] == created["key_prefix"]
+    assert "key" not in items[0]
+    assert "key_hash" not in items[0]
+    assert full_key not in listing.text
+
+
+def test_rotate_returns_new_key_once(application, jwt_private_key):
+    created = _create_credential(application, jwt_private_key)
+    headers = _admin_headers(jwt_private_key, application.tenant_id)
+
+    response = client.post(
+        f"{_credentials_url(application.tenant_id, application.id)}"
+        f"/{created['id']}/rotate",
+        headers=headers,
+    )
+
+    assert response.status_code == 200, response.text
+    rotated = response.json()
+    assert rotated["key"].startswith(KEY_PREFIX)
+    assert rotated["key"] != created["key"]
+    assert rotated["key_prefix"] == key_prefix_from_key(rotated["key"])
+    assert rotated["key_prefix"] != created["key_prefix"]
+    assert rotated["id"] != created["id"]
+    assert "key_hash" not in rotated
+
+    listing = client.get(
+        _credentials_url(application.tenant_id, application.id),
+        headers=_jwt_headers(jwt_private_key, application.tenant_id),
+    )
+    assert listing.status_code == 200, listing.text
+    by_id = {item["id"]: item for item in listing.json()}
+    assert by_id[created["id"]]["revoked_at"] is not None
+    assert by_id[rotated["id"]]["revoked_at"] is None
+    assert rotated["key"] not in listing.text
+    assert all("key" not in item for item in listing.json())
+
+
+def test_revoke(application, jwt_private_key):
+    created = _create_credential(application, jwt_private_key)
+    headers = _admin_headers(jwt_private_key, application.tenant_id)
+    url = (
+        f"{_credentials_url(application.tenant_id, application.id)}"
+        f"/{created['id']}"
+    )
+
+    response = client.delete(url, headers=headers)
+    assert response.status_code == 204
+
+    listing = client.get(
+        _credentials_url(application.tenant_id, application.id),
+        headers=_jwt_headers(jwt_private_key, application.tenant_id),
+    )
+    assert listing.status_code == 200, listing.text
+    assert listing.json()[0]["revoked_at"] is not None
+
+    # Revogação é idempotente.
+    assert client.delete(url, headers=headers).status_code == 204
+
+
+def test_application_from_other_tenant_returns_404(
+    db_session, application, jwt_private_key
+):
+    other_tenant = Tenant(id=uuid4(), name="Outro")
+    other_application = Application(
+        id=uuid4(), tenant_id=other_tenant.id, name="Alheia"
+    )
+    db_session.add_all([other_tenant, other_application])
+    db_session.commit()
+
+    headers = _admin_headers(jwt_private_key, application.tenant_id)
+    response = client.post(
+        _credentials_url(application.tenant_id, other_application.id),
+        json={"name": "Hijack", "scopes": ["devices:read"]},
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Application not found!"}
