@@ -24,6 +24,18 @@ export async function login(
   return data;
 }
 
+export const LOGOUT_TIMEOUT_MS = 5_000;
+
+/**
+ * Invalida o refresh token no backend (apaga o cookie httpOnly). Best-effort:
+ * o chamador deve limpar o estado local mesmo se esta requisição falhar. O
+ * timeout limita a espera quando quem chama precisa serializar um novo login
+ * para não apagar o cookie recém-emitido.
+ */
+export async function logout(): Promise<void> {
+  await api.post('/auth/logout', undefined, { timeout: LOGOUT_TIMEOUT_MS });
+}
+
 const TRANSIENT_MAX_AGE_MS = 10 * 60 * 1000;
 const STATE_KEY = 'linx.auth0.state';
 const NONCE_KEY = 'linx.auth0.nonce';

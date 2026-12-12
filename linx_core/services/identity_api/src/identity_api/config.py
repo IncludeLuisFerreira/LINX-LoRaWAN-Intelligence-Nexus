@@ -1,4 +1,5 @@
 import re
+import warnings
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -40,26 +41,6 @@ class IdentitySettings(Settings):
             )
         return normalized
 
-    chirpstack_host: str = "localhost:8080"
-    chirpstack_api_token: str = ""
-    chirpstack_use_tls: bool = True
-    chirpstack_ca_cert: str | None = None
-
-    rabbitmq_management_url: str = "http://rabbitmq:15672"
-    rabbitmq_admin_user: str = "linx"
-    rabbitmq_admin_password: str = ""
-    rabbitmq_vhost: str = "/"
-    rabbitmq_tenant_secret: str = ""
-    rabbitmq_amqp_host: str = "rabbitmq:5672"
-
-    job_max_attempts: int = 3
-
-    # Vazio desabilita o deprovisionamento no delete. O stack que provisiona
-    # containers define `docker_provisioner:50052`; stacks sem o serviço
-    # continuam podendo excluir aplicações sem depender do Docker.
-    provisioner_grpc_host: str = ""
-    provisioner_grpc_timeout_seconds: float = 10.0
-
     # Rate limiting (issue #79). Em produção o storage precisa ser um Redis
     # compartilhado entre réplicas; memory:// fica restrito a dev/staging.
     # A URI pode conter credenciais, então fica fora do `repr`.
@@ -71,6 +52,11 @@ class IdentitySettings(Settings):
     # convites ficam no DB 1. A URI pode conter credenciais, então fica fora
     # do `repr`.
     redis_url: str = Field(default="redis://localhost:6379/1", repr=False)
+
+    # Provisionamento de tenant no signup Cognito. O control_api é o dono do
+    # domínio; o identity_api chama a rota interna com X-Service-Token.
+    control_api_url: str = "http://control_api:8000"
+    control_api_timeout_seconds: float = 10.0
 
     # Cognito / site institucional. Vazio desabilita as rotas /api/auth/*
     # (o restante do identity_api continua funcionando).
@@ -142,7 +128,8 @@ class IdentitySettings(Settings):
 
     @property
     def cookie_secure(self) -> bool:
-        return self.site_url.startswith("https://")
+        # Normaliza o casing do esquema: `HTTPS://` também é seguro.
+        return self.site_url.lower().startswith("https://")
 
     @property
     def allowed_origins_list(self) -> list[str]:
@@ -212,6 +199,26 @@ class IdentitySettings(Settings):
                 "PLATFORM_APP_URL must be empty or an absolute http(s) URL."
             )
         return cleaned
+
+    @field_validator("control_api_url")
+    @classmethod
+    def _validate_control_api_url(cls, value: str) -> str:
+        cleaned = (value or "").strip().rstrip("/")
+        parsed = urlparse(cleaned)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError(
+                "CONTROL_API_URL must be an absolute http(s) URL."
+            )
+        return cleaned
+
+    @field_validator("control_api_timeout_seconds")
+    @classmethod
+    def _validate_control_api_timeout(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError(
+                "CONTROL_API_TIMEOUT_SECONDS deve ser maior que zero"
+            )
+        return value
 
     @field_validator("allowed_origins")
     @classmethod
@@ -283,33 +290,6 @@ class IdentitySettings(Settings):
         """Chave mestra decodificada para uso pelo AESGCM."""
         return load_app_key_encryption_key(self.app_key_encryption_key)
 
-    @field_validator("chirpstack_use_tls")
-    @classmethod
-    def _validate_chirpstack_tls(
-        cls, value: bool, info: ValidationInfo
-    ) -> bool:
-        environment = str(info.data.get("environment", "")).strip().lower()
-        if environment == "production" and not value:
-            raise ValueError(
-                "CHIRPSTACK_USE_TLS must be true in production; "
-                "configure the ChirpStack CA certificate and use TLS."
-            )
-        return value
-
-    @field_validator("provisioner_grpc_host")
-    @classmethod
-    def _validate_provisioner_grpc_host(cls, value: str) -> str:
-        return (value or "").strip()
-
-    @field_validator("provisioner_grpc_timeout_seconds")
-    @classmethod
-    def _validate_provisioner_grpc_timeout(cls, value: float) -> float:
-        if value <= 0:
-            raise ValueError(
-                "PROVISIONER_GRPC_TIMEOUT_SECONDS deve ser maior que zero"
-            )
-        return value
-
     @field_validator("rate_limit_storage_uri")
     @classmethod
     def _validate_rate_limit_storage_uri(cls, value: str) -> str:
@@ -377,19 +357,6 @@ class IdentitySettings(Settings):
         return cleaned
 
     @model_validator(mode="after")
-    def _validate_provisioner_service_token(self) -> "IdentitySettings":
-        # Host vazio desabilita o deprovisionamento; nesse caso o token não é
-        # exigido. Com host configurado, o client gRPC precisa de credencial
-        # própria (separada do `service_token` dos containers dos tenants).
-        if self.provisioner_grpc_host:
-            self.provisioner_service_token = require_secret(
-                "PROVISIONER_SERVICE_TOKEN",
-                self.provisioner_service_token,
-                min_length=32,
-            )
-        return self
-
-    @model_validator(mode="after")
     def _validate_rate_limit_storage_in_production(
         self,
     ) -> "IdentitySettings":
@@ -405,28 +372,27 @@ class IdentitySettings(Settings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _warn_cookie_not_secure_in_production(
+        self,
+    ) -> "IdentitySettings":
+        # SITE_URL http em produção emite cookie de refresh sem `Secure`.
+        # Não é erro (ambientes de teste podem usar http), mas precisa ser
+        # visível no startup para não passar silenciosamente.
+        if self.environment == "production" and not self.cookie_secure:
+            warnings.warn(
+                "SITE_URL is not https in production; the refresh cookie "
+                "will be issued without the Secure flag.",
+                UserWarning,
+                stacklevel=2,
+            )
+        return self
+
     @field_validator("database_url")
     @classmethod
     def _validate_database_url(cls, value: str) -> str:
         # identity_api constrói a engine de banco; aborta se faltar credencial.
         return require_connection_string("DATABASE_URL", value, ("linx:linx",))
-
-    @field_validator("rabbitmq_admin_password")
-    @classmethod
-    def _validate_rabbitmq_admin_password(cls, value: str) -> str:
-        return require_secret("RABBITMQ_ADMIN_PASSWORD", value)
-
-    @field_validator("rabbitmq_tenant_secret")
-    @classmethod
-    def _validate_rabbitmq_tenant_secret(cls, value: str) -> str:
-        return require_secret("RABBITMQ_TENANT_SECRET", value)
-
-    @field_validator("job_max_attempts")
-    @classmethod
-    def _validate_job_max_attempts(cls, value: int) -> int:
-        if value <= 0:
-            raise ValueError("JOB_MAX_ATTEMPTS deve ser maior que zero")
-        return value
 
 
 settings = IdentitySettings()

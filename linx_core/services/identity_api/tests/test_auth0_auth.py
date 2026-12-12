@@ -1,21 +1,21 @@
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException, status
 from fastapi.testclient import TestClient
 from linx_shared.auth import (
     ACCESS_TOKEN_AUDIENCE,
     JWT_ISSUER,
     decode_access_token,
 )
+from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 
 from identity_api import auth0
 from identity_api.config import settings
-from identity_api.dependencies import get_chirpstack_client
 from identity_api.main import app
 from identity_api.security import JWT_PUBLIC_KEY
-from tests.fakes import FakeChirpStackClient
 
 client = TestClient(app)
 
@@ -54,30 +54,51 @@ def _fake_claims(email: str = "auth0@example.com") -> dict:
     }
 
 
-def test_exchange_returns_platform_token_and_creates_user(
-    db_session, monkeypatch
-) -> None:
-    _configure(monkeypatch)
-    app.dependency_overrides[get_chirpstack_client] = (
-        lambda: FakeChirpStackClient()
-    )
+def _fake_provision(db_session):
+    """Substitui o HTTP para o control_api por um tenant no banco de teste."""
+
+    def provision(user_id, name: str, description: str):
+        tenant = Tenant(id=uuid4(), name=name, description=description)
+        db_session.add(tenant)
+        db_session.add(
+            TenantUser(
+                tenant_id=tenant.id,
+                user_id=user_id,
+                is_admin=True,
+            )
+        )
+        db_session.flush()
+        return tenant.id
+
+    return provision
+
+
+def _mock_auth0(monkeypatch, *, email: str = "auth0@example.com") -> None:
     monkeypatch.setattr(
         "identity_api.routes.auth0_auth.auth0.exchange_code",
         lambda code, verifier, redirect_uri: _fake_tokens(),
     )
     monkeypatch.setattr(
         "identity_api.routes.auth0_auth.auth0.verify_id_token",
-        lambda token, nonce: _fake_claims(),
+        lambda token, nonce: _fake_claims(email),
     )
     monkeypatch.setattr(
         "identity_api.routes.auth0_auth.auth0.verify_access_token",
         lambda token: {"sub": "auth0|user"},
     )
 
-    try:
-        response = client.post("/api/v1/auth/auth0/exchange", json=_payload())
-    finally:
-        app.dependency_overrides.pop(get_chirpstack_client, None)
+
+def test_exchange_returns_platform_token_and_creates_user(
+    db_session, monkeypatch
+) -> None:
+    _configure(monkeypatch)
+    _mock_auth0(monkeypatch)
+    monkeypatch.setattr(
+        "identity_api.federated_identity._provision_tenant",
+        _fake_provision(db_session),
+    )
+
+    response = client.post("/api/v1/auth/auth0/exchange", json=_payload())
 
     assert response.status_code == 200
     body = response.json()
@@ -113,7 +134,28 @@ def test_exchange_returns_platform_token_and_creates_user(
     assert ticket.json()["ticket"]
 
 
-def test_exchange_rejects_invalid_auth0_token(db_session, monkeypatch) -> None:
+def test_exchange_propagates_tenant_provisioning_failure(
+    db_session, monkeypatch
+) -> None:
+    _configure(monkeypatch)
+    _mock_auth0(monkeypatch, email="provision-fail@example.com")
+
+    def fail(user_id, name: str, description: str):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Não foi possível provisionar o tenant.",
+        )
+
+    monkeypatch.setattr(
+        "identity_api.federated_identity._provision_tenant", fail
+    )
+
+    response = client.post("/api/v1/auth/auth0/exchange", json=_payload())
+
+    assert response.status_code == 502
+
+
+def test_exchange_rejects_invalid_auth0_token(monkeypatch) -> None:
     _configure(monkeypatch)
     monkeypatch.setattr(
         "identity_api.routes.auth0_auth.auth0.exchange_code",

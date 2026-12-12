@@ -46,6 +46,10 @@ data:
   AUTH0_CLIENT_ID: ""
   AUTH0_AUDIENCE: ""
   AUTH0_SCOPE: "openid profile email"
+  # Signup Cognito: o identity_api chama a rota interna do control_api.
+  # Use o nome do Service (control-api), não o nome do container.
+  CONTROL_API_URL: "http://control-api.linx.svc.cluster.local:8000"
+  CONTROL_API_TIMEOUT_SECONDS: "10"
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"
   LEADER_ELECTION_NAMESPACE: "linx"

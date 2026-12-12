@@ -452,6 +452,64 @@ paths:
         '422':
           description: Dados inválidos
 
+  /alerts:
+    get:
+      summary: Listar alertas disparados
+      operationId: listAlerts
+      description: >
+        Lista os alertas do motor de regras. Sem `since`, retorna o histórico
+        em ordem decrescente de `triggered_at` e deve ser paginado com
+        `skip`/`limit`. Com `since`, retorna apenas alertas com
+        `triggered_at >= since` em ordem crescente, permitindo que o cliente
+        faça polling incremental e avance o cursor sem lacunas. Contrato
+        previsto para a tela da issue #87; a rota ainda não existe no
+        `control_api`. O backend deve escopar os alertas ao tenant do JWT
+        fazendo join de `Alert` -> `Rule` -> `Application` e aplicar
+        `ensure_tenant_access`.
+      parameters:
+        - name: skip
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+        - name: since
+          in: query
+          required: false
+          description: >
+            Cursor incremental (ISO 8601, inclusivo). Quando informado, retorna
+            apenas alertas com `triggered_at >= since`, ordenados de forma
+            crescente para o cliente avançar o cursor sem lacunas.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: >
+            Lista de alertas. Ordem decrescente no histórico (sem `since`) ou
+            crescente no polling incremental (com `since`).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AlertOut'
+        '401':
+          description: Access token ausente ou inválido
+        '403':
+          description: Sem acesso ao tenant do alerta
+        '422':
+          description: Parâmetros de paginação inválidos
+
 components:
   securitySchemes:
     BearerAuth:
@@ -814,3 +872,35 @@ components:
           type: string
           maxLength: 50
           nullable: true
+
+    AlertOut:
+      type: object
+      required:
+        - id
+        - rule_id
+        - dev_eui
+        - triggered_at
+        - message
+        - notified
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Identificador canônico do alerta (model `Alert.id`).
+        rule_id:
+          type: string
+          format: uuid
+        dev_eui:
+          type: string
+          pattern: '^[0-9a-fA-F]{16}$'
+          minLength: 16
+          maxLength: 16
+          description: DevEUI (16 caracteres hexadecimais).
+        triggered_at:
+          type: string
+          format: date-time
+        message:
+          type: string
+        notified:
+          type: boolean
+          description: Indica se a notificação do alerta já foi entregue.

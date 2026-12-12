@@ -80,14 +80,14 @@
         "summary": "Token",
         "operationId": "token_api_v1_auth_token_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
                 "$ref": "#/components/schemas/Body_token_api_v1_auth_token_post"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -103,6 +103,9 @@
           "401": {
             "description": "Invalid credentials"
           },
+          "403": {
+            "description": "Missing or invalid anti-CSRF header"
+          },
           "429": {
             "description": "Too many login attempts"
           },
@@ -116,7 +119,18 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "X-Requested-With",
+            "in": "header",
+            "required": true,
+            "description": "Header anti-CSRF obrigat\u00f3rio; deve ser igual a `XMLHttpRequest`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/v1/auth/refresh": {
@@ -142,6 +156,15 @@
               ],
               "title": "Refresh Token"
             }
+          },
+          {
+            "name": "X-Requested-With",
+            "in": "header",
+            "required": true,
+            "description": "Header anti-CSRF obrigat\u00f3rio; deve ser igual a `XMLHttpRequest`.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -158,6 +181,9 @@
           "401": {
             "description": "Invalid refresh token"
           },
+          "403": {
+            "description": "Missing or invalid anti-CSRF header"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -167,6 +193,21 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Logout",
+        "description": "Apaga o cookie httpOnly de refresh; o access token \u00e9 s\u00f3 em mem\u00f3ria.",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Refresh cookie cleared"
           }
         }
       }

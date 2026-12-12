@@ -44,14 +44,9 @@ services:
       - identity_api.env
     environment:
       - DATABASE_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
-      - CHIRPSTACK_HOST=${CHIRPSTACK_HOST:-localhost:8080}
-      - CHIRPSTACK_API_TOKEN=${CHIRPSTACK_API_TOKEN:?CHIRPSTACK_API_TOKEN must be set}
       - SERVICE_TOKEN=${SERVICE_TOKEN:?SERVICE_TOKEN must be set}
-      - PROVISIONER_SERVICE_TOKEN=${PROVISIONER_SERVICE_TOKEN:?PROVISIONER_SERVICE_TOKEN must be set}
-      - JOB_MAX_ATTEMPTS=${JOB_MAX_ATTEMPTS:-3}
-      # Deprovisionamento dos containers/redes no DELETE de aplicação.
-      - PROVISIONER_GRPC_HOST=${PROVISIONER_GRPC_HOST:-docker_provisioner:50052}
-      - PROVISIONER_GRPC_TIMEOUT_SECONDS=${PROVISIONER_GRPC_TIMEOUT_SECONDS:-10}
+      # Signup Cognito delega o provisionamento de tenant ao control_api.
+      - CONTROL_API_URL=${CONTROL_API_URL:-http://control_api:8000}
       - RATE_LIMIT_STORAGE_URI=redis://redis:6379/0
       - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-100/minute}
       - RATE_LIMIT_LOGIN=${RATE_LIMIT_LOGIN:-10/minute}
@@ -125,9 +120,23 @@ services:
       - NOTIFICATIONS_API_URL=http://notifications_api:8000
       - NOTIFICATIONS_SERVICE_TOKEN=${NOTIFICATIONS_SERVICE_TOKEN:?NOTIFICATIONS_SERVICE_TOKEN must be set}
       - NOTIFICATIONS_TIMEOUT_SECONDS=${NOTIFICATIONS_TIMEOUT_SECONDS:-10}
+      # Isolamento MQTT por tenant (#255). Host vazio desabilita; quando
+      # definido (ex.: mosquitto), exige admin password e tenant secret.
+      - MOSQUITTO_ADMIN_HOST=${MOSQUITTO_ADMIN_HOST:-}
+      - MOSQUITTO_ADMIN_PORT=${MOSQUITTO_ADMIN_PORT:-8883}
+      - MOSQUITTO_ADMIN_USERNAME=${MOSQUITTO_ADMIN_USERNAME:-linx-admin}
+      - MOSQUITTO_ADMIN_PASSWORD=${MOSQUITTO_ADMIN_PASSWORD:-}
+      - MOSQUITTO_ADMIN_USE_TLS=${MOSQUITTO_ADMIN_USE_TLS:-true}
+      - MOSQUITTO_ADMIN_CA_CERT=${MOSQUITTO_ADMIN_CA_CERT:-/mosquitto/certs/ca.crt}
+      - MOSQUITTO_TENANT_SECRET=${MOSQUITTO_TENANT_SECRET:-}
       # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
       # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
       # container falha rápido no startup (fail-closed).
+    volumes:
+      # CA do broker Mosquitto gerada por infra/scripts/gen-mosquitto-certs.sh.
+      # Read-only; se ausente, MOSQUITTO_ADMIN_CA_CERT pode ser esvaziada para
+      # usar as CAs do sistema.
+      - ../infra/configuration/mosquitto/certs/:/mosquitto/certs/:ro
     depends_on:
       db:
         condition: service_healthy

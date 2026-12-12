@@ -1,18 +1,20 @@
-"""Resolução de identidade externa (Cognito/Auth0) para usuários locais.
+"""Resolução de identidade federada (Auth0) para usuários locais.
 
 O provedor externo é a fonte de autenticação, mas a plataforma continua
 usando `User`/`Tenant`/`TenantUser` locais e emitindo os próprios access
-tokens. Este módulo centraliza a criação/associação de usuário e tenant para
-os fluxos federados.
+tokens. Este módulo centraliza a criação/associação de usuário e o
+provisionamento do tenant inicial via `control_api` (que é o dono do domínio,
+conforme o ADR 0002).
 """
 
 from __future__ import annotations
 
+import logging
 import secrets
+from uuid import UUID
 
+import httpx
 from fastapi import HTTPException, status
-from linx_shared.core.exceptions import ExternalServiceError
-from linx_shared.core.uuid4 import ensure_uuid_v4
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
@@ -20,10 +22,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from identity_api.chirpstack_client import ChirpStackClient
-from identity_api.security import hash_password
+from identity_api.config import settings
+from identity_api.security import _configured_service_token, hash_password
 
-_FEDERATED_PROVIDERS = {"cognito": "Cognito", "auth0": "Auth0"}
+logger = logging.getLogger(__name__)
+
+_PROVIDER_LABELS = {"auth0": "Auth0"}
 
 
 def _find_user(db: Session, email: str) -> User | None:
@@ -57,19 +61,73 @@ def _claims_email(claims: dict, *, label: str) -> str:
     return email
 
 
+def _provision_tenant(user_id: UUID, name: str, description: str) -> UUID:
+    """Cria o tenant inicial no `control_api` (dono do domínio)."""
+    url = f"{settings.control_api_url.rstrip('/')}/api/v1/tenant/provision"
+    headers = {"X-Service-Token": _configured_service_token()}
+    last_timeout: httpx.TimeoutException | None = None
+    for attempt in range(2):
+        try:
+            response = httpx.post(
+                url,
+                json={
+                    "user_id": str(user_id),
+                    "name": name,
+                    "description": description,
+                },
+                headers=headers,
+                timeout=settings.control_api_timeout_seconds,
+            )
+            response.raise_for_status()
+            return UUID(response.json()["id"])
+        except httpx.TimeoutException as exc:
+            last_timeout = exc
+            if attempt == 0:
+                logger.warning(
+                    "auth0.tenant_provision_timeout user=%s; retrying",
+                    user_id,
+                )
+                continue
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            logger.error(
+                "auth0.tenant_provision_failed user=%s",
+                user_id,
+                exc_info=exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Não foi possível provisionar o tenant.",
+            ) from exc
+
+    if last_timeout is None:  # pragma: no cover - defensivo
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Não foi possível provisionar o tenant.",
+        )
+    logger.error(
+        "auth0.tenant_provision_failed user=%s",
+        user_id,
+        exc_info=last_timeout,
+    )
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="Não foi possível provisionar o tenant.",
+    ) from last_timeout
+
+
 def resolve_federated_identity(
     db: Session,
     claims: dict,
-    chirpstack: ChirpStackClient,
     *,
     provider: str,
 ) -> tuple[User, Tenant | None]:
     """Associa as claims externas a um usuário local (criando se necessário).
 
-    O primeiro login cria o usuário e um tenant inicial no ChirpStack com o
-    usuário como admin. Logins seguintes reutilizam o vínculo existente.
+    O primeiro login cria o usuário e provisiona um tenant inicial no
+    `control_api`, com o usuário como admin. Logins seguintes reutilizam o
+    vínculo existente.
     """
-    label = _FEDERATED_PROVIDERS.get(provider)
+    label = _PROVIDER_LABELS.get(provider)
     if label is None:
         raise ValueError(f"unsupported federated provider: {provider}")
 
@@ -83,8 +141,11 @@ def resolve_federated_identity(
             note=provider,
         )
         db.add(user)
+        # O commit é necessário para o control_api enxergar o usuário na
+        # chamada de provisionamento. Se falhar, o usuário fica sem tenant;
+        # o próximo login tenta de novo (provisão idempotente).
         try:
-            db.flush()
+            db.commit()
         except IntegrityError:
             db.rollback()
             user = _find_user(db, email)
@@ -98,41 +159,28 @@ def resolve_federated_identity(
     if tenant is None:
         local_part = email.split("@", 1)[0]
         name = f"Workspace {local_part}"[:100]
-        description = (
-            "Tenant criado automaticamente no cadastro Cognito"
-            if provider == "cognito"
-            else (
-                "Tenant criado automaticamente no primeiro login "
-                f"({provider})"
-            )
+        user_id = user.id
+        # Não mantenha a conexão do banco aberta durante o HTTP para o
+        # control_api (que pode levar até o timeout + retry).
+        db.close()
+        tenant_id = _provision_tenant(
+            user_id,
+            name,
+            "Tenant criado automaticamente no primeiro login (auth0)",
         )
-        try:
-            tenant_id = ensure_uuid_v4(
-                chirpstack.create_tenant(name, description)
-            )
-        except (ExternalServiceError, ValueError) as exc:
-            db.rollback()
+        tenant = db.get(Tenant, tenant_id)
+        if tenant is None:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Não foi possível criar o tenant no ChirpStack.",
-            ) from exc
-
-        tenant = Tenant(
-            id=tenant_id,
-            name=name,
-            description=description,
-        )
-        db.add(tenant)
-        db.add(
-            TenantUser(
-                tenant_id=tenant.id,
-                user_id=user.id,
-                is_admin=True,
+                detail="Tenant provisionado não foi encontrado.",
             )
-        )
+        # `db.close()` expurgou o usuário; recarrega antes do refresh final.
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Usuário provisionado não foi encontrado.",
+            )
 
-    db.commit()
     db.refresh(user)
-    if tenant is not None:
-        db.refresh(tenant)
     return user, tenant

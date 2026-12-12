@@ -19,9 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from identity_api import auth0
-from identity_api.chirpstack_client import ChirpStackClient
 from identity_api.config import settings
-from identity_api.dependencies import get_chirpstack_client
 from identity_api.federated_identity import resolve_federated_identity
 from identity_api.routes.auth import (
     TokenResponse,
@@ -85,7 +83,6 @@ def exchange_auth0_code(
     payload: Auth0ExchangeRequest,
     response: Response,
     db: Session = Depends(get_db),
-    chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
 ) -> TokenResponse:
     _require_auth0()
     redirect_uri = _validated_redirect_uri(payload.redirect_uri)
@@ -114,7 +111,5 @@ def exchange_auth0_code(
             detail="Não foi possível validar o login com Auth0.",
         ) from exc
 
-    user, _tenant = resolve_federated_identity(
-        db, claims, chirpstack, provider="auth0"
-    )
+    user, _tenant = resolve_federated_identity(db, claims, provider="auth0")
     return _issue_session(user, response, db)
