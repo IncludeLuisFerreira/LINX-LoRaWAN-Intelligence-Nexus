@@ -51,8 +51,10 @@ class FakeResponse:
         self.headers = httpx.Headers(headers or {"content-type": "application/json"})
         self._chunks = chunks if chunks is not None else [b'{"ok": true}']
         self.closed = False
+        self.started = False
 
     async def aiter_raw(self):
+        self.started = True
         for chunk in self._chunks:
             yield chunk
 

@@ -19,8 +19,10 @@ from integration_edge.auth import authenticate
 from integration_edge.cache import CredentialCache
 from integration_edge.clients import close_http_client, get_http_client
 from integration_edge.config import settings
+from integration_edge.openapi import build_external_openapi
 from integration_edge.proxy import (
     BACKEND_CONTROL,
+    BACKEND_TELEMETRY,
     EXT_PREFIX,
     proxy,
 )
@@ -144,6 +146,57 @@ def register_external_routes(router: APIRouter) -> None:
             BACKEND_CONTROL,
             False,
         ),
+        (
+            "GET",
+            "/apps/{app_id}/devices/{dev_eui}/telemetry",
+            "telemetry:read",
+            BACKEND_TELEMETRY,
+            False,
+        ),
+        (
+            "GET",
+            "/apps/{app_id}/telemetry",
+            "telemetry:read",
+            BACKEND_TELEMETRY,
+            False,
+        ),
+        ("GET", "/apps/{app_id}/webhooks", "webhooks:read", BACKEND_CONTROL, False),
+        ("POST", "/apps/{app_id}/webhooks", "webhooks:write", BACKEND_CONTROL, False),
+        (
+            "PATCH",
+            "/apps/{app_id}/webhooks/{webhook_id}",
+            "webhooks:write",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "DELETE",
+            "/apps/{app_id}/webhooks/{webhook_id}",
+            "webhooks:write",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "GET",
+            "/apps/{app_id}/webhooks/{webhook_id}/deliveries",
+            "webhooks:read",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "POST",
+            "/apps/{app_id}/stream/tickets",
+            "telemetry:read",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "GET",
+            "/apps/{app_id}/stream",
+            "telemetry:read",
+            BACKEND_TELEMETRY,
+            True,
+        ),
     ]
     for method, path, scope, backend, streaming in routes:
         router.add_api_route(
@@ -151,14 +204,22 @@ def register_external_routes(router: APIRouter) -> None:
             _make_endpoint(scope, backend, streaming),
             methods=[method],
             name=f"external_{method.lower()}_{path}",
+            tags=[_tag_for(path)],
         )
 
-    router.add_api_route(
-        "/apps/{app_id}/stream",
-        _make_endpoint("telemetry:read", "telemetry_edge", True),
-        methods=["GET"],
-        name="external_get_stream",
-    )
+
+def _tag_for(path: str) -> str:
+    if "/webhooks" in path:
+        return "Webhooks"
+    if "/stream" in path or "/telemetry" in path:
+        return "Telemetry"
+    if "/downlinks" in path:
+        return "Downlinks"
+    if "/alerts" in path:
+        return "Alerts"
+    if "/devices" in path:
+        return "Devices"
+    return "Apps"
 
 
 @asynccontextmanager
@@ -217,6 +278,11 @@ def create_app() -> FastAPI:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             return {"status": "unavailable", "redis": False}
         return {"status": "ok", "redis": True}
+
+    @application.get(OPENAPI_PATH, name="external_openapi")
+    def external_openapi() -> dict[str, Any]:
+        # Público (sem API key), mas só expõe rotas externas.
+        return build_external_openapi(application)
 
     external_router = APIRouter(
         prefix=API_PREFIX,
