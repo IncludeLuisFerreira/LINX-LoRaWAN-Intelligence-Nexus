@@ -1,0 +1,37 @@
+[project]
+name = "integration-edge"
+version = "0.1.0"
+description = "Borda da API externa headless do Linx (#367)."
+authors = [
+    {name = "includeLuisFerreira",email = "prgluisfelipe@gmail.com"}
+]
+requires-python = ">=3.12,<4.0"
+dynamic = ["dependencies"]
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+packages = [{include = "integration_edge", from = "src"}]
+
+[tool.poetry.dependencies]
+linx-shared = { path = "../../shared", develop = true }
+fastapi = ">=0.141.1,<0.142.0"
+uvicorn = { version = ">=0.52.4,<0.53.0", extras = ["standard"] }
+httpx = ">=0.28,<1.0"
+redis = ">=5,<6"
+pydantic = ">=2.13.5,<3.0.0"
+
+[dependency-groups]
+dev = [
+    "pytest (>=9.1.1,<10.0.0)",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py", "*_test.py"]
+python_functions = ["test_*"]
+filterwarnings = [
+    "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning:starlette.testclient",
+]
