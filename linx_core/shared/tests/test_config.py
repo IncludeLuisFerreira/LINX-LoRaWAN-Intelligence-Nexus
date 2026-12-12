@@ -42,3 +42,12 @@ def test_require_secret_accepts_value_at_minimum_length():
         require_secret("PROVISIONER_SERVICE_TOKEN", value, min_length=32)
         == value
     )
+
+
+def test_require_secret_rejects_known_dev_placeholders():
+    for placeholder in (
+        "linx-admin-dev-change-me",
+        "mosquitto-tenant-dev-change-me",
+    ):
+        with pytest.raises(ValueError, match="placeholder"):
+            require_secret("MOSQUITTO_ADMIN_PASSWORD", placeholder)

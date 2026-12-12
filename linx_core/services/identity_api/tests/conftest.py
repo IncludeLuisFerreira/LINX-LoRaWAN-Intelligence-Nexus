@@ -12,12 +12,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+psycopg://linx:ci-db-pass@localhost:5432/linx"
 )
-os.environ.setdefault(
-    "RABBITMQ_AMQP_URL",
-    "amqp://linx:ci-rabbit-pass@localhost:5672/",
-)
-os.environ.setdefault("RABBITMQ_ADMIN_PASSWORD", "ci-rabbit-admin-pass")
-os.environ.setdefault("RABBITMQ_TENANT_SECRET", "ci-rabbit-tenant-secret")
 os.environ.setdefault("APP_KEY_ENCRYPTION_KEY", "11" * 32)
 # Testes nunca podem tocar um Redis real: força o storage em memória para o
 # limiter global, independente do ambiente onde a suíte é executada.
@@ -70,26 +64,6 @@ def db_session() -> Generator[object, None, None]:
     session.close()
     transaction.rollback()
     connection.close()
-
-
-@pytest.fixture(autouse=True)
-def rabbitmq() -> Generator[object, None, None]:
-    """Substitui o client da management API do RabbitMQ por um fake."""
-    # Import tardio: só os testes que exercitam a aplicação precisam das
-    # dependências web (fastapi/chirpstack). Os testes de startup de config
-    # dispensam esses pacotes.
-    from identity_api.dependencies import get_rabbitmq_client
-    from identity_api.main import app
-    from tests.fakes import FakeRabbitMQClient
-
-    fake = FakeRabbitMQClient()
-
-    def override() -> FakeRabbitMQClient:
-        return fake
-
-    app.dependency_overrides[get_rabbitmq_client] = override
-    yield fake
-    app.dependency_overrides.pop(get_rabbitmq_client, None)
 
 
 @pytest.fixture(autouse=True)

@@ -7,6 +7,7 @@ import secrets
 from urllib.parse import quote, urlencode, urlparse
 from uuid import UUID
 
+import httpx
 from fastapi import (
     APIRouter,
     Depends,
@@ -16,8 +17,6 @@ from fastapi import (
     status,
 )
 from fastapi.responses import RedirectResponse
-from linx_shared.core.exceptions import ExternalServiceError
-from linx_shared.core.uuid4 import ensure_uuid_v4
 from linx_shared.db.base import get_db
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
@@ -30,9 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from identity_api import cognito
-from identity_api.chirpstack_client import ChirpStackClient
 from identity_api.config import settings
-from identity_api.dependencies import get_chirpstack_client
 from identity_api.redis_client import get_redis
 from identity_api.routes.auth import (
     TokenResponse,
@@ -42,6 +39,7 @@ from identity_api.routes.auth import (
 from identity_api.security import (
     COGNITO_EXCHANGE_TTL,
     WEBSITE_SESSION_TTL,
+    _configured_service_token,
     create_cognito_exchange_token,
     create_website_session,
     decode_cognito_exchange_token,
@@ -171,10 +169,62 @@ def _find_tenant(db: Session, user: User) -> Tenant | None:
     ).first()
 
 
+def _provision_tenant(user_id: UUID, name: str, description: str) -> UUID:
+    url = f"{settings.control_api_url.rstrip('/')}/api/v1/tenant/provision"
+    headers = {"X-Service-Token": _configured_service_token()}
+    last_timeout: httpx.TimeoutException | None = None
+    for attempt in range(2):
+        try:
+            response = httpx.post(
+                url,
+                json={
+                    "user_id": str(user_id),
+                    "name": name,
+                    "description": description,
+                },
+                headers=headers,
+                timeout=settings.control_api_timeout_seconds,
+            )
+            response.raise_for_status()
+            return UUID(response.json()["id"])
+        except httpx.TimeoutException as exc:
+            last_timeout = exc
+            if attempt == 0:
+                logger.warning(
+                    "cognito.tenant_provision_timeout user=%s; retrying",
+                    user_id,
+                )
+                continue
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            logger.error(
+                "cognito.tenant_provision_failed user=%s",
+                user_id,
+                exc_info=exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Não foi possível provisionar o tenant.",
+            ) from exc
+
+    if last_timeout is None:  # pragma: no cover - defensivo
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Não foi possível provisionar o tenant.",
+        )
+    logger.error(
+        "cognito.tenant_provision_failed user=%s",
+        user_id,
+        exc_info=last_timeout,
+    )
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="Não foi possível provisionar o tenant.",
+    ) from last_timeout
+
+
 def _resolve_identity(
     db: Session,
     claims: dict,
-    chirpstack: ChirpStackClient,
 ) -> tuple[User, Tenant | None]:
     email = claims.get("email")
     if not isinstance(email, str) or "@" not in email:
@@ -198,8 +248,11 @@ def _resolve_identity(
             note="cognito",
         )
         db.add(user)
+        # O commit é necessário para o control_api enxergar o usuário na
+        # chamada de provisionamento. Se falhar, o usuário fica sem tenant;
+        # o próximo login tenta de novo (provisão idempotente).
         try:
-            db.flush()
+            db.commit()
         except IntegrityError:
             db.rollback()
             user = _find_user(db, email)
@@ -213,39 +266,30 @@ def _resolve_identity(
     if tenant is None:
         local_part = email.split("@", 1)[0]
         name = f"Workspace {local_part}"[:100]
-        try:
-            tenant_id = ensure_uuid_v4(
-                chirpstack.create_tenant(
-                    name,
-                    "Tenant criado automaticamente no cadastro Cognito",
-                )
-            )
-        except (ExternalServiceError, ValueError) as exc:
-            db.rollback()
-            logger.exception("cognito.tenant_create_failed email=%s", email)
+        user_id = user.id
+        # Não mantenha a conexão do banco aberta durante o HTTP para o
+        # control_api (que pode levar até o timeout + retry).
+        db.close()
+        tenant_id = _provision_tenant(
+            user_id,
+            name,
+            "Tenant criado automaticamente no cadastro Cognito",
+        )
+        tenant = db.get(Tenant, tenant_id)
+        if tenant is None:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Não foi possível criar o tenant no ChirpStack.",
-            ) from exc
-
-        tenant = Tenant(
-            id=tenant_id,
-            name=name,
-            description="Tenant criado automaticamente no cadastro Cognito",
-        )
-        db.add(tenant)
-        db.add(
-            TenantUser(
-                tenant_id=tenant.id,
-                user_id=user.id,
-                is_admin=True,
+                detail="Tenant provisionado não foi encontrado.",
             )
-        )
+        # `db.close()` expurgou o usuário; recarrega antes do refresh final.
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Usuário provisionado não foi encontrado.",
+            )
 
-    db.commit()
     db.refresh(user)
-    if tenant is not None:
-        db.refresh(tenant)
     return user, tenant
 
 
@@ -312,7 +356,6 @@ def callback(
     error: str | None = None,
     error_description: str | None = None,
     db: Session = Depends(get_db),
-    chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
 ):
     expected_state = request.cookies.get(STATE_COOKIE)
     nonce = request.cookies.get(NONCE_COOKIE)
@@ -344,7 +387,7 @@ def callback(
         return _auth_error_redirect("auth_failed", mode, redirect_to)
 
     try:
-        user, tenant = _resolve_identity(db, claims, chirpstack)
+        user, tenant = _resolve_identity(db, claims)
     except HTTPException as exc:
         reason = (
             "unverified_email"

@@ -13,6 +13,7 @@ const ApplicationDetailPage = lazy(
 const DeviceListPage = lazy(() => import('./pages/devices/DeviceListPage'));
 const Users = lazy(() => import('./pages/users/Users'));
 const Rules = lazy(() => import('./pages/rules/Rules'));
+const Alerts = lazy(() => import('./pages/alerts/Alerts'));
 const History = lazy(() => import('./pages/history/History'));
 const OnboardingWizard = lazy(
   () => import('./pages/onboarding/OnboardingWizard'),
@@ -67,6 +68,7 @@ export function AppRoutes() {
           />
           <Route path="/devices" element={<DeviceListPage />} />
           <Route path="/rules" element={<Rules />} />
+          <Route path="/alerts" element={<Alerts />} />
           <Route path="/dashboard" element={<DashboardSelectPage />} />
           <Route path="/dashboard/:appId" element={<Dashboard />} />
           <Route path="/history" element={<History />} />

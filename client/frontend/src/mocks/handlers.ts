@@ -140,6 +140,33 @@ interface MockRule {
 
 const mockRules: MockRule[] = [];
 
+interface MockAlert {
+  id: string;
+  rule_id: string;
+  dev_eui: string;
+  triggered_at: string;
+  message: string;
+}
+
+// Alertas de exemplo para demonstrar a tela (#87) enquanto o endpoint REST
+// ainda não existe no control_api.
+const mockAlerts: MockAlert[] = [
+  {
+    id: crypto.randomUUID(),
+    rule_id: crypto.randomUUID(),
+    dev_eui: '0011223344556677',
+    triggered_at: new Date(Date.now() - 60_000).toISOString(),
+    message: 'Temperatura acima de 40 °C',
+  },
+  {
+    id: crypto.randomUUID(),
+    rule_id: crypto.randomUUID(),
+    dev_eui: '8899aabbccddeeff',
+    triggered_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+    message: 'Umidade abaixo de 30%',
+  },
+];
+
 const mockDeviceProfiles = [{ id: crypto.randomUUID(), name: 'Perfil Teste' }];
 
 function findTenant(tenantId: string): MockTenant | undefined {
@@ -241,11 +268,46 @@ export const handlers = [
       },
       {
         headers: {
+          // Mock roda em http://localhost: sem `Secure` (o browser
+          // descartaria o cookie). SameSite=Strict espelha o backend em prod.
           'Set-Cookie':
-            'refresh_token=mock-refresh-token; HttpOnly; Path=/; SameSite=Lax',
+            'refresh_token=mock-refresh-token; HttpOnly; Path=/api/v1/auth; SameSite=Strict',
         },
       },
     );
+  }),
+
+  http.post('*/api/v1/auth/refresh', ({ request }) => {
+    // Espelha o anti-CSRF do backend (#297): sem o header customizado, 403.
+    if (request.headers.get('X-Requested-With') !== 'XMLHttpRequest') {
+      return HttpResponse.json(
+        { detail: 'Missing or invalid anti-CSRF header' },
+        { status: 403 },
+      );
+    }
+    return HttpResponse.json(
+      {
+        access_token: mockAccessToken(),
+        token_type: 'bearer',
+        expires_in: 3600,
+      },
+      {
+        headers: {
+          'Set-Cookie':
+            'refresh_token=mock-refresh-token; HttpOnly; Path=/api/v1/auth; SameSite=Strict',
+        },
+      },
+    );
+  }),
+
+  http.post('*/api/v1/auth/logout', () => {
+    return new HttpResponse(null, {
+      status: 204,
+      headers: {
+        'Set-Cookie':
+          'refresh_token=; HttpOnly; Path=/api/v1/auth; Max-Age=0; SameSite=Strict',
+      },
+    });
   }),
 
   http.post('*/api/v1/auth/ws-ticket', async ({ request }) => {
@@ -527,6 +589,41 @@ export const handlers = [
     };
     mockRules.push(rule);
     return HttpResponse.json(rule, { status: 201 });
+  }),
+
+  // --- ALERTS (#87) ---
+  // Contrato previsto: GET /alerts paginado por skip/limit, com cursor
+  // incremental `since` e escopo ao tenant do JWT no backend. Enquanto a rota
+  // não existe no control_api, o MSW permite demonstrar e testar a tela.
+  http.get('*/api/v1/alerts', ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    const requestedSkip = Number(params.get('skip') ?? '0');
+    const requestedLimit = Number(params.get('limit') ?? '100');
+    const skip = Number.isFinite(requestedSkip)
+      ? Math.max(0, requestedSkip)
+      : 0;
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(Math.max(1, requestedLimit), 100)
+      : 100;
+    const since = params.get('since');
+    const sinceTime = since ? Date.parse(since) : Number.NaN;
+
+    if (since && Number.isNaN(sinceTime)) {
+      return validationError('since must be a valid ISO 8601 date-time');
+    }
+
+    const filtered = since
+      ? mockAlerts.filter(
+          (alert) => Date.parse(alert.triggered_at) >= sinceTime,
+        )
+      : mockAlerts;
+
+    const sorted = [...filtered].sort((a, b) =>
+      since
+        ? Date.parse(a.triggered_at) - Date.parse(b.triggered_at)
+        : Date.parse(b.triggered_at) - Date.parse(a.triggered_at),
+    );
+    return HttpResponse.json(sorted.slice(skip, skip + limit));
   }),
 
   // --- TELEMETRY ---
