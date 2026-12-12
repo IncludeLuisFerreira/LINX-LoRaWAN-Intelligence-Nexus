@@ -46,9 +46,18 @@ let sessionGeneration = 0;
 /** Métodos idempotentes que podem ser retentados sem risco de duplicar efeito. */
 const IDEMPOTENT_METHODS = new Set(['get', 'head', 'options']);
 
-/** Quantidade de retries após a tentativa inicial (delays 1s e 2s). */
-export const API_RETRY_MAX_RETRIES = 2;
+/** Quantidade de retries após a tentativa inicial (delays 1s/2s/4s). */
+export const API_RETRY_MAX_RETRIES = 3;
 export const API_RETRY_BASE_DELAY_MS = 1000;
+/** Variação do backoff: evita que todos os clientes retentem em lockstep. */
+export const API_RETRY_JITTER_RATIO = 0.2;
+/** Teto para não bloquear a UI atrás de um Retry-After muito longo. */
+export const API_RETRY_MAX_DELAY_MS = 30_000;
+
+/** Status transitórios retentáveis (allowlist; 501/505 ficam de fora). */
+export const RETRYABLE_STATUS_CODES: ReadonlySet<number> = new Set([
+  429, 500, 502, 503, 504,
+]);
 
 /**
  * Política efetiva do retry. Testes podem zerar `maxRetries` para falhar
@@ -57,6 +66,8 @@ export const API_RETRY_BASE_DELAY_MS = 1000;
 export const apiRetryConfig = {
   maxRetries: API_RETRY_MAX_RETRIES,
   baseDelayMs: API_RETRY_BASE_DELAY_MS,
+  jitterRatio: API_RETRY_JITTER_RATIO,
+  maxDelayMs: API_RETRY_MAX_DELAY_MS,
 };
 
 export function configureApiRetry(
@@ -82,6 +93,39 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+/**
+ * Lê `Retry-After` (segundos ou HTTP date) do erro. Retorna 0 quando ausente
+ * ou inválido; o valor é usado como piso do backoff (respeita o servidor).
+ */
+export function retryAfterMs(error?: AxiosError): number {
+  const headers = error?.response?.headers as
+    Record<string, unknown> | undefined;
+  const raw = headers?.['retry-after'] ?? headers?.['Retry-After'];
+  if (typeof raw === 'number') return Math.max(0, raw * 1000);
+  if (typeof raw !== 'string' || raw.trim() === '') return 0;
+
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000);
+  const date = Date.parse(raw);
+  return Number.isNaN(date) ? 0 : Math.max(0, date - Date.now());
+}
+
+/**
+ * Backoff exponencial (1s/2s/4s) com jitter, respeitando `Retry-After` e o
+ * teto de `maxDelayMs`. Exportado para os testes verificarem os valores reais
+ * em vez de apenas avançar o relógio.
+ */
+export function computeRetryDelay(
+  retryCount: number,
+  error?: AxiosError,
+): number {
+  const exponential = apiRetryConfig.baseDelayMs * 2 ** retryCount;
+  const jitter = apiRetryConfig.jitterRatio;
+  const randomized = exponential * (1 - jitter + Math.random() * 2 * jitter);
+  const delay = Math.max(randomized, retryAfterMs(error));
+  return Math.min(delay, apiRetryConfig.maxDelayMs);
+}
+
 function isRetryableError(error: AxiosError): boolean {
   const config = error.config as RetryableRequestConfig | undefined;
   if (!config) return false;
@@ -89,12 +133,17 @@ function isRetryableError(error: AxiosError): boolean {
   const method = (config.method ?? 'get').toLowerCase();
   if (!IDEMPOTENT_METHODS.has(method)) return false;
   if ((config.__retryCount ?? 0) >= apiRetryConfig.maxRetries) return false;
-  // Cancelamento explícito não é falha transitória.
-  if (error.code === 'ERR_CANCELED') return false;
+  // Cancelamento/abort explícito e timeout não são falhas transitórias.
+  if (isAbortError(error) || error.code === 'ECONNABORTED') return false;
 
-  // Sem resposta: erro de rede/timeout. 4xx não é retentado.
+  // Sem resposta: falha de rede (timeout já foi excluído acima).
   if (!error.response) return true;
-  return error.response.status >= 500 && error.response.status <= 599;
+
+  const status = error.response.status;
+  if (!RETRYABLE_STATUS_CODES.has(status)) return false;
+  // 429 só é retentado quando o servidor pede explicitamente via Retry-After.
+  if (status === 429) return retryAfterMs(error) > 0;
+  return true;
 }
 
 function wait(ms: number): Promise<void> {
@@ -106,7 +155,7 @@ async function retryWithBackoff(error: AxiosError) {
   const retryCount = config.__retryCount ?? 0;
   config.__retryCount = retryCount + 1;
 
-  await wait(apiRetryConfig.baseDelayMs * 2 ** retryCount);
+  await wait(computeRetryDelay(retryCount, error));
   return api.request(config);
 }
 
@@ -339,7 +388,9 @@ api.interceptors.request.use((config) => {
 });
 
 // Interceptor de Resposta: renova a sessão em 401 (single-flight) e retenta
-// falhas transitórias de métodos idempotentes com backoff exponencial (1s/2s).
+// falhas transitórias de métodos idempotentes com backoff 1s/2s/4s (com jitter).
+// A ordem importa: 401 é tratado antes; o retry fica no final da cadeia para
+// não reprocessar o refresh nem conflitar com `_retry`.
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {

@@ -6,7 +6,10 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   api,
+  API_RETRY_BASE_DELAY_MS,
+  API_RETRY_MAX_RETRIES,
   clearAccessToken,
+  computeRetryDelay,
   configureApiRetry,
   getAccessToken,
   getAccessTokenSnapshot,
@@ -15,6 +18,8 @@ import {
   isPublicAuthPath,
   REFRESH_TIMEOUT_MS,
   refreshAccessToken,
+  retryAfterMs,
+  RETRYABLE_STATUS_CODES,
   setAccessToken,
   setUnauthorizedHandler,
   subscribeAccessToken,
@@ -131,9 +136,89 @@ function requestError(
   );
 }
 
+describe('api retry policy', () => {
+  afterEach(() => {
+    configureApiRetry({
+      maxRetries: API_RETRY_MAX_RETRIES,
+      baseDelayMs: API_RETRY_BASE_DELAY_MS,
+      jitterRatio: 0.2,
+      maxDelayMs: 30_000,
+    });
+    vi.restoreAllMocks();
+  });
+
+  it('uses 1s/2s/4s exponential backoff', () => {
+    configureApiRetry({ baseDelayMs: 1000, jitterRatio: 0 });
+
+    expect([0, 1, 2, 3].map((count) => computeRetryDelay(count))).toEqual([
+      1000, 2000, 4000, 8000,
+    ]);
+  });
+
+  it('applies jitter around the nominal delay', () => {
+    configureApiRetry({ baseDelayMs: 1000, jitterRatio: 0.2 });
+
+    const random = vi.spyOn(Math, 'random');
+    random.mockReturnValueOnce(0);
+    expect(computeRetryDelay(0)).toBe(800);
+    random.mockReturnValueOnce(0.999);
+    expect(computeRetryDelay(0)).toBeCloseTo(1200, 0);
+  });
+
+  it('honors Retry-After as the delay floor', () => {
+    configureApiRetry({ baseDelayMs: 1000, jitterRatio: 0 });
+    const error = requestError(
+      { method: 'get', headers: {} } as InternalAxiosRequestConfig,
+      503,
+    );
+    error.response!.headers = { 'retry-after': '5' };
+
+    expect(retryAfterMs(error)).toBe(5000);
+    expect(computeRetryDelay(0, error)).toBe(5000);
+  });
+
+  it('caps very long delays', () => {
+    configureApiRetry({ baseDelayMs: 1000, jitterRatio: 0, maxDelayMs: 30000 });
+
+    expect(computeRetryDelay(10)).toBe(30000);
+  });
+
+  it('parses Retry-After seconds, HTTP dates and invalid values', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-12T00:00:00.000Z'));
+    try {
+      const withHeader = (value: string) => {
+        const error = requestError(
+          { method: 'get', headers: {} } as InternalAxiosRequestConfig,
+          503,
+        );
+        error.response!.headers = { 'retry-after': value };
+        return retryAfterMs(error);
+      };
+
+      expect(withHeader('2')).toBe(2000);
+      expect(withHeader('Sat, 12 Dec 2026 00:00:05 GMT')).toBe(5000);
+      expect(withHeader('not-a-date')).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an allowlist of transient statuses', () => {
+    expect([...RETRYABLE_STATUS_CODES].sort((a, b) => a - b)).toEqual([
+      429, 500, 502, 503, 504,
+    ]);
+  });
+});
+
 describe('api retry interceptor', () => {
   beforeEach(() => {
-    configureApiRetry({ maxRetries: 2, baseDelayMs: 1000 });
+    configureApiRetry({
+      maxRetries: 3,
+      baseDelayMs: 1000,
+      jitterRatio: 0,
+      maxDelayMs: 30_000,
+    });
     vi.useFakeTimers();
   });
 
@@ -143,11 +228,11 @@ describe('api retry interceptor', () => {
     setUnauthorizedHandler(null);
   });
 
-  it('retries an idempotent GET on 5xx with 1s/2s backoff', async () => {
+  it('retries an idempotent GET on 5xx with 3 retries and 1s/2s/4s', async () => {
     let calls = 0;
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
       calls += 1;
-      if (calls < 3) throw requestError(config, 503);
+      if (calls < 4) throw requestError(config, 503);
       return responseWith(config, 200, { ok: true });
     });
 
@@ -155,30 +240,14 @@ describe('api retry interceptor', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(4000);
     const response = await request;
 
     expect(response.data).toEqual({ ok: true });
-    expect(adapter).toHaveBeenCalledTimes(3);
+    expect(adapter).toHaveBeenCalledTimes(4); // 1 tentativa inicial + 3 retries
   });
 
-  it('retries network errors without a response', async () => {
-    let calls = 0;
-    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
-      calls += 1;
-      if (calls < 2) throw requestError(config);
-      return responseWith(config, 200, { ok: true });
-    });
-
-    const request = api.get('/retry-network', { adapter });
-    await vi.advanceTimersByTimeAsync(0);
-    await vi.advanceTimersByTimeAsync(1000);
-    const response = await request;
-
-    expect(response.status).toBe(200);
-    expect(adapter).toHaveBeenCalledTimes(2);
-  });
-
-  it('gives up after two retries (three attempts total)', async () => {
+  it('gives up after 3 retries (4 tentativas no total)', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
       throw requestError(config, 502);
     });
@@ -191,22 +260,88 @@ describe('api retry interceptor', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1000);
     await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(4000);
     await assertion;
 
-    expect(adapter).toHaveBeenCalledTimes(3);
+    expect(adapter).toHaveBeenCalledTimes(4);
   });
 
-  it('does not retry non-idempotent POST on 5xx', async () => {
+  it.each([500, 504])('retries transient status %i', async (status) => {
+    let calls = 0;
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
-      throw requestError(config, 503);
+      calls += 1;
+      if (calls === 1) throw requestError(config, status);
+      return responseWith(config, 200, { ok: true });
     });
 
-    await expect(
-      api.post('/retry-post', {}, { adapter }),
-    ).rejects.toMatchObject({ response: { status: 503 } });
+    const request = api.get(`/retry-${status}`, { adapter });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await request;
+
+    expect(adapter).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry non-transient 501', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 501);
+    });
+
+    await expect(api.get('/retry-501', { adapter })).rejects.toMatchObject({
+      response: { status: 501 },
+    });
 
     expect(adapter).toHaveBeenCalledTimes(1);
   });
+
+  it('retries 429 only when the server sends Retry-After', async () => {
+    let calls = 0;
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      calls += 1;
+      if (calls === 1) {
+        const error = requestError(config, 429);
+        error.response!.headers = { 'retry-after': '2' };
+        throw error;
+      }
+      return responseWith(config, 200, { ok: true });
+    });
+
+    const request = api.get('/retry-429', { adapter });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    await request;
+
+    expect(adapter).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry 429 without Retry-After', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 429);
+    });
+
+    await expect(api.get('/retry-429-bare', { adapter })).rejects.toMatchObject(
+      {
+        response: { status: 429 },
+      },
+    );
+
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['post', 'patch', 'delete'] as const)(
+    'does not retry non-idempotent %s on 5xx',
+    async (method) => {
+      const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+        throw requestError(config, 503);
+      });
+
+      await expect(
+        api.request({ url: `/retry-${method}`, method, adapter }),
+      ).rejects.toMatchObject({ response: { status: 503 } });
+
+      expect(adapter).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('does not retry 4xx errors', async () => {
     const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
@@ -215,6 +350,35 @@ describe('api retry interceptor', () => {
 
     await expect(api.get('/retry-404', { adapter })).rejects.toMatchObject({
       response: { status: 404 },
+    });
+
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries network errors without a response', async () => {
+    let calls = 0;
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      calls += 1;
+      if (calls === 1) throw requestError(config);
+      return responseWith(config, 200, { ok: true });
+    });
+
+    const request = api.get('/retry-network', { adapter });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    const response = await request;
+
+    expect(response.status).toBe(200);
+    expect(adapter).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry timeouts (ECONNABORTED)', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('timeout', 'ECONNABORTED', config);
+    });
+
+    await expect(api.get('/retry-timeout', { adapter })).rejects.toMatchObject({
+      code: 'ECONNABORTED',
     });
 
     expect(adapter).toHaveBeenCalledTimes(1);
@@ -236,6 +400,40 @@ describe('api retry interceptor', () => {
     });
 
     expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the 401 refresh flow working with retries enabled', async () => {
+    const originalAdapter = api.defaults.adapter;
+    setAccessToken('expired-token');
+    let resourceCalls = 0;
+    const refresh = vi.fn();
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      if (config.url === '/auth/refresh') {
+        refresh();
+        return responseWith(config, 200, { access_token: 'fresh-token' });
+      }
+      resourceCalls += 1;
+      if (config.headers.Authorization !== 'Bearer fresh-token') {
+        throw requestError(config, 401);
+      }
+      if (resourceCalls === 2) throw requestError(config, 503);
+      return responseWith(config, 200, { ok: true });
+    });
+    api.defaults.adapter = adapter as typeof api.defaults.adapter;
+
+    try {
+      const request = api.get('/resource-auth');
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(1000);
+      const response = await request;
+
+      expect(response.data).toEqual({ ok: true });
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(resourceCalls).toBe(3);
+    } finally {
+      api.defaults.adapter = originalAdapter;
+      clearAccessToken();
+    }
   });
 });
 
