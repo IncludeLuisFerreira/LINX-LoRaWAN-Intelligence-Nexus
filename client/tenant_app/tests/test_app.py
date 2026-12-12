@@ -2,7 +2,8 @@ from fastapi.testclient import TestClient
 
 from tenant_app.app import create_app
 
-TOKEN = "tenant-service-token-0123456789abcdef"
+TOKEN = "app-service-token-0123456789abcdef-app-a"
+OTHER_APP_TOKEN = "app-service-token-0123456789abcdef-app-b"
 APP_ID = "3d7f1a8e-3f4b-4f0a-9b7c-2e1d9a8b7c6d"
 MQTT_TOPIC = f"application/{APP_ID}/device/+/event/up"
 DB_PASSWORD = "super-secret-db-password"
@@ -12,7 +13,7 @@ def _client(monkeypatch, *, service_token: str = TOKEN) -> TestClient:
     monkeypatch.setenv("APP_ID", APP_ID)
     monkeypatch.setenv("MQTT_TOPIC", MQTT_TOPIC)
     monkeypatch.setenv("DB_PASSWORD", DB_PASSWORD)
-    monkeypatch.setenv("TENANT_SERVICE_TOKEN", service_token)
+    monkeypatch.setenv("APP_SERVICE_TOKEN", service_token)
     monkeypatch.delenv("SERVICE_TOKEN", raising=False)
     return TestClient(create_app())
 
@@ -38,6 +39,18 @@ def test_info_rejects_wrong_service_token(monkeypatch):
     client = _client(monkeypatch)
 
     response = client.get("/info", headers={"X-Service-Token": "wrong-token"})
+
+    assert response.status_code == 401
+
+
+def test_info_rejects_token_from_another_application(monkeypatch):
+    # O container da app A recebe apenas o token derivado de A; o token de B
+    # nunca deve autenticar A.
+    client = _client(monkeypatch)
+
+    response = client.get(
+        "/info", headers={"X-Service-Token": OTHER_APP_TOKEN}
+    )
 
     assert response.status_code == 401
 

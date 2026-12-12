@@ -9,6 +9,7 @@ from typing import Any
 
 import docker
 import grpc
+from linx_shared.app_service_token import derive_app_service_token
 
 MANAGED_LABEL = "linx.managed-by"
 APP_LABEL = "linx.application.id"
@@ -449,14 +450,15 @@ def provision_application(
     bind_host: str,
     network_prefix: str,
     container_port: int,
-    tenant_service_token: str,
+    app_service_token_pepper: str,
 ) -> ProvisionResult:
     """Provisiona (ou reaproveita) o container Docker de uma aplicação.
 
     A operação é serializada por `app_id` e idempotente por label: se já
     existir container, ele é iniciado (se necessário) e os mesmos dados são
     retornados. O `DB_PASSWORD` é gerado aqui e nunca entra no resultado
-    público.
+    público. O `APP_SERVICE_TOKEN` é derivado do `app_id` com o pepper, de
+    modo que cada aplicação recebe uma credencial distinta.
     """
     with _app_lock(app_id):
         return _provision_application_locked(
@@ -468,7 +470,7 @@ def provision_application(
             bind_host=bind_host,
             network_prefix=network_prefix,
             container_port=container_port,
-            tenant_service_token=tenant_service_token,
+            app_service_token_pepper=app_service_token_pepper,
         )
 
 
@@ -482,7 +484,7 @@ def _provision_application_locked(
     bind_host: str,
     network_prefix: str,
     container_port: int,
-    tenant_service_token: str,
+    app_service_token_pepper: str,
 ) -> ProvisionResult:
     existing = _find_containers(client, app_id)
     if len(existing) > 1:
@@ -506,9 +508,11 @@ def _provision_application_locked(
     network = ensure_network(client, app_id, network_prefix)
     environment = {
         "APP_ID": app_id,
+        "APP_SERVICE_TOKEN": derive_app_service_token(
+            app_id, app_service_token_pepper
+        ),
         "DB_PASSWORD": secrets.token_urlsafe(16),
         "MQTT_TOPIC": mqtt_topic_for(app_id),
-        "TENANT_SERVICE_TOKEN": tenant_service_token,
     }
     labels = {
         MANAGED_LABEL: MANAGED_BY,

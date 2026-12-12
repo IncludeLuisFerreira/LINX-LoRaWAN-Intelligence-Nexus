@@ -5,6 +5,7 @@ import docker
 import grpc
 import pytest
 import requests
+from linx_shared.app_service_token import derive_app_service_token
 from linx_shared.grpc import (
     linx_docker_provisioner_pb2,
     linx_docker_provisioner_pb2_grpc,
@@ -21,7 +22,7 @@ from docker_provisioner.server import (
 from tests.fakes import FakeDockerClient
 
 CONTROL_PLANE_TOKEN = "test-service-token-0123456789abcdef"
-TENANT_TOKEN = "test-tenant-token-0123456789abcdef"
+APP_PEPPER = "test-app-pepper-0123456789abcdef"
 PROVISIONER_TOKEN = "test-provisioner-token-0123456789abcdef"
 AUTH_METADATA = [("authorization", f"Bearer {PROVISIONER_TOKEN}")]
 APP_ID = "3d7f1a8e-3f4b-4f0a-9b7c-2e1d9a8b7c6d"
@@ -45,8 +46,8 @@ class FakeContext:
 
 
 @pytest.fixture(autouse=True)
-def tenant_service_token(monkeypatch):
-    monkeypatch.setattr(settings, "tenant_service_token", TENANT_TOKEN)
+def app_service_token_pepper(monkeypatch):
+    monkeypatch.setattr(settings, "app_service_token_pepper", APP_PEPPER)
 
 
 @pytest.fixture(autouse=True)
@@ -106,11 +107,10 @@ def test_authorize_rejects_wrong_token():
     assert context.aborted[0] == grpc.StatusCode.UNAUTHENTICATED
 
 
-def test_authorize_rejects_service_token():
-    # Token do tenant (injetado) NÃO autentica o gRPC.
-    context = FakeContext(
-        metadata=[("authorization", f"Bearer {TENANT_TOKEN}")]
-    )
+def test_authorize_rejects_app_service_token():
+    # Token da aplicação (injetado no container) NÃO autentica o gRPC.
+    app_token = derive_app_service_token(APP_ID, APP_PEPPER)
+    context = FakeContext(metadata=[("authorization", f"Bearer {app_token}")])
 
     with pytest.raises(AbortError):
         authorize(context)
@@ -145,8 +145,8 @@ def test_authorize_rejects_when_token_not_configured(monkeypatch):
     assert context.aborted[0] == grpc.StatusCode.UNAUTHENTICATED
 
 
-def test_ensure_service_token_rejects_blank(monkeypatch):
-    monkeypatch.setattr(settings, "tenant_service_token", "   ")
+def test_ensure_service_token_rejects_blank_pepper(monkeypatch):
+    monkeypatch.setattr(settings, "app_service_token_pepper", "   ")
 
     with pytest.raises(RuntimeError):
         ensure_service_token()
@@ -156,15 +156,17 @@ def test_ensure_service_token_rejects_blank(monkeypatch):
     "placeholder",
     ["changeme", "change-me-in-production"],
 )
-def test_ensure_service_token_rejects_placeholder(monkeypatch, placeholder):
-    monkeypatch.setattr(settings, "tenant_service_token", placeholder)
+def test_ensure_service_token_rejects_pepper_placeholder(
+    monkeypatch, placeholder
+):
+    monkeypatch.setattr(settings, "app_service_token_pepper", placeholder)
 
     with pytest.raises(RuntimeError):
         ensure_service_token()
 
 
-def test_ensure_service_token_rejects_short_token(monkeypatch):
-    monkeypatch.setattr(settings, "tenant_service_token", "short")
+def test_ensure_service_token_rejects_short_pepper(monkeypatch):
+    monkeypatch.setattr(settings, "app_service_token_pepper", "short")
 
     with pytest.raises(RuntimeError):
         ensure_service_token()
@@ -207,7 +209,7 @@ def test_ensure_provisioner_service_token_accepts_strong_token():
 
 def test_ensure_service_token_rejects_identical_tokens(monkeypatch):
     shared = "shared-token-0123456789abcdef0123456789ab"
-    monkeypatch.setattr(settings, "tenant_service_token", shared)
+    monkeypatch.setattr(settings, "app_service_token_pepper", shared)
     monkeypatch.setattr(settings, "provisioner_service_token", shared)
 
     with pytest.raises(RuntimeError, match="must be different"):
@@ -218,7 +220,7 @@ def test_ensure_service_token_rejects_identical_tokens_after_strip(
     monkeypatch,
 ):
     shared = "shared-token-0123456789abcdef0123456789ab"
-    monkeypatch.setattr(settings, "tenant_service_token", f"  {shared}\n")
+    monkeypatch.setattr(settings, "app_service_token_pepper", f"  {shared}\n")
     monkeypatch.setattr(settings, "provisioner_service_token", shared)
 
     with pytest.raises(RuntimeError, match="must be different"):
@@ -226,7 +228,9 @@ def test_ensure_service_token_rejects_identical_tokens_after_strip(
 
 
 def test_ensure_service_token_rejects_control_plane_token(monkeypatch):
-    monkeypatch.setattr(settings, "tenant_service_token", CONTROL_PLANE_TOKEN)
+    monkeypatch.setattr(
+        settings, "app_service_token_pepper", CONTROL_PLANE_TOKEN
+    )
 
     with pytest.raises(RuntimeError, match="control-plane"):
         ensure_service_token()
@@ -255,7 +259,10 @@ def test_provision_application_returns_public_fields():
     assert response.created is True
     assert response.mqtt_topic == (f"application/{APP_ID}/device/+/event/up")
     env = client.containers.run_calls[0]["environment"]
-    assert env["TENANT_SERVICE_TOKEN"] == TENANT_TOKEN
+    assert env["APP_SERVICE_TOKEN"] == derive_app_service_token(
+        APP_ID, APP_PEPPER
+    )
+    assert env["APP_ID"] == APP_ID
     assert "SERVICE_TOKEN" not in env
     assert "db_password" not in response.DESCRIPTOR.fields_by_name
     assert client.closed is True

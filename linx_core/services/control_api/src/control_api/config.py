@@ -26,7 +26,7 @@ class ControleSettings(Settings):
     tenant_agent_grpc_timeout_seconds: float = 5.0
     tenant_agent_grpc_allow_insecure: bool = False
     tenant_agent_service_token: str = Field(default="", repr=False)
-    tenant_service_token: str = Field(default="", repr=False)
+    app_service_token_pepper: str = Field(default="", repr=False)
     chirpstack_host: str = "localhost:8080"
     chirpstack_api_token: str = Field(default="", repr=False)
     chirpstack_use_tls: bool = True
@@ -184,7 +184,7 @@ class ControleSettings(Settings):
             "SERVICE_TOKEN": self.service_token,
             "PROVISIONER_SERVICE_TOKEN": self.provisioner_service_token,
             "TENANT_AGENT_SERVICE_TOKEN": self.tenant_agent_service_token,
-            "TENANT_SERVICE_TOKEN": self.tenant_service_token,
+            "APP_SERVICE_TOKEN_PEPPER": self.app_service_token_pepper,
             "AGENT_REPORT_TOKEN": self.agent_report_token,
             "NOTIFICATIONS_SERVICE_TOKEN": self.notifications_service_token,
         }

@@ -95,7 +95,8 @@ class Settings(BaseSettings):
     db_lock_timeout_ms: int = 5000
     service_token: str = ""
     # Credencial da chamada gRPC do identity_api ao docker_provisioner,
-    # separada do `TENANT_SERVICE_TOKEN` injetado nos containers dos tenants.
+    # separada do `APP_SERVICE_TOKEN` derivado por aplicação e injetado nos
+    # containers dos tenants.
     provisioner_service_token: str = ""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
