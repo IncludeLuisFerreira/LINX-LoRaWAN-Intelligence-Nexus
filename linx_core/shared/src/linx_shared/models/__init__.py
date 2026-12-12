@@ -1,4 +1,6 @@
 from linx_shared.db.base_class import Base
+from linx_shared.models.api_credential import ApiCredential
+from linx_shared.models.api_request_log import ApiRequestLog
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.device import Device
@@ -18,4 +20,6 @@ __all__ = [
     "Device",
     "Job",
     "JobOutbox",
+    "ApiCredential",
+    "ApiRequestLog",
 ]
