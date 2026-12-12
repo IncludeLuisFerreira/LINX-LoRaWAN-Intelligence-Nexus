@@ -1,0 +1,32 @@
+name: Publish Postgres Backup Image
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - "scripts/backup.sh"
+      - "infra/backup/**"
+      - ".github/workflows/publish-postgres-backup-image.yml"
+      - ".github/workflows/publish-linx-core-image.yml"
+  pull_request:
+    paths:
+      - "scripts/backup.sh"
+      - "infra/backup/**"
+      - ".github/workflows/publish-postgres-backup-image.yml"
+      - ".github/workflows/publish-linx-core-image.yml"
+  workflow_dispatch:
+
+jobs:
+  publish:
+    uses: ./.github/workflows/publish-linx-core-image.yml
+    with:
+      service: postgres-backup
+      dockerfile: infra/backup/Dockerfile
+      repository: includeluisferreira/linx-postgres-backup
+      context: scripts
+      push: ${{ github.event_name != 'pull_request' }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
