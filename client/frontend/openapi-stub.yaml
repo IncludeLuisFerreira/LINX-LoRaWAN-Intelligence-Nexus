@@ -276,7 +276,9 @@ paths:
       operationId: getTelemetry
       description: >
         Retorna o histórico de telemetria da aplicação, filtrado opcionalmente
-        por `dev_eui`, com paginação cursor-based via `before`.
+        por `dev_eui`, com paginação cursor-based via `before`. Não aceita
+        `from`/`to`: o cliente pagina para trás até cobrir o período desejado e
+        filtra os itens localmente.
       parameters:
         - name: dev_eui
           in: query
@@ -308,6 +310,51 @@ paths:
           description: Parâmetros inválidos
         '503':
           description: Banco de dados indisponível
+
+  /devices:
+    get:
+      summary: Lista devices de uma aplicação
+      operationId: listDevices
+      description: >
+        Lista os devices de uma aplicação. `app_id` é obrigatório e o backend
+        valida o acesso ao tenant da aplicação antes de responder.
+      parameters:
+        - name: app_id
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: skip
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+      responses:
+        '200':
+          description: Página de devices
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DeviceResponse'
+        '403':
+          description: Sem acesso ao tenant da aplicação
+        '404':
+          description: Aplicação não encontrada
+        '422':
+          description: app_id ausente ou inválido
 
   /devices/{device_id}:
     parameters:

@@ -130,6 +130,11 @@ interface MockDevice {
 
 const mockDevices: MockDevice[] = [];
 
+// Histórico sintético estável: a base é fixada no carregamento do módulo para
+// que páginas sucessivas (`before`) não mudem de conteúdo entre requisições.
+const MOCK_TELEMETRY_EVENTS = 400;
+const MOCK_TELEMETRY_BASE = Date.now();
+
 interface MockRule {
   id: string;
   sensor_field: string;
@@ -627,6 +632,8 @@ export const handlers = [
   }),
 
   // --- TELEMETRY ---
+  // Histórico sintético de 400 eventos (1/min) com paginação real por `before`,
+  // para que a tela consiga varrer períodos sem repetir a mesma página.
   http.get('*/api/v1/telemetry', ({ request }) => {
     const params = new URL(request.url).searchParams;
     const devEui = params.get('dev_eui');
@@ -636,10 +643,9 @@ export const handlers = [
     const limit = Number.isFinite(requested)
       ? Math.min(Math.max(1, requested), 200)
       : 100;
-    const base = Date.now();
 
-    const items = Array.from({ length: limit }, (_, index) => ({
-      time: new Date(base - (limit - 1 - index) * 60000).toISOString(),
+    let items = Array.from({ length: MOCK_TELEMETRY_EVENTS }, (_, index) => ({
+      time: new Date(MOCK_TELEMETRY_BASE - index * 60000).toISOString(),
       dev_eui: devEui,
       payload: {
         temperature: 20 + (index % 8),
@@ -651,10 +657,23 @@ export const handlers = [
       event_type: 'up',
     }));
 
-    const last = items[items.length - 1];
+    const before = params.get('before');
+    if (before) {
+      // Cursor composto `{time}|{dev_eui}|{event_type}` ou timestamp ISO puro.
+      const cutoffMs = Date.parse(before.split('|')[0]);
+      if (Number.isNaN(cutoffMs)) {
+        return validationError('before must be a valid ISO 8601 date-time');
+      }
+      items = items.filter((item) => Date.parse(item.time) < cutoffMs);
+    }
+
+    const page = items.slice(0, limit);
+    const last = page[page.length - 1];
+    const hasMore = items.length > limit;
     return HttpResponse.json({
-      items,
-      next_cursor: last ? `${last.time}|${devEui}|up` : null,
+      items: page,
+      next_cursor:
+        hasMore && last ? `${last.time}|${devEui}|${last.event_type}` : null,
     });
   }),
 

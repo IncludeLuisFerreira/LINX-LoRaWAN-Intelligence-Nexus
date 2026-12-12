@@ -10,6 +10,7 @@ import {
 import { api } from './api';
 import {
   telemetryService,
+  fetchHistoryWindow,
   numericMetrics,
   buildSeries,
   mergeSeries,
@@ -76,10 +77,120 @@ describe('telemetryService', () => {
         dev_eui: 'aabbccddeeff0011',
         limit: 25,
         before: '2026-01-01T00:00:00Z',
-        from: undefined,
-        to: undefined,
       },
     });
+  });
+});
+
+describe('fetchHistoryWindow', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('returns the latest page when no period is selected', async () => {
+    mocked.get.mockResolvedValueOnce({
+      data: {
+        items: [item('2026-01-02T00:00:00Z', { t: 2 })],
+        next_cursor: 'cursor-1',
+      },
+    });
+
+    const window = await fetchHistoryWindow('aabbccddeeff0011');
+
+    expect(mocked.get).toHaveBeenCalledTimes(1);
+    expect(window.items).toHaveLength(1);
+    expect(window.truncated).toBe(true);
+  });
+
+  it('paginates backwards until the oldest item reaches the requested from', async () => {
+    mocked.get
+      .mockResolvedValueOnce({
+        data: {
+          items: [
+            item('2026-01-03T00:00:00Z', { t: 3 }),
+            item('2026-01-02T00:00:00Z', { t: 2 }),
+          ],
+          next_cursor: 'cursor-2',
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          items: [
+            item('2026-01-01T12:00:00Z', { t: 1 }),
+            item('2026-01-01T00:00:00Z', { t: 0 }),
+          ],
+          next_cursor: 'cursor-3',
+        },
+      });
+
+    const window = await fetchHistoryWindow('aabbccddeeff0011', {
+      from: '2026-01-01T00:00:00Z',
+      limit: 2,
+    });
+
+    expect(mocked.get).toHaveBeenCalledTimes(2);
+    expect(mocked.get).toHaveBeenLastCalledWith('/telemetry', {
+      params: {
+        dev_eui: 'aabbccddeeff0011',
+        limit: 2,
+        before: 'cursor-2',
+      },
+    });
+    expect(window.items).toHaveLength(4);
+    expect(window.truncated).toBe(false);
+  });
+
+  it('starts the scan at the end of the requested period', async () => {
+    mocked.get.mockResolvedValueOnce({
+      data: {
+        items: [item('2026-01-02T12:00:00Z', { t: 1 })],
+        next_cursor: null,
+      },
+    });
+
+    await fetchHistoryWindow('aabbccddeeff0011', {
+      to: '2026-01-02T23:59:59.999Z',
+    });
+
+    expect(mocked.get).toHaveBeenCalledWith('/telemetry', {
+      params: {
+        dev_eui: 'aabbccddeeff0011',
+        limit: 200,
+        before: '2026-01-03T00:00:00.000Z',
+      },
+    });
+  });
+
+  it('deduplicates repeated events and stops when the cursor is exhausted', async () => {
+    const repeated = item('2026-01-02T00:00:00Z', { t: 2 });
+    mocked.get.mockResolvedValueOnce({
+      data: {
+        items: [repeated, repeated],
+        next_cursor: null,
+      },
+    });
+
+    const window = await fetchHistoryWindow('aabbccddeeff0011', {
+      from: '2026-01-01T00:00:00Z',
+    });
+
+    expect(window.items).toHaveLength(1);
+    expect(window.truncated).toBe(false);
+  });
+
+  it('flags truncation when the page cap is reached first', async () => {
+    mocked.get.mockResolvedValue({
+      data: {
+        items: [item('2026-01-03T00:00:00Z', { t: 3 })],
+        next_cursor: 'cursor-next',
+      },
+    });
+
+    const window = await fetchHistoryWindow('aabbccddeeff0011', {
+      from: '2026-01-01T00:00:00Z',
+      maxPages: 2,
+    });
+
+    expect(mocked.get).toHaveBeenCalledTimes(2);
+    expect(window.truncated).toBe(true);
   });
 });
 
@@ -96,6 +207,30 @@ describe('filterItemsByRange', () => {
       '2026-01-01T11:30:00Z',
     );
     expect(filtered.map((i) => i.payload.t)).toEqual([2]);
+  });
+
+  it('keeps items outside the window when a bound is missing', () => {
+    const items = [
+      item('2026-01-01T10:00:00Z', { t: 1 }),
+      item('2026-01-01T12:00:00Z', { t: 3 }),
+    ];
+
+    expect(
+      filterItemsByRange(items, undefined, '2026-01-01T11:00:00Z'),
+    ).toHaveLength(1);
+    expect(
+      filterItemsByRange(items, '2026-01-01T11:00:00Z', undefined),
+    ).toHaveLength(1);
+    expect(filterItemsByRange(items)).toHaveLength(2);
+  });
+
+  it('drops items with an unparseable time', () => {
+    const items = [
+      item('not-a-date', { t: 1 }),
+      item('2026-01-01T12:00:00Z', { t: 3 }),
+    ];
+
+    expect(filterItemsByRange(items)).toHaveLength(1);
   });
 });
 

@@ -29,16 +29,6 @@ describe('deviceService', () => {
     });
   });
 
-  it('lists all devices with GET /devices', async () => {
-    mocked.get.mockResolvedValue({ data: [] });
-
-    await deviceService.listAll();
-
-    expect(mocked.get).toHaveBeenCalledWith('/devices', {
-      params: { skip: 0, limit: 100 },
-    });
-  });
-
   it('fetches every page when a device list exceeds one page', async () => {
     const page = (n: number) =>
       Array.from({ length: n }, (_, i) => ({ id: `d${i}` }));

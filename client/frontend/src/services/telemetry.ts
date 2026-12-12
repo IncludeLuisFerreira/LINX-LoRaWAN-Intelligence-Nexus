@@ -23,8 +23,6 @@ export interface TelemetryPoint {
 export interface HistoryQuery {
   limit?: number;
   before?: string;
-  from?: string;
-  to?: string;
 }
 
 export const DEFAULT_TELEMETRY_LIMIT = 100;
@@ -39,21 +37,107 @@ export const telemetryService = {
         dev_eui: devEui,
         limit: query.limit ?? DEFAULT_TELEMETRY_LIMIT,
         before: query.before,
-        from: query.from,
-        to: query.to,
       },
     });
     return response.data;
   },
-
-  /** Atalho explícito do critério da issue (#89). */
-  historyByDevEui: async (
-    devEui: string,
-    query: { from?: string; to?: string; limit?: number } = {},
-  ): Promise<TelemetryHistory> => {
-    return telemetryService.history(devEui, query);
-  },
 };
+
+/** Tamanho de página usado ao varrer o histórico (o backend aceita até 1000). */
+export const HISTORY_PAGE_LIMIT = 200;
+/** Teto de páginas por consulta: evita varrer o histórico inteiro sem limite. */
+export const MAX_HISTORY_PAGES = 20;
+
+export interface HistoryWindow {
+  items: TelemetryItem[];
+  /** `true` quando a janela pedida não foi coberta integralmente. */
+  truncated: boolean;
+}
+
+export interface HistoryWindowQuery {
+  from?: string;
+  to?: string;
+  limit?: number;
+  maxPages?: number;
+}
+
+/**
+ * Monta a janela de histórico de um device usando a paginação cursor-based do
+ * backend (`before`). O endpoint não aceita `from`/`to`, então a varredura
+ * desce no tempo até o item mais antigo alcançar o limite inferior pedido
+ * (`from`, ou `to` quando só o fim foi informado). O filtro de intervalo em si
+ * continua no cliente (`filterItemsByRange`).
+ */
+export async function fetchHistoryWindow(
+  devEui: string,
+  query: HistoryWindowQuery = {},
+): Promise<HistoryWindow> {
+  const limit = query.limit ?? HISTORY_PAGE_LIMIT;
+  const maxPages = query.maxPages ?? MAX_HISTORY_PAGES;
+  const fromMs = query.from ? Date.parse(query.from) : Number.NaN;
+  const toMs = query.to ? Date.parse(query.to) : Number.NaN;
+  const lowerBoundMs = Number.isNaN(fromMs) ? toMs : fromMs;
+
+  const items: TelemetryItem[] = [];
+  const seen = new Set<string>();
+  // Com um fim definido, começa a varredura nele (o cursor é exclusivo, então
+  // recua 1 ms para manter o dia final inclusivo) e evita baixar eventos mais
+  // recentes que o período pedido.
+  let before: string | undefined = Number.isNaN(toMs)
+    ? undefined
+    : new Date(toMs + 1).toISOString();
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const result = await telemetryService.history(devEui, { limit, before });
+    for (const item of result.items) {
+      const key = telemetryItemKey(item);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(item);
+    }
+
+    if (result.items.length === 0) {
+      return { items, truncated: false };
+    }
+
+    if (Number.isNaN(lowerBoundMs)) {
+      // Sem período selecionado, "histórico" significa os N eventos mais
+      // recentes; avisamos quando ainda existe passado não carregado.
+      return { items, truncated: result.next_cursor !== null };
+    }
+
+    const oldest = result.items[result.items.length - 1];
+    const oldestMs = Date.parse(oldest.time);
+    if (!Number.isNaN(oldestMs) && oldestMs <= lowerBoundMs) {
+      return { items, truncated: false };
+    }
+
+    if (!result.next_cursor) {
+      return { items, truncated: false };
+    }
+    if (page === maxPages - 1) {
+      return { items, truncated: true };
+    }
+    before = result.next_cursor;
+  }
+
+  return { items, truncated: true };
+}
+
+/** Chave estável do instante: epoch em ms quando parseável, senão o texto cru.
+ * Normaliza o mesmo momento escrito de formas diferentes (`...Z` vs `...+00:00`),
+ * que REST e WebSocket podem produzir, para que o dedupe não deixe duplicata passar. */
+function timeKey(time: string): string {
+  const ms = Date.parse(time);
+  return Number.isNaN(ms) ? time : String(ms);
+}
+
+/** Identidade canônica de um evento de telemetria. */
+export function telemetryItemKey(
+  item: Pick<TelemetryItem, 'dev_eui' | 'time' | 'event_type'>,
+): string {
+  return `${item.dev_eui}|${timeKey(item.time)}|${item.event_type}`;
+}
 
 /** Chaves numéricas presentes no payload dos itens, na ordem de aparição. */
 export function numericMetrics(items: TelemetryItem[]): string[] {
@@ -150,25 +234,13 @@ export function parseTelemetryMessage(raw: unknown): TelemetryItem | null {
   };
 }
 
-/** Chave estável do instante: epoch em ms quando parseável, senão o texto cru.
- * Normaliza o mesmo momento escrito de formas diferentes (`...Z` vs `...+00:00`),
- * que REST e WebSocket podem produzir, para que o dedupe não deixe duplicata passar. */
-function timeKey(time: string): string {
-  const ms = Date.parse(time);
-  return Number.isNaN(ms) ? time : String(ms);
-}
-
 /** Anexa um item deduplicando por (dev_eui, time, event_type), ordenado por time. */
 export function appendItem(
   items: TelemetryItem[],
   item: TelemetryItem,
 ): TelemetryItem[] {
-  const exists = items.some(
-    (current) =>
-      current.dev_eui === item.dev_eui &&
-      current.event_type === item.event_type &&
-      timeKey(current.time) === timeKey(item.time),
-  );
+  const key = telemetryItemKey(item);
+  const exists = items.some((current) => telemetryItemKey(current) === key);
   if (exists) return items;
   return [...items, item].sort(
     (a, b) => Date.parse(a.time) - Date.parse(b.time),
