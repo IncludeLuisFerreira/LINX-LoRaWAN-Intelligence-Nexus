@@ -62,6 +62,9 @@ class Settings(SharedSettings):
     webhook_http_timeout_seconds: float = 10.0
     webhook_worker_poll_seconds: float = 1.0
     webhook_worker_batch_size: int = 50
+    # Executor de retries (gap do slice H): payload pendente em Redis.
+    webhook_retry_poll_seconds: float = 1.0
+    webhook_retry_batch_size: int = 50
 
     # Stream/histórico (slice I). O token do edge revalida a identidade já
     # autenticada pelo integration-edge; o ticket efêmero permite que o

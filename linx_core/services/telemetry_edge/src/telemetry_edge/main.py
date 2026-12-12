@@ -28,6 +28,10 @@ from telemetry_edge.webhook_dispatch import (
     WebhookDispatcher,
     WebhookWorker,
 )
+from telemetry_edge.webhook_retry import (
+    RedisRetryQueue,
+    WebhookRetryExecutor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,16 +65,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         webhook_repository,
         timeout=settings.webhook_http_timeout_seconds,
     )
-    dispatcher = WebhookDispatcher(webhook_repository, delivery_service)
+    retry_queue = RedisRetryQueue(fanout.client)
+    dispatcher = WebhookDispatcher(
+        webhook_repository,
+        delivery_service,
+        retry_queue=retry_queue,
+    )
     webhook_worker = WebhookWorker(
         fanout,
         dispatcher,
         batch_size=settings.webhook_worker_batch_size,
         poll_interval=settings.webhook_worker_poll_seconds,
     )
+    retry_executor = WebhookRetryExecutor(
+        retry_queue,
+        webhook_repository,
+        delivery_service,
+        batch_size=settings.webhook_retry_batch_size,
+        poll_interval=settings.webhook_retry_poll_seconds,
+    )
     webhook_task = asyncio.create_task(
         webhook_worker.run(),
         name="telemetry-edge-webhooks",
+    )
+    retry_task = asyncio.create_task(
+        retry_executor.run(),
+        name="telemetry-edge-webhook-retries",
     )
 
     consumer = TelemetryConsumer(settings, handle)
@@ -79,6 +99,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.fanout = fanout
     app.state.consumer = consumer
     app.state.webhook_worker = webhook_worker
+    app.state.webhook_retry_executor = retry_executor
     consumer.start(asyncio.get_running_loop())
     logger.info(
         "telemetry-edge iniciado (fila %s)", settings.central_queue_name
@@ -88,7 +109,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         consumer.stop()
         webhook_task.cancel()
-        await asyncio.gather(webhook_task, return_exceptions=True)
+        retry_task.cancel()
+        await asyncio.gather(
+            webhook_task,
+            retry_task,
+            return_exceptions=True,
+        )
         await delivery_service.close()
         await webhook_repository.close()
         await fanout.close()

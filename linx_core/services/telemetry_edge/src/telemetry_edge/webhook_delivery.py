@@ -149,6 +149,30 @@ class WebhookDeliveryService:
     async def close(self) -> None:
         await self._client.aclose()
 
+    async def mark_dead(
+        self,
+        webhook_id: uuid.UUID,
+        event_id: uuid.UUID,
+        *,
+        now: datetime | None = None,
+    ) -> DeliveryRecord | None:
+        """Encerra uma entrega pendente como ``dead`` (ex.: endpoint removido).
+
+        Entregas já finalizadas (``success``/``dead``) são devolvidas intactas.
+        """
+        record = await self._repository.find(webhook_id, event_id)
+        if record is None or record.status in ("success", "dead"):
+            return record
+        record.status = "dead"
+        record.next_attempt_at = None
+        record.completed_at = now or self._now()
+        logger.warning(
+            "entrega marcada dead sem retry webhook_id=%s event_id=%s",
+            webhook_id,
+            event_id,
+        )
+        return await self._repository.save(record)
+
     async def deliver(
         self,
         endpoint: WebhookEndpoint,
