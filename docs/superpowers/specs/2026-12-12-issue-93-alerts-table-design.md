@@ -49,11 +49,14 @@ A tela #87 consome `GET /api/v1/alerts` e o endpoint não existia. Por decisão
 do humano, a entrega entra na mesma PR da #93.
 
 - Rota `routes/alerts.py`: `GET /api/v1/alerts?skip=&limit=&since=`, com
-  `limit` entre 1 e 200 (default 100) e ordenação
-  `triggered_at DESC, id DESC` (desempate estável para paginação).
+  `limit` entre 1 e 200 (default 100), `skip` até 10000, e ordenação
+  `triggered_at DESC, id DESC` (desempate estável para paginação). Com `since`
+  a ordem é `triggered_at ASC, id ASC`, para o `limit` cortar o lado mais NOVO
+  e o cliente alcançar o atraso paginando sem pular itens intermediários.
 - Escopo: token de serviço e admin global veem todos; usuário não-admin vê
   apenas alertas de tenants em que possui vínculo (`TenantUser`), com 403
-  quando não possui nenhum vínculo. Mesma semântica de `GET /api/v1/tenant`.
+  quando não possui nenhum vínculo. Diferente de `GET /api/v1/tenant`, que
+  devolve `200 []` no mesmo caso (aqui o 403 é requisito da #395).
 - `since` é inclusivo (`triggered_at >= since`) para o polling não perder
   eventos do mesmo timestamp; `since` sem timezone é rejeitado com 422.
 - Resposta: lista de `AlertResponse` (`id`, `rule_id`, `dev_eui`,

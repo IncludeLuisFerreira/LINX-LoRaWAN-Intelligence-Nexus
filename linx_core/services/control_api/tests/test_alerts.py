@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import jwt
+import pytest
 from fastapi.testclient import TestClient
 from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.models.application import Application
@@ -84,13 +85,14 @@ def _auth(
     jwt_private_key: str,
     user: User | None,
     *,
+    is_admin: bool = False,
     permissions: list[str] | None = None,
 ) -> dict[str, str]:
     now = datetime.now(timezone.utc)
     claims = {
         "sub": str(user.id) if user is not None else str(uuid4()),
         "type": "access",
-        "is_admin": False,
+        "is_admin": is_admin,
         "permissions": permissions or [],
         "iss": JWT_ISSUER,
         "aud": ACCESS_TOKEN_AUDIENCE,
@@ -121,7 +123,33 @@ def test_service_token_lists_all_alerts_desc(db_session: Session):
     assert payload[0]["rule_id"] == str(rule.id)
     assert payload[0]["dev_eui"] == "AABBCCDDEEFF0011"
     assert payload[0]["message"] == newer.message
-    assert payload[0]["triggered_at"].startswith("2026-12-10T12:05")
+    triggered = datetime.fromisoformat(payload[0]["triggered_at"])
+    assert triggered == newer.triggered_at
+    assert triggered.utcoffset() == timedelta(0)
+
+
+def test_global_admin_sees_alerts_of_all_tenants(
+    db_session: Session, jwt_private_key: str
+):
+    admin = _create_user(db_session)
+    tenant_a = _create_tenant(db_session, "Tenant A")
+    tenant_b = _create_tenant(db_session, "Tenant B")
+    rule_a = _create_rule(db_session, tenant_a, "App A")
+    rule_b = _create_rule(db_session, tenant_b, "App B")
+    alert_a = _create_alert(db_session, rule_a, minutes=1)
+    alert_b = _create_alert(db_session, rule_b, minutes=2)
+
+    # Admin global sem qualquer vínculo em tenant_user: vê todos os alertas.
+    response = client.get(
+        "/api/v1/alerts",
+        headers=_auth(jwt_private_key, admin, is_admin=True),
+    )
+
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()} == {
+        str(alert_a.id),
+        str(alert_b.id),
+    }
 
 
 def test_member_sees_only_own_tenant(
@@ -162,11 +190,48 @@ def test_user_without_membership_gets_403(
     assert response.json() == {"detail": "Tenant access denied"}
 
 
+def test_requires_authentication():
+    response = client.get("/api/v1/alerts")
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"skip": -1},
+        {"skip": 10001},
+        {"limit": 0},
+        {"limit": 201},
+    ],
+)
+def test_rejects_out_of_range_pagination(params: dict[str, int]):
+    response = client.get(
+        "/api/v1/alerts", params=params, headers=SERVICE_HEADERS
+    )
+
+    assert response.status_code == 422
+
+
+def test_accepts_limit_boundary(db_session: Session):
+    tenant = _create_tenant(db_session, "ACME")
+    _create_rule(db_session, tenant, "Fábrica")
+
+    response = client.get(
+        "/api/v1/alerts", params={"limit": 200}, headers=SERVICE_HEADERS
+    )
+
+    assert response.status_code == 200
+
+
 def test_pagination_uses_skip_and_limit(db_session: Session):
     tenant = _create_tenant(db_session, "ACME")
     rule = _create_rule(db_session, tenant, "Fábrica")
-    for minutes in range(5):
+    created = [
         _create_alert(db_session, rule, minutes=minutes)
+        for minutes in range(5)
+    ]
 
     first = client.get(
         "/api/v1/alerts?skip=0&limit=2", headers=SERVICE_HEADERS
@@ -179,9 +244,25 @@ def test_pagination_uses_skip_and_limit(db_session: Session):
     assert second.status_code == 200
     assert len(first.json()) == 2
     assert len(second.json()) == 2
-    assert {item["id"] for item in first.json()}.isdisjoint(
-        {item["id"] for item in second.json()}
-    )
+    first_ids = {item["id"] for item in first.json()}
+    second_ids = {item["id"] for item in second.json()}
+    assert first_ids.isdisjoint(second_ids)
+    # Sem ``since`` a ordem é DESC: as duas páginas cobrem os 4 mais novos
+    # (sem buracos nem duplicatas entre elas).
+    assert first_ids | second_ids == {str(a.id) for a in created[1:]}
+
+
+def test_ordering_tiebreak_by_id_desc(db_session: Session):
+    tenant = _create_tenant(db_session, "ACME")
+    rule = _create_rule(db_session, tenant, "Fábrica")
+    first = _create_alert(db_session, rule, minutes=0)
+    second = _create_alert(db_session, rule, minutes=0)
+
+    response = client.get("/api/v1/alerts", headers=SERVICE_HEADERS)
+
+    assert response.status_code == 200
+    expected = sorted([str(first.id), str(second.id)], reverse=True)
+    assert [item["id"] for item in response.json()] == expected
 
 
 def test_since_is_inclusive(db_session: Session):
@@ -198,6 +279,37 @@ def test_since_is_inclusive(db_session: Session):
 
     assert response.status_code == 200
     assert [item["id"] for item in response.json()] == [str(boundary.id)]
+
+
+def test_since_window_larger_than_limit_is_paginated_without_loss(
+    db_session: Session,
+):
+    tenant = _create_tenant(db_session, "ACME")
+    rule = _create_rule(db_session, tenant, "Fábrica")
+    created = [
+        _create_alert(db_session, rule, minutes=minutes)
+        for minutes in range(5)
+    ]
+    since = created[0].triggered_at.isoformat()
+
+    seen: list[str] = []
+    for skip in range(0, 5, 2):
+        response = client.get(
+            "/api/v1/alerts",
+            params={"since": since, "skip": skip, "limit": 2},
+            headers=SERVICE_HEADERS,
+        )
+        assert response.status_code == 200
+        page = response.json()
+        # Com `since`, a ordem é ASC (mais antigo primeiro) para o `limit`
+        # cortar o lado novo e o cliente alcançar o atraso sem pular itens.
+        page_minutes = [item["message"] for item in page]
+        seen.extend(item["id"] for item in page)
+        assert page_minutes == sorted(page_minutes)
+
+    # Nenhum alerta da janela fica de fora (inclusive com janela > limit).
+    assert set(seen) == {str(a.id) for a in created}
+    assert len(seen) == len(set(seen))  # sem duplicatas
 
 
 def test_since_without_timezone_is_rejected(db_session: Session):
