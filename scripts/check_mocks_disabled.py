@@ -2,8 +2,10 @@
 """Guarda de CI: impede VITE_ENABLE_MOCKS truthy em build de produção.
 
 Varre o repositório inteiro (não apenas o frontend) atrás de arquivos de
-ambiente, Dockerfile, docker-compose e nginx. Aceita ``=`` ou ``:``, ignora
-linhas comentadas e rejeita valores truthy (``true``/``1``/``yes``).
+ambiente, Dockerfile, docker-compose, nginx e YAML (inclui
+``.github/workflows``). Cobre ``--build-arg VITE_ENABLE_MOCKS=true`` em
+workflows, aceita ``=`` ou ``:``, ignora linhas comentadas e rejeita valores
+truthy (``true``/``1``/``yes``).
 """
 
 from __future__ import annotations
@@ -27,9 +29,13 @@ FILE_PATTERNS = (
     re.compile(r"^Dockerfile"),
     re.compile(r"^docker-compose.*\.ya?ml$"),
     re.compile(r"^nginx"),
+    # YAML cobre `.github/workflows/*.yml|*.yaml` (build-args e env) e
+    # docker-compose. O valor truthy pode vir seguido de outro argumento,
+    # como em `--build-arg VITE_ENABLE_MOCKS=true .`.
+    re.compile(r".*\.ya?ml$"),
 )
 TRUTHY = re.compile(
-    r"VITE_ENABLE_MOCKS\s*[:=]\s*[\"']?(true|1|yes)[\"']?\s*(?:#.*)?$",
+    r"VITE_ENABLE_MOCKS\s*[:=]\s*[\"']?(true|1|yes)[\"']?(?=$|[\s#])",
     re.IGNORECASE,
 )
 
