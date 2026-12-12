@@ -104,21 +104,30 @@ def client_ip(request: Request) -> str | None:
 
 def build_request_headers(
     request: Request,
-    credential: dict[str, Any],
+    credential: dict[str, Any] | None,
     request_id: str,
 ) -> dict[str, str]:
+    """Headers internos confiáveis do edge.
+
+    ``credential`` é ``None`` no fluxo de browser do SSE, onde a autenticação
+    é feita no ``telemetry_edge`` pelo ticket efêmero. Nesse caso o edge
+    **não** injeta ``X-Edge-Service-Token``/``X-Linx-App-Id``: esses headers
+    seriam uma identidade confiável sem que o edge tenha validado nada.
+    """
     headers = {
         name: value
         for name, value in request.headers.items()
         if name.lower() not in _DROP_REQUEST_HEADERS
     }
-    headers[EDGE_SERVICE_TOKEN_HEADER] = settings.edge_service_token
-    headers[CREDENTIAL_ID_HEADER] = str(credential["credential_id"])
-    headers[APP_ID_HEADER] = str(credential["application_id"])
     headers[REQUEST_ID_HEADER] = request_id
     ip = client_ip(request)
     if ip is not None:
         headers[CLIENT_IP_HEADER] = ip
+    if credential is None:
+        return headers
+    headers[EDGE_SERVICE_TOKEN_HEADER] = settings.edge_service_token
+    headers[CREDENTIAL_ID_HEADER] = str(credential["credential_id"])
+    headers[APP_ID_HEADER] = str(credential["application_id"])
     return headers
 
 
@@ -132,7 +141,7 @@ def _response_headers(upstream: httpx.Response) -> dict[str, str]:
 
 async def proxy(
     request: Request,
-    credential: dict[str, Any],
+    credential: dict[str, Any] | None,
     backend: str,
     *,
     streaming: bool = False,

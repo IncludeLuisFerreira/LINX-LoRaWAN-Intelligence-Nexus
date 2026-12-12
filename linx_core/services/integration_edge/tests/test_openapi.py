@@ -47,6 +47,18 @@ def test_external_contract_paths_present():
         assert path in paths, path
 
 
+def test_stream_documents_ticket_query_flow():
+    with TestClient(app) as client:
+        spec = client.get(OPENAPI_PATH).json()
+    operation = spec["paths"]["/api/v1/ext/v1/apps/{app_id}/stream"]["get"]
+    params = {p["name"]: p for p in operation.get("parameters", [])}
+    assert "ticket" in params
+    assert params["ticket"]["in"] == "query"
+    assert params["ticket"]["required"] is False
+    assert "ticket" in operation["description"].lower()
+    assert "authorization" in operation["description"].lower()
+
+
 def test_openapi_is_public():
     with TestClient(app) as client:
         response = client.get(OPENAPI_PATH)

@@ -133,6 +133,67 @@ def _make_endpoint(scope: str, backend: str, streaming: bool = False):
     return endpoint
 
 
+async def stream_endpoint(request: Request) -> Response:
+    """SSE por app: ticket efêmero (browser) ou API key (server-to-server).
+
+    O browser não envia ``Authorization``: apresenta só ``?ticket=``, que o
+    ``telemetry_edge`` valida (assinatura, expiração e escopo da app). Nesse
+    caminho o edge **não** autentica nem injeta identidade interna — apenas
+    repassa o stream. Com ``Authorization: Bearer`` o fluxo normal do edge
+    (auth, isolamento de app, escopo, rate limit e headers internos) é
+    preservado. A API key nunca é aceita na query string.
+    """
+    if request.query_params.get("ticket"):
+        request.state.request_id = str(uuid.uuid4())
+        return await proxy(
+            request,
+            None,
+            BACKEND_TELEMETRY,
+            streaming=True,
+            request_id=request.state.request_id,
+            client=get_request_client(request),
+        )
+    # Caminho server-to-server: mantém auth, isolamento, escopo e rate limit.
+    await authenticate_request(request)
+    return await dispatch(
+        request, scope="telemetry:read", backend=BACKEND_TELEMETRY, streaming=True
+    )
+
+
+STREAM_OPENAPI_EXTRA = {
+    "description": (
+        "Stream SSE da aplicação. Autentique com "
+        "`Authorization: Bearer linx_live_...` (server-to-server) ou obtenha "
+        "um ticket efêmero em `POST /apps/{app_id}/stream/tickets` e use "
+        "`?ticket=...` (browser). A API key nunca é aceita na query string."
+    ),
+    "parameters": [
+        {
+            "name": "ticket",
+            "in": "query",
+            "required": False,
+            "schema": {"type": "string"},
+            "description": (
+                "Ticket efêmero emitido por `POST /apps/{app_id}/stream/tickets`. "
+                "Alternativa ao header Authorization no browser."
+            ),
+        }
+    ],
+}
+
+
+def register_stream_routes(router: APIRouter) -> None:
+    """Rota SSE: autenticação condicional (ticket ou API key)."""
+    router.add_api_route(
+        "/apps/{app_id}/stream",
+        stream_endpoint,
+        methods=["GET"],
+        name="external_get_/apps/{app_id}/stream",
+        tags=["Telemetry"],
+        openapi_extra=STREAM_OPENAPI_EXTRA,
+    )
+
+
 def register_external_routes(router: APIRouter) -> None:
     """Rotas REST externas: proxy puro para os backends internos."""
     routes = [
@@ -195,15 +256,8 @@ def register_external_routes(router: APIRouter) -> None:
             "POST",
             "/apps/{app_id}/stream/tickets",
             "telemetry:read",
-            BACKEND_CONTROL,
-            False,
-        ),
-        (
-            "GET",
-            "/apps/{app_id}/stream",
-            "telemetry:read",
             BACKEND_TELEMETRY,
-            True,
+            False,
         ),
     ]
     for method, path, scope, backend, streaming in routes:
@@ -298,6 +352,11 @@ def create_app() -> FastAPI:
     )
     register_external_routes(external_router)
     application.include_router(external_router)
+
+    # SSE fora do router autenticado: a auth é condicional (ticket ou chave).
+    stream_router = APIRouter(prefix=API_PREFIX)
+    register_stream_routes(stream_router)
+    application.include_router(stream_router)
     return application
 
 
@@ -311,4 +370,6 @@ __all__ = [
     "dispatch",
     "redis_ready",
     "register_external_routes",
+    "register_stream_routes",
+    "stream_endpoint",
 ]
