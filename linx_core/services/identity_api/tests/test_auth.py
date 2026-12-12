@@ -1,5 +1,6 @@
 from collections.abc import Generator
 from datetime import datetime, timezone
+from http.cookies import Morsel, SimpleCookie
 from uuid import UUID, uuid4
 
 import jwt
@@ -20,6 +21,7 @@ from identity_api.security import (
     REFRESH_TOKEN_AUDIENCE,
     verify_password,
 )
+from tests._jwt_helpers import encode_alg_none
 from tests.auth import AUTH
 
 client = TestClient(app)
@@ -28,6 +30,7 @@ LOGIN_URL = "/api/v1/auth/login"
 TOKEN_URL = "/api/v1/auth/token"
 REFRESH_URL = "/api/v1/auth/refresh"
 LOGOUT_URL = "/api/v1/auth/logout"
+CSRF_HEADERS = {"X-Requested-With": "XMLHttpRequest"}
 INVALID = {"detail": "Invalid email or password"}
 INVALID_REFRESH = {"detail": "Invalid refresh token"}
 WEAK_HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
@@ -140,6 +143,13 @@ def _encode_refresh(
     return jwt.encode(claims, settings.jwt_private_key, algorithm="RS256")
 
 
+def _refresh_cookie(response) -> Morsel[str]:
+    """Devolve o cookie de refresh parseado, para assertar atributos."""
+    cookie: SimpleCookie = SimpleCookie()
+    cookie.load(response.headers["set-cookie"])
+    return cookie["refresh_token"]
+
+
 def _set_password_hash(connection, user_id, password_hash: str) -> None:
     connection.execute(
         text('UPDATE "user" SET password_hash = :hash WHERE id = :id'),
@@ -154,12 +164,13 @@ def _get_password_hash(connection, user_id) -> str:
     ).scalar_one()
 
 
-def _post_refresh(cookie: str | None):
+def _post_refresh(cookie: str | None, *, csrf_header: bool = True):
     """Chama o refresh com um cookie controlado, sem lixo no cookie jar."""
     client.cookies.clear()
     if cookie is not None:
         client.cookies.set("refresh_token", cookie)
-    return client.post(REFRESH_URL)
+    headers = {"X-Requested-With": "XMLHttpRequest"} if csrf_header else {}
+    return client.post(REFRESH_URL, headers=headers)
 
 
 def _assert_refresh_unauthorized(response) -> None:
@@ -198,12 +209,12 @@ def test_login_json_returns_access_and_sets_refresh_cookie():
     assert refresh["exp"] - refresh["iat"] == 604800
     assert UUID(refresh["jti"]).version == 4
 
-    set_cookie = response.headers["set-cookie"].lower()
-    assert "httponly" in set_cookie
-    assert "samesite=lax" in set_cookie
-    assert "path=/api/v1/auth" in set_cookie
-    assert "max-age=604800" in set_cookie
-    assert "secure" not in set_cookie
+    cookie = _refresh_cookie(response)
+    assert cookie["httponly"]
+    assert cookie["samesite"] == "lax"
+    assert cookie["path"] == "/api/v1/auth"
+    assert cookie["max-age"] == "604800"
+    assert not cookie["secure"]
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["pragma"] == "no-cache"
 
@@ -262,6 +273,7 @@ def test_token_form_rehashes_outdated_password_hash(db_connection):
 
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": user["email"], "password": "secret12345"},
     )
 
@@ -350,16 +362,49 @@ def test_login_json_rejects_password_over_128_chars():
     assert response.status_code == 422
 
 
-def test_refresh_cookie_is_secure_in_production(monkeypatch):
+def _login_cookie(monkeypatch, environment: str, site_url: str):
     from identity_api.config import settings as identity_settings
 
-    monkeypatch.setattr(identity_settings, "environment", "production")
+    monkeypatch.setattr(identity_settings, "environment", environment)
+    monkeypatch.setattr(identity_settings, "site_url", site_url)
     _create_user()
     response = client.post(
         LOGIN_URL,
         json={"email": "user@example.com", "password": "secret12345"},
     )
-    assert "secure" in response.headers["set-cookie"].lower()
+    assert response.status_code == 200
+    return _refresh_cookie(response)
+
+
+def test_refresh_cookie_is_secure_and_strict_in_production(monkeypatch):
+    cookie = _login_cookie(
+        monkeypatch, "production", "https://app.example.com"
+    )
+    assert cookie["secure"]
+    assert cookie["samesite"] == "strict"
+
+
+def test_refresh_cookie_secure_follows_site_url_not_environment(
+    monkeypatch,
+):
+    # `Secure` vem de `site_url` (http => inseguro), mesmo em produção.
+    cookie = _login_cookie(monkeypatch, "production", "http://app.example.com")
+    assert not cookie["secure"]
+    assert cookie["samesite"] == "strict"
+
+
+def test_refresh_cookie_is_lax_without_secure_in_development(monkeypatch):
+    cookie = _login_cookie(monkeypatch, "development", "http://localhost:4321")
+    assert cookie["samesite"] == "lax"
+    assert not cookie["secure"]
+
+
+def test_refresh_cookie_is_secure_but_lax_in_staging(monkeypatch):
+    cookie = _login_cookie(
+        monkeypatch, "staging", "https://staging.example.com"
+    )
+    assert cookie["secure"]
+    assert cookie["samesite"] == "lax"
 
 
 def test_refresh_jti_is_unique_across_logins():
@@ -382,6 +427,7 @@ def test_token_form_returns_same_contract():
     _create_user()
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "user@example.com", "password": "secret12345"},
     )
     assert response.status_code == 200
@@ -399,10 +445,32 @@ def test_token_form_returns_same_contract():
     )
 
 
+def test_token_form_without_csrf_header_returns_403():
+    _create_user()
+    response = client.post(
+        TOKEN_URL,
+        data={"username": "user@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Missing or invalid anti-CSRF header"}
+    assert "set-cookie" not in response.headers
+
+
+def test_token_form_accepts_case_insensitive_csrf_header():
+    _create_user()
+    response = client.post(
+        TOKEN_URL,
+        headers={"x-requested-with": "XMLHttpRequest"},
+        data={"username": "user@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 200
+
+
 def test_token_form_wrong_password_returns_401():
     _create_user()
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "user@example.com", "password": "wrong"},
     )
     assert response.status_code == 401
@@ -414,6 +482,7 @@ def test_token_form_wrong_password_returns_401():
 def test_token_form_unknown_email_returns_401():
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "nobody@example.com", "password": "secret12345"},
     )
     assert response.status_code == 401
@@ -424,6 +493,7 @@ def test_token_form_inactive_user_returns_401():
     _create_user(active=False)
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "user@example.com", "password": "secret12345"},
     )
     assert response.status_code == 401
@@ -434,12 +504,14 @@ def test_token_form_preserves_password_whitespace():
     _create_user(email="spaces@example.com", password=" secret12345 ")
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "spaces@example.com", "password": " secret12345 "},
     )
     assert response.status_code == 200
 
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "spaces@example.com", "password": "secret12345"},
     )
     assert response.status_code == 401
@@ -448,6 +520,7 @@ def test_token_form_preserves_password_whitespace():
 def test_token_form_empty_password_returns_422():
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "user@example.com", "password": ""},
     )
     assert response.status_code == 422
@@ -457,6 +530,7 @@ def test_token_form_password_over_128_returns_401():
     _create_user()
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "user@example.com", "password": "x" * 129},
     )
     assert response.status_code == 401
@@ -464,13 +538,14 @@ def test_token_form_password_over_128_returns_401():
 
 
 def test_token_form_missing_fields_returns_422():
-    response = client.post(TOKEN_URL, data={})
+    response = client.post(TOKEN_URL, headers=CSRF_HEADERS, data={})
     assert response.status_code == 422
 
 
 def test_token_form_malformed_email_returns_401():
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "not-an-email", "password": "secret12345"},
     )
     assert response.status_code == 401
@@ -481,6 +556,7 @@ def test_token_form_is_case_insensitive():
     _create_user()
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "  USER@EXAMPLE.COM ", "password": "secret12345"},
     )
     assert response.status_code == 200
@@ -515,6 +591,45 @@ def test_refresh_without_cookie_returns_401():
 
 def test_refresh_with_invalid_token_returns_401():
     _assert_refresh_unauthorized(_post_refresh("not-a-jwt"))
+
+
+def test_refresh_without_csrf_header_returns_403():
+    _create_user()
+    refresh_token, _ = _login()
+
+    response = _post_refresh(refresh_token, csrf_header=False)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Missing or invalid anti-CSRF header"}
+    assert "set-cookie" not in response.headers
+
+
+def test_refresh_with_wrong_csrf_header_returns_403():
+    _create_user()
+    refresh_token, _ = _login()
+    client.cookies.clear()
+    client.cookies.set("refresh_token", refresh_token)
+
+    response = client.post(REFRESH_URL, headers={"X-Requested-With": "fetch"})
+
+    assert response.status_code == 403
+
+
+def test_refresh_accepts_case_insensitive_csrf_header():
+    _create_user()
+    refresh_token, _ = _login()
+    client.cookies.clear()
+    client.cookies.set("refresh_token", refresh_token)
+
+    response = client.post(
+        REFRESH_URL, headers={"x-requested-with": "XMLHttpRequest"}
+    )
+
+    assert response.status_code == 200
+
+
+def test_refresh_with_alg_none_token_returns_401():
+    _assert_refresh_unauthorized(_post_refresh(encode_alg_none()))
 
 
 def test_refresh_with_access_token_returns_401():
@@ -645,12 +760,14 @@ def test_login_and_token_share_the_same_limit(rate_limiter_enabled):
     for _ in range(5):
         response = client.post(
             TOKEN_URL,
+            headers=CSRF_HEADERS,
             data={"username": "user@example.com", "password": "wrong"},
         )
         assert response.status_code == 401
 
     response = client.post(
         TOKEN_URL,
+        headers=CSRF_HEADERS,
         data={"username": "user@example.com", "password": "wrong"},
     )
 
@@ -672,8 +789,8 @@ def test_logout_clears_refresh_cookie():
 
     assert response.status_code == 204
     assert response.content == b""
-    set_cookie = response.headers["set-cookie"].lower()
-    assert set_cookie.startswith("refresh_token=")
-    assert "path=/api/v1/auth" in set_cookie
-    assert "max-age=0" in set_cookie or "expires=" in set_cookie
+    cookie = _refresh_cookie(response)
+    assert cookie.value == ""
+    assert cookie["path"] == "/api/v1/auth"
+    assert cookie["max-age"] == "0" or cookie["expires"]
     assert "refresh_token" not in client.cookies

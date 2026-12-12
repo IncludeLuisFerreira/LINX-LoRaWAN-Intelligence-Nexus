@@ -427,6 +427,21 @@ describe('api 401 refresh', () => {
     unauthorized.mockReset();
   });
 
+  it('sends the anti-CSRF header on the refresh request', async () => {
+    let refreshHeaders: Record<string, unknown> | undefined;
+    installAdapter(async (config) => {
+      if (config.url === '/auth/refresh') {
+        refreshHeaders = config.headers as Record<string, unknown>;
+        return responseWith(config, 200, { access_token: 'fresh-token' });
+      }
+      throw requestError(config, 404);
+    });
+
+    await refreshAccessToken();
+
+    expect(refreshHeaders?.['X-Requested-With']).toBe('XMLHttpRequest');
+  });
+
   it('refreshes once and retries all concurrent requests', async () => {
     const refreshCalls = vi.fn();
     installAdapter(async (config) => {

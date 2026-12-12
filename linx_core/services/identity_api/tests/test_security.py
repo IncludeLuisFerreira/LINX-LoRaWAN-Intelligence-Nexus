@@ -20,12 +20,14 @@ from identity_api.security import (
     create_access_token,
     create_refresh_token,
     create_ws_ticket,
+    decode_access_token,
     decode_refresh_token,
     ensure_service_token_configured,
     hash_password,
     verify_password,
     verify_service_token,
 )
+from tests._jwt_helpers import encode_alg_none
 
 
 def _now() -> int:
@@ -299,6 +301,21 @@ def test_decode_refresh_token_rejects_hs256_token():
 
 def test_decode_refresh_token_rejects_non_uuid_subject():
     token = _encode_refresh("not-a-uuid")
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
+
+
+def test_decode_access_token_rejects_alg_none():
+    token = encode_alg_none(
+        token_type="access", audience=ACCESS_TOKEN_AUDIENCE
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        decode_access_token(token)
+    assert exc_info.value.status_code == 401
+
+
+def test_decode_refresh_token_rejects_alg_none():
+    token = encode_alg_none()
     with pytest.raises(ValueError):
         decode_refresh_token(token)
 

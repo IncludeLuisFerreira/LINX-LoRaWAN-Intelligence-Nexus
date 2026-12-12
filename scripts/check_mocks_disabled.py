@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Guarda de CI: impede VITE_ENABLE_MOCKS truthy em build de produção.
+
+Varre o repositório inteiro (não apenas o frontend) atrás de arquivos de
+ambiente, Dockerfile, docker-compose e nginx. Aceita ``=`` ou ``:``, ignora
+linhas comentadas e rejeita valores truthy (``true``/``1``/``yes``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "dist",
+    "build",
+    "coverage",
+    "__pycache__",
+}
+FILE_PATTERNS = (
+    re.compile(r"^\.env"),
+    re.compile(r"^Dockerfile"),
+    re.compile(r"^docker-compose.*\.ya?ml$"),
+    re.compile(r"^nginx"),
+)
+TRUTHY = re.compile(
+    r"VITE_ENABLE_MOCKS\s*[:=]\s*[\"']?(true|1|yes)[\"']?\s*(?:#.*)?$",
+    re.IGNORECASE,
+)
+
+
+def is_candidate(path: Path) -> bool:
+    name = path.name
+    return any(pattern.search(name) for pattern in FILE_PATTERNS)
+
+
+def scan(root: Path) -> list[str]:
+    findings: list[str] = []
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or not is_candidate(path):
+            continue
+        if any(part in SKIP_DIRS for part in path.relative_to(root).parts):
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for number, line in enumerate(lines, start=1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if TRUTHY.search(stripped):
+                findings.append(f"{path.relative_to(root)}:{number}: {stripped}")
+    return findings
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    args = parser.parse_args()
+
+    findings = scan(args.root.resolve())
+    if findings:
+        print("\n".join(findings), file=sys.stderr)
+        print(
+            "VITE_ENABLE_MOCKS=true não pode ser habilitado em build de " "produção.",
+            file=sys.stderr,
+        )
+        return 1
+    print("OK: nenhum VITE_ENABLE_MOCKS truthy nos arquivos de deploy.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

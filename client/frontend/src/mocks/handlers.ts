@@ -268,14 +268,23 @@ export const handlers = [
       },
       {
         headers: {
+          // Mock roda em http://localhost: sem `Secure` (o browser
+          // descartaria o cookie). SameSite=Strict espelha o backend em prod.
           'Set-Cookie':
-            'refresh_token=mock-refresh-token; HttpOnly; Path=/; SameSite=Lax',
+            'refresh_token=mock-refresh-token; HttpOnly; Path=/api/v1/auth; SameSite=Strict',
         },
       },
     );
   }),
 
-  http.post('*/api/v1/auth/refresh', () => {
+  http.post('*/api/v1/auth/refresh', ({ request }) => {
+    // Espelha o anti-CSRF do backend (#297): sem o header customizado, 403.
+    if (request.headers.get('X-Requested-With') !== 'XMLHttpRequest') {
+      return HttpResponse.json(
+        { detail: 'Missing or invalid anti-CSRF header' },
+        { status: 403 },
+      );
+    }
     return HttpResponse.json(
       {
         access_token: mockAccessToken(),
@@ -285,7 +294,7 @@ export const handlers = [
       {
         headers: {
           'Set-Cookie':
-            'refresh_token=mock-refresh-token; HttpOnly; Path=/api/v1/auth; SameSite=Lax',
+            'refresh_token=mock-refresh-token; HttpOnly; Path=/api/v1/auth; SameSite=Strict',
         },
       },
     );
@@ -296,7 +305,7 @@ export const handlers = [
       status: 204,
       headers: {
         'Set-Cookie':
-          'refresh_token=; HttpOnly; Path=/api/v1/auth; Max-Age=0; SameSite=Lax',
+          'refresh_token=; HttpOnly; Path=/api/v1/auth; Max-Age=0; SameSite=Strict',
       },
     });
   }),

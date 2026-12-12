@@ -5,6 +5,7 @@ from fastapi import (
     APIRouter,
     Cookie,
     Depends,
+    Header,
     HTTPException,
     Request,
     Response,
@@ -49,7 +50,22 @@ REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 INVALID_CREDENTIALS = "Invalid email or password"
 INVALID_REFRESH_TOKEN = "Invalid refresh token"
+CSRF_HEADER = "X-Requested-With"
+CSRF_HEADER_VALUE = "XMLHttpRequest"
+CSRF_REJECTED = "Missing or invalid anti-CSRF header"
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
+# O header é opcional na assinatura para responder 403 (e não 422) quando
+# ausente; no contrato OpenAPI ele é documentado como obrigatório.
+CSRF_OPENAPI_PARAMETER = {
+    "name": CSRF_HEADER,
+    "in": "header",
+    "required": True,
+    "description": (
+        "Header anti-CSRF obrigatório; deve ser igual a "
+        f"`{CSRF_HEADER_VALUE}`."
+    ),
+    "schema": {"type": "string"},
+}
 
 
 @limiter.shared_limit(identity_settings.rate_limit_login, scope="auth_login")
@@ -150,18 +166,39 @@ def _token_response(
     )
 
 
+def _require_csrf_header(value: str | None) -> None:
+    """Exige o header anti-CSRF customizado em rotas que usam cookie.
+
+    Formulários HTML cross-site não conseguem definir headers customizados,
+    então a presença do header prova que a requisição partiu de JS da mesma
+    origem (ou de um cliente que escolheu cooperar).
+    """
+    if value != CSRF_HEADER_VALUE:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=CSRF_REJECTED,
+        )
+
+
 def _issue_session(
     user: User, response: Response, db: Session
 ) -> TokenResponse:
     """Emite access token e define o refresh token em cookie httpOnly."""
     token_response = _token_response(user, response, db)
+    is_production = (
+        identity_settings.environment.strip().lower() == "production"
+    )
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
         value=create_refresh_token(user),
         max_age=int(REFRESH_TOKEN_TTL.total_seconds()),
         httponly=True,
-        secure=identity_settings.environment.strip().lower() == "production",
-        samesite="lax",
+        # `Secure` vem da origem canônica (`site_url` https), não do nome do
+        # ambiente: em dev/test o frontend usa http e o browser descartaria o
+        # cookie. SameSite=Strict só em produção; em dev/test a API (:8000) e
+        # o Vite (:5173) são origens distintas.
+        secure=identity_settings.cookie_secure,
+        samesite="strict" if is_production else "lax",
         path=REFRESH_COOKIE_PATH,
     )
     logger.info("auth.login_succeeded user_id=%s", user.id)
@@ -201,15 +238,21 @@ def login(
     response_model=TokenResponse,
     responses={
         401: {"description": "Invalid credentials"},
+        403: {"description": "Missing or invalid anti-CSRF header"},
         429: {"description": "Too many login attempts"},
     },
     dependencies=[Depends(login_rate_limit)],
+    openapi_extra={"parameters": [CSRF_OPENAPI_PARAMETER]},
 )
 def token(
     response: Response,
+    x_requested_with: Annotated[
+        str | None, Header(alias=CSRF_HEADER, include_in_schema=False)
+    ] = None,
     form: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
 ) -> TokenResponse:
+    _require_csrf_header(x_requested_with)
     user = _authenticate(form.username, form.password, db)
     return _issue_session(user, response, db)
 
@@ -217,13 +260,22 @@ def token(
 @router.post(
     "/refresh",
     response_model=TokenResponse,
-    responses={401: {"description": "Invalid refresh token"}},
+    responses={
+        401: {"description": "Invalid refresh token"},
+        403: {"description": "Missing or invalid anti-CSRF header"},
+    },
+    openapi_extra={"parameters": [CSRF_OPENAPI_PARAMETER]},
 )
 def refresh(
     response: Response,
+    x_requested_with: Annotated[
+        str | None, Header(alias=CSRF_HEADER, include_in_schema=False)
+    ] = None,
     refresh_token: Annotated[str | None, Cookie()] = None,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
+    _require_csrf_header(x_requested_with)
+
     if not refresh_token:
         _refresh_unauthorized()
 
