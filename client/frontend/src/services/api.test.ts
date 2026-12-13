@@ -4,6 +4,7 @@ import {
   type InternalAxiosRequestConfig,
 } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestError, responseWith } from '../test/axiosHelpers';
 import {
   api,
   API_RETRY_BASE_DELAY_MS,
@@ -13,6 +14,7 @@ import {
   configureApiRetry,
   getAccessToken,
   getAccessTokenSnapshot,
+  getBackendOnlineSnapshot,
   getErrorMessage,
   getRefreshCooldownUntil,
   isPublicAuthPath,
@@ -21,8 +23,10 @@ import {
   retryAfterMs,
   RETRYABLE_STATUS_CODES,
   setAccessToken,
+  setBackendOnline,
   setUnauthorizedHandler,
   subscribeAccessToken,
+  subscribeBackendOnline,
 } from './api';
 
 // O token e o cooldown anti-storm vivem no módulo api.ts; sem este reset
@@ -31,6 +35,7 @@ import {
 // demais (ex.: testes de cooldown dependiam de `clearAccessToken` antes).
 afterEach(() => {
   setAccessToken(null);
+  setBackendOnline(true);
 });
 
 function axiosErrorWithData(
@@ -109,32 +114,187 @@ describe('api auth configuration', () => {
   });
 });
 
-function responseWith(
-  config: InternalAxiosRequestConfig,
-  status: number,
-  data: unknown = {},
-): AxiosResponse {
-  return {
-    data,
-    status,
-    statusText: String(status),
-    headers: {},
-    config,
-  };
-}
+describe('api connectivity interceptor', () => {
+  beforeEach(() => {
+    // Sem retry: o erro chega direto ao interceptor e o estado é observável.
+    configureApiRetry({ maxRetries: 0 });
+    setBackendOnline(true);
+  });
 
-function requestError(
-  config: InternalAxiosRequestConfig,
-  status?: number,
-): AxiosError {
-  return new AxiosError(
-    status ? `Request failed with status code ${status}` : 'Network Error',
-    status ? 'ERR_BAD_RESPONSE' : 'ERR_NETWORK',
-    config,
-    undefined,
-    status ? responseWith(config, status) : undefined,
-  );
-}
+  it('marks the backend offline on 5xx', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 503);
+    });
+
+    await expect(api.get('/offline-503', { adapter })).rejects.toMatchObject({
+      response: { status: 503 },
+    });
+
+    expect(getBackendOnlineSnapshot()).toBe(false);
+  });
+
+  it('marks the backend offline on a network error without response', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config);
+    });
+
+    await expect(
+      api.get('/offline-network', { adapter }),
+    ).rejects.toMatchObject({ code: 'ERR_NETWORK' });
+
+    expect(getBackendOnlineSnapshot()).toBe(false);
+  });
+
+  it('marks the backend offline on a timeout', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError('timeout', 'ECONNABORTED', config);
+    });
+
+    await expect(
+      api.get('/offline-timeout', { adapter }),
+    ).rejects.toMatchObject({ code: 'ECONNABORTED' });
+
+    expect(getBackendOnlineSnapshot()).toBe(false);
+  });
+
+  it('marks the backend online on a successful response', async () => {
+    setBackendOnline(false);
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) =>
+      responseWith(config, 200, { ok: true }),
+    );
+
+    const response = await api.get('/online', { adapter });
+
+    expect(response.data).toEqual({ ok: true });
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('recovers to online after a successful request following a failure', async () => {
+    const failing = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 500);
+    });
+    const recovering = vi.fn(async (config: InternalAxiosRequestConfig) =>
+      responseWith(config, 200, { ok: true }),
+    );
+
+    await expect(api.get('/fails', { adapter: failing })).rejects.toMatchObject(
+      {
+        response: { status: 500 },
+      },
+    );
+    expect(getBackendOnlineSnapshot()).toBe(false);
+
+    await api.get('/recovers', { adapter: recovering });
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('does not mark offline on 4xx responses', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 404);
+    });
+
+    await expect(api.get('/not-found', { adapter })).rejects.toMatchObject({
+      response: { status: 404 },
+    });
+
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('restores online on a 4xx response after a previous failure', async () => {
+    // Blip de rede marca offline; a próxima chamada volta 422 de validação.
+    // Como o backend respondeu, ele está acessível e o badge deve sumir.
+    setBackendOnline(false);
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 422);
+    });
+
+    await expect(api.get('/invalid', { adapter })).rejects.toMatchObject({
+      response: { status: 422 },
+    });
+
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('does not flash offline for a 5xx that succeeds on retry', async () => {
+    configureApiRetry({ maxRetries: 1, baseDelayMs: 0, jitterRatio: 0 });
+    const listener = vi.fn();
+    const unsubscribe = subscribeBackendOnline(listener);
+
+    let calls = 0;
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      calls += 1;
+      if (calls === 1) throw requestError(config, 503);
+      return responseWith(config, 200, { ok: true });
+    });
+
+    await expect(api.get('/flaky', { adapter })).resolves.toMatchObject({
+      data: { ok: true },
+    });
+
+    unsubscribe();
+    expect(listener).not.toHaveBeenCalled();
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('does not mark offline when the client cancels the request', async () => {
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw new AxiosError(
+        'canceled',
+        'ERR_CANCELED',
+        config,
+        undefined,
+        undefined,
+      );
+    });
+
+    await expect(api.get('/canceled', { adapter })).rejects.toMatchObject({
+      code: 'ERR_CANCELED',
+    });
+
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('keeps in-flight requests intact when another request fails', async () => {
+    let resolveSlow!: (value: AxiosResponse) => void;
+    let slowConfig!: InternalAxiosRequestConfig;
+    const slow = new Promise<AxiosResponse>((resolve) => {
+      resolveSlow = resolve;
+    });
+    const slowAdapter = vi.fn((config: InternalAxiosRequestConfig) => {
+      slowConfig = config;
+      return slow;
+    });
+
+    const slowRequest = api.get('/slow', { adapter: slowAdapter });
+
+    const failingAdapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 502);
+    });
+    await expect(
+      api.get('/fails', { adapter: failingAdapter }),
+    ).rejects.toMatchObject({ response: { status: 502 } });
+    expect(getBackendOnlineSnapshot()).toBe(false);
+
+    // A falha de uma requisição não cancela nem altera a outra em voo.
+    resolveSlow(responseWith(slowConfig, 200, { ok: true }));
+    await expect(slowRequest).resolves.toMatchObject({ data: { ok: true } });
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('notifies subscribers only on connectivity transitions', () => {
+    setBackendOnline(true);
+    const listener = vi.fn();
+    const unsubscribe = subscribeBackendOnline(listener);
+
+    setBackendOnline(false);
+    setBackendOnline(false);
+    setBackendOnline(true);
+    unsubscribe();
+    setBackendOnline(false);
+
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('api retry policy', () => {
   afterEach(() => {
@@ -950,6 +1110,9 @@ describe('refresh session generation', () => {
     await rejection;
 
     expect(getAccessToken()).toBeNull();
+    // Backend pendurado no refresh: o timeout precisa sinalizar offline, pois
+    // o abort gerado em seguida vira ERR_CANCELED e não marcaria nada.
+    expect(getBackendOnlineSnapshot()).toBe(false);
 
     const token = await refreshAccessToken();
     expect(token).toBe('fresh-after-timeout');

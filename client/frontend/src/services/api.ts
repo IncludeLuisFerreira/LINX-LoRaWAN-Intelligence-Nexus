@@ -36,6 +36,49 @@ export function getAccessTokenSnapshot(): string | null {
 }
 
 /**
+ * Conectividade observada pelo interceptor de resposta. Vive no módulo (fora
+ * do React) para ser a fonte única de verdade entre o axios e o header; o
+ * React assina via `useSyncExternalStore`.
+ */
+let backendOnline = true;
+const backendOnlineListeners = new Set<() => void>();
+
+function notifyBackendOnlineChange(): void {
+  for (const listener of [...backendOnlineListeners]) {
+    try {
+      listener();
+    } catch {
+      // Erros de listener são isolados; o estado do módulo já foi atualizado.
+    }
+  }
+}
+
+/**
+ * Atualiza a conectividade e notifica o header apenas em transições.
+ *
+ * @internal Mutação de estado de módulo; a aplicação só lê via
+ * `useBackendOnline`. Exportada para testes e para o interceptor abaixo.
+ */
+export function setBackendOnline(next: boolean): void {
+  if (backendOnline === next) return;
+  backendOnline = next;
+  notifyBackendOnlineChange();
+}
+
+/** Assina mudanças de conectividade. Retorna a função de cleanup. */
+export function subscribeBackendOnline(listener: () => void): () => void {
+  backendOnlineListeners.add(listener);
+  return () => {
+    backendOnlineListeners.delete(listener);
+  };
+}
+
+/** Snapshot atual de conectividade para `useSyncExternalStore`. */
+export function getBackendOnlineSnapshot(): boolean {
+  return backendOnline;
+}
+
+/**
  * Geração da sessão. Incrementada em qualquer login/logout/expiração; um
  * refresh em voo só aplica o token se a geração capturada no início ainda for
  * a atual. Impede que um refresh lento "ressuscite" uma sessão já encerrada
@@ -91,6 +134,25 @@ function isAbortError(error: unknown): boolean {
     candidate.name === 'CanceledError' ||
     candidate.name === 'AbortError'
   );
+}
+
+/**
+ * Reflete no estado global de conectividade o resultado do interceptor.
+ *
+ * Receber qualquer resposta HTTP prova que o backend está acessível; só um
+ * status 5xx (ou a ausência de resposta: rede/timeout) indica degradação. Um
+ * 4xx, portanto, também restaura `online` — do contrário o badge ficaria preso
+ * em "Offline" após uma recuperação em que a primeira chamada foi rejeitada por
+ * validação/autorização. Cancelamento do cliente não é indisponibilidade.
+ * Requisições em voo seguem seu fluxo normal — aqui só lemos o erro.
+ */
+function updateBackendConnectivityFromError(error: AxiosError): void {
+  if (isAbortError(error)) return;
+  if (error.response) {
+    setBackendOnline(error.response.status < 500);
+    return;
+  }
+  setBackendOnline(false);
 }
 
 /**
@@ -340,6 +402,10 @@ export function refreshAccessToken(): Promise<string> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
+      // Backend pendurado: o refresh não respondeu dentro do timeout. Sinaliza
+      // offline antes do abort, pois o `ERR_CANCELED` resultante é ignorado
+      // pelo interceptor (cancelamento não é tratado como indisponibilidade).
+      setBackendOnline(false);
       controller.abort();
       reject(new Error('refresh expirou'));
     }, REFRESH_TIMEOUT_MS);
@@ -393,9 +459,16 @@ api.interceptors.request.use((config) => {
 // A ordem importa: 401 é tratado antes; o retry fica no final da cadeia para
 // não reprocessar o refresh nem conflitar com `_retry`.
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // Qualquer resposta bem-sucedida prova que o backend está acessível.
+    setBackendOnline(true);
+    return response;
+  },
   async (error: AxiosError) => {
     if (error.response?.status === 401) {
+      // 401 é uma resposta: o backend está acessível mesmo antes do refresh.
+      updateBackendConnectivityFromError(error);
+
       const config = error.config as RetryableRequestConfig | undefined;
 
       if (!config) {
@@ -470,10 +543,14 @@ api.interceptors.response.use(
       }
     }
 
+    // Só decide a conectividade depois de saber se haverá retry: um 5xx
+    // transitório pode se recuperar no backoff (1s/2s/4s) e não deve piscar o
+    // badge. O sucesso do retry restaura `online` pelo handler acima.
     if (isRetryableError(error)) {
       return retryWithBackoff(error);
     }
 
+    updateBackendConnectivityFromError(error);
     return Promise.reject(error);
   },
 );
