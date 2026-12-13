@@ -7,6 +7,7 @@ from linx_shared.models.device import Device
 from linx_shared.models.job import Job
 from linx_shared.models.job_outbox import JobOutbox
 from linx_shared.models.network_connection import NetworkConnection
+from linx_shared.models.telemetry_field import TelemetryField
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
@@ -24,6 +25,7 @@ __all__ = [
     "Job",
     "JobOutbox",
     "NetworkConnection",
+    "TelemetryField",
     "ApiCredential",
     "ApiRequestLog",
     "WebhookEndpoint",
