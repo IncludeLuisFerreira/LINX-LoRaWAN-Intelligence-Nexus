@@ -89,8 +89,11 @@ def test_device_dev_eui_is_unique_and_indexed():
 
 
 def test_device_application_foreign_key():
-    fk = list(Device.__table__.foreign_keys)[0]
-    assert fk.target_fullname == "application.id"
+    fk = next(
+        fk
+        for fk in Device.__table__.foreign_keys
+        if fk.target_fullname == "application.id"
+    )
     assert fk.ondelete == "CASCADE"
 
 
