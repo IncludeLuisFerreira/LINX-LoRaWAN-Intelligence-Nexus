@@ -16,6 +16,12 @@ from linx_shared.jobs.constants import (
     PROVISIONING_QUEUE,
     PROVISIONING_REQUESTED,
 )
+from linx_shared.messaging.events import (
+    CANONICAL_EXCHANGE,
+    CANONICAL_EXCHANGE_TYPE,
+    canonical_queue,
+    canonical_routing_key,
+)
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,36 @@ def job_type_topology(
 JOB_TYPE_TOPOLOGIES: tuple[JobTypeTopology, ...] = (
     job_type_topology(JOB_TYPE_PROVISION_APPLICATION),
 )
+
+
+@dataclass(frozen=True)
+class CanonicalTopology:
+    """Exchange, routing key e fila canônicos de uma aplicação (#376)."""
+
+    app_id: str
+    exchange: str
+    exchange_type: str
+    durable: bool
+    routing_key: str
+    queue: str
+    binding_key: str
+
+
+def canonical_topology(app_id: str) -> CanonicalTopology:
+    """Deriva a topologia canônica do app sem tocar no broker."""
+    cleaned = (app_id or "").strip()
+    if not cleaned:
+        raise ValueError("app_id não pode ser vazio")
+    routing_key = canonical_routing_key(cleaned)
+    return CanonicalTopology(
+        app_id=cleaned,
+        exchange=CANONICAL_EXCHANGE,
+        exchange_type=CANONICAL_EXCHANGE_TYPE,
+        durable=True,
+        routing_key=routing_key,
+        queue=canonical_queue(cleaned),
+        binding_key=routing_key,
+    )
 
 
 def topologies_for(job_types: Sequence[str]) -> tuple[JobTypeTopology, ...]:
