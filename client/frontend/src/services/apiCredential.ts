@@ -10,6 +10,8 @@ export const API_CREDENTIAL_SCOPES = [
   'telemetry:read',
   'webhooks:read',
   'webhooks:write',
+  'network:read',
+  'network:write',
 ] as const;
 
 export type ApiCredentialScope = (typeof API_CREDENTIAL_SCOPES)[number];
