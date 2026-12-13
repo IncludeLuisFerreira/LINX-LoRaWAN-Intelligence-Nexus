@@ -59,7 +59,7 @@ data:
         location ~ ^/api/v1/tenant/[^/]+(/|$) {
           proxy_pass http://control-api.linx.svc.cluster.local:8000;
         }
-        location ~ ^/api/v1/(devices|device-profile|downlinks|rules)(/|$) {
+        location ~ ^/api/v1/(devices|device-profile|downlinks|rules|sensor-types)(/|$) {
           proxy_pass http://control-api.linx.svc.cluster.local:8000;
         }
         location / {

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     DateTime,
@@ -9,9 +10,12 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from linx_shared.db.base_class import Base
+
+if TYPE_CHECKING:
+    from linx_shared.models.telemetry_field import TelemetryField
 
 
 class Device(Base):
@@ -57,6 +61,18 @@ class Device(Base):
     )
 
     nickname: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    # Preset/template inicial aplicado no provisionamento (#409). Rótulo
+    # informativo, NÃO classificação rígida do device: a fonte de verdade da
+    # renderização do dashboard são as linhas de ``telemetry_field``.
+    sensor_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    # Perfil semântico por campo (dashboard adaptativo, #409).
+    telemetry_fields: Mapped[list["TelemetryField"]] = relationship(
+        "TelemetryField",
+        cascade="all, delete-orphan",
+        order_by="TelemetryField.sort_order",
+    )
 
     # Vínculo southbound (#376): a conexão pode ser removida sem apagar o
     # device; o par (conexão, id externo) é único.

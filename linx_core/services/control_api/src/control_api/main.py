@@ -48,6 +48,7 @@ from control_api.routes.network_connections import (
     router as network_connections_router,
 )
 from control_api.routes.rules import router as rules_router
+from control_api.routes.sensor_types import router as sensor_types_router
 from control_api.routes.tenant import router as tenant_router
 from control_api.routes.webhooks import router as webhooks_router
 from control_api.routes.webhooks_jwt import router as webhooks_jwt_router
@@ -195,6 +196,7 @@ def create_app() -> FastAPI:
         dependencies=[Depends(require_access_token)],
     )
     application.include_router(device_profile_router)
+    application.include_router(sensor_types_router)
     application.include_router(devices_router)
     application.include_router(downlinks_router)
     application.include_router(application_router)

@@ -21,6 +21,7 @@ import {
   profileFallbackWarning,
   type DeviceProfileOutput,
 } from '../../services/deviceProfile';
+import { sensorTypeService } from '../../services/sensorType';
 import { useAsyncData } from '../../hooks/useAsyncData';
 import { getErrorMessage } from '../../services/api';
 
@@ -37,6 +38,7 @@ const schema = z.object({
   app_id: z.string().min(1, 'Selecione uma aplicação'),
   device_profile_id: z.string().min(1, 'Selecione um device profile'),
   nickname: z.string().max(50, 'Máximo de 50 caracteres').optional(),
+  sensor_type: z.string().optional(),
 });
 
 type FormData = z.infer<typeof schema>;
@@ -82,6 +84,7 @@ export default function OnboardingWizard() {
       app_id: '',
       device_profile_id: '',
       nickname: '',
+      sensor_type: '',
     },
   });
 
@@ -91,6 +94,15 @@ export default function OnboardingWizard() {
     loading: appsLoading,
   } = useAsyncData(loadApps, []);
   const apps = appData ?? [];
+
+  const { data: sensorTypes } = useAsyncData(
+    () => sensorTypeService.list(),
+    [],
+  );
+  const sensorTypeOptions = (sensorTypes ?? []).map((type) => ({
+    value: type.id,
+    label: type.label,
+  }));
 
   const lockedAppLabel = appData?.find((app) => app.id === lockedAppId)?.label;
   const appLocked = Boolean(lockedAppId && lockedAppLabel);
@@ -150,6 +162,7 @@ export default function OnboardingWizard() {
         app_id: values.app_id,
         device_profile_id: values.device_profile_id,
         nickname: values.nickname?.trim() ? values.nickname.trim() : undefined,
+        sensor_type: values.sensor_type || undefined,
       });
       navigate('/devices');
     } catch (err) {
@@ -334,6 +347,12 @@ export default function OnboardingWizard() {
                 {...register('device_profile_id')}
               />
             )}
+            <Select
+              label="Tipo de sensor"
+              placeholder="Sem perfil específico"
+              options={sensorTypeOptions}
+              {...register('sensor_type')}
+            />
             {appId && !profilesLoading && profileWarning && (
               <Alert variant="info">{profileWarning}</Alert>
             )}

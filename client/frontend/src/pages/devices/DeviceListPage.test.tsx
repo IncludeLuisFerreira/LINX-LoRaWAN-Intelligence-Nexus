@@ -279,4 +279,24 @@ describe('DeviceListPage', () => {
       screen.queryByRole('button', { name: 'Enviar Comando aabbccddeeff1402' }),
     ).toBeNull();
   });
+
+  it('shows the sensor_type badge when present', async () => {
+    const { appId } = await firstTenantAndApp();
+    await fetch(`${base}/devices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dev_eui: 'aabbccddeeffaa10',
+        app_id: appId,
+        join_eui: '1122334455667788',
+        app_key: '00112233445566778899aabbccddeeff',
+        device_profile_id: 'profile-test',
+        sensor_type: 'temperature',
+      }),
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('temperature')).toBeInTheDocument();
+  });
 });

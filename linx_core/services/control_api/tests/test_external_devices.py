@@ -108,3 +108,63 @@ def test_device_delete_of_other_app_404(external_context):
 
     assert response.status_code == 404
     assert external_context.chirpstack.deleted == []
+
+
+def _sensor_payload(sensor_type: str) -> dict:
+    return {
+        "dev_eui": DEV_EUI,
+        "join_eui": "0011223344556677",
+        "app_key": "00112233445566778899aabbccddeeff",
+        "device_profile_id": PROFILE_ID,
+        "sensor_type": sensor_type,
+    }
+
+
+def test_device_create_expands_sensor_type(external_context):
+    credential = external_context.credential(["devices:read", "devices:write"])
+    external_context.chirpstack.profiles = [
+        api.DeviceProfileListItem(id=PROFILE_ID, name="perfil")
+    ]
+    app_id = external_context.application.id
+
+    created = client.post(
+        f"/internal/v1/apps/{app_id}/devices",
+        headers=external_context.headers(credential),
+        json=_sensor_payload("temperature"),
+    )
+
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["sensor_type"] == "temperature"
+    assert [f["field_name"] for f in body["telemetry_fields"]] == [
+        "temperature",
+        "battery",
+    ]
+
+    listing = client.get(
+        f"/internal/v1/apps/{app_id}/devices",
+        headers=external_context.headers(credential),
+    )
+    devices = listing.json()
+    assert [f["field_name"] for f in devices[0]["telemetry_fields"]] == [
+        "temperature",
+        "battery",
+    ]
+
+
+def test_device_create_unknown_sensor_type_400(external_context):
+    credential = external_context.credential(["devices:read", "devices:write"])
+    external_context.chirpstack.profiles = [
+        api.DeviceProfileListItem(id=PROFILE_ID, name="perfil")
+    ]
+    app_id = external_context.application.id
+
+    created = client.post(
+        f"/internal/v1/apps/{app_id}/devices",
+        headers=external_context.headers(credential),
+        json=_sensor_payload("nope"),
+    )
+
+    assert created.status_code == 400
+    assert created.json()["detail"] == "Unknown sensor_type"
+    assert external_context.chirpstack.created == []

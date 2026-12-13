@@ -66,12 +66,18 @@ headless e um servidor gRPC para o Client Agent.
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
 | `GET` | `/api/v1/device-profile/` | Lista device profiles do tenant no ChirpStack. |
+| `GET` | `/api/v1/sensor-types` | Catálogo de `sensor_type` e campos/gráficos do dashboard. |
 | `GET` | `/api/v1/devices?app_id=` | Lista devices da application. |
 | `POST` | `/api/v1/devices` | Cria device, criptografa `app_key` e provisiona no ChirpStack. |
 | `PATCH` | `/api/v1/devices/{device_id}` | Atualiza o device. |
 | `DELETE` | `/api/v1/devices/{device_id}` | Remove o device e o apaga no ChirpStack. |
 | `POST` | `/api/v1/downlinks` | Enfileira downlink. |
 | `GET` | `/api/v1/alerts` | Lista alertas. |
+
+`POST`/`PATCH /api/v1/devices` aceitam `sensor_type`; o control_api expande o
+template em `telemetry_fields` (nome, unidade, tipo de gráfico, agregação e
+escala do gauge) e serializa os campos em `GET /api/v1/devices`. Um
+`sensor_type` desconhecido retorna `400`.
 
 ### Credenciais, webhooks e rede
 

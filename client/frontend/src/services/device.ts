@@ -1,6 +1,20 @@
 import { api } from './api';
 import { fetchAllPages } from './pagination';
 
+export type ChartType = 'line' | 'gauge' | 'number';
+export type Aggregation = 'none' | 'avg' | 'sum';
+
+export interface TelemetryFieldOutput {
+  field_name: string;
+  label: string | null;
+  unit: string | null;
+  chart_type: ChartType;
+  aggregation: Aggregation;
+  min_value: number | null;
+  max_value: number | null;
+  sort_order: number;
+}
+
 export interface DeviceOutput {
   id: string;
   dev_eui: string;
@@ -8,6 +22,8 @@ export interface DeviceOutput {
   join_eui: string;
   device_profile_id: string;
   nickname: string | null;
+  sensor_type: string | null;
+  telemetry_fields: TelemetryFieldOutput[];
   created_at: string;
   updated_at: string;
 }
@@ -19,6 +35,7 @@ export interface CreateDeviceInput {
   app_key: string;
   device_profile_id: string;
   nickname?: string | null;
+  sensor_type?: string | null;
 }
 
 export const deviceService = {

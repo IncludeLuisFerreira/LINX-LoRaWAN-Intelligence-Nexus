@@ -21,6 +21,8 @@ function device(devEui: string): DeviceOutput {
     join_eui: '1122334455667788',
     device_profile_id: 'profile-1',
     nickname: null,
+    sensor_type: null,
+    telemetry_fields: [],
     created_at: '2026-10-10T12:00:00Z',
     updated_at: '2026-10-10T12:00:00Z',
   };
