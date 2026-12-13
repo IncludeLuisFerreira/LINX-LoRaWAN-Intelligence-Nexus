@@ -9,6 +9,7 @@ import { getErrorMessage } from '../../services/api';
 import { formatDate } from '../../utils/format';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Table, type Column } from '../../components/ui/Table';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
@@ -116,6 +117,16 @@ export default function DeviceListPage() {
       key: 'nickname',
       header: 'Nickname',
       render: (row) => row.device.nickname ?? '—',
+    },
+    {
+      key: 'sensor_type',
+      header: 'Sensor',
+      render: (row) =>
+        row.device.sensor_type ? (
+          <Badge color="blue">{row.device.sensor_type}</Badge>
+        ) : (
+          '—'
+        ),
     },
     {
       key: 'created_at',
