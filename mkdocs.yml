@@ -38,6 +38,7 @@ nav:
       - CI/CD do cluster K3s na AWS: devops/k3s-aws-ci-cd.md
       - CloudWatch (dashboards, logs e alarmes): devops/cloudwatch.md
       - Runbook de Mensageria: devops/messaging-runbook.md
+      - Backup e restore do PostgreSQL: devops/backup-restore.md
   - Manuais e Documentação:
       - Análise de Segurança ChirpStack: analise_seguranca_chirpstack/chirpstack_security_analysis.md
       - Estrutura de Pastas: estrutura_de_pastas/estrutura.md

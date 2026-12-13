@@ -26,12 +26,21 @@ const apiService = vi.hoisted(() => ({
   refreshAccessToken: vi.fn(),
   lastSubscriptionCleanup: null as (() => void) | null,
 }));
+const authChannel = vi.hoisted(() => ({
+  subscribe: vi.fn(),
+  broadcastLogout: vi.fn(),
+  capturedOnLogout: null as (() => void) | null,
+}));
 
 vi.mock('../services/auth', () => ({
   login: authService.login,
   logout: authService.logout,
   buildAuth0LogoutUrl: authService.buildAuth0LogoutUrl,
   clearLoginRedirect: authService.clearLoginRedirect,
+}));
+vi.mock('../services/authChannel', () => ({
+  subscribeAuthChannel: authChannel.subscribe,
+  broadcastLogout: authChannel.broadcastLogout,
 }));
 vi.mock('../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../services/api')>();
@@ -110,6 +119,13 @@ describe('AuthContext', () => {
     authService.buildAuth0LogoutUrl.mockReset();
     authService.buildAuth0LogoutUrl.mockReturnValue(null);
     authService.clearLoginRedirect.mockReset();
+    authChannel.subscribe.mockReset();
+    authChannel.subscribe.mockImplementation((onLogout: () => void) => {
+      authChannel.capturedOnLogout = onLogout;
+      return vi.fn();
+    });
+    authChannel.broadcastLogout.mockReset();
+    authChannel.capturedOnLogout = null;
     apiService.refreshAccessToken.mockReset();
     apiService.refreshAccessToken.mockRejectedValue(
       new Error('no refresh cookie'),
@@ -193,10 +209,33 @@ describe('AuthContext', () => {
     expect(authService.logout).toHaveBeenCalledTimes(1);
     // O throttle do redirect de login não pode continuar bloqueado.
     expect(authService.clearLoginRedirect).toHaveBeenCalledTimes(1);
+    expect(authChannel.broadcastLogout).toHaveBeenCalledTimes(1);
     expect(result.current.accessToken).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.userId).toBeNull();
     expect(getAccessToken()).toBeNull();
+  });
+
+  it('receber logout de outra aba limpa o estado sem re-POST nem re-broadcast', async () => {
+    authService.login.mockResolvedValue({ access_token: makeAccessToken() });
+    const { result } = await renderAuth();
+
+    await act(async () => {
+      await result.current.login('user@example.com', 'secret');
+    });
+    expect(result.current.isAuthenticated).toBe(true);
+    const onLogout = authChannel.capturedOnLogout;
+    expect(onLogout).not.toBeNull();
+
+    act(() => {
+      onLogout?.();
+    });
+
+    expect(result.current.accessToken).toBeNull();
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(getAccessToken()).toBeNull();
+    expect(authService.logout).not.toHaveBeenCalled();
+    expect(authChannel.broadcastLogout).not.toHaveBeenCalled();
   });
 
   it('signOut encerra o SSO do Auth0 após limpar a sessão local', async () => {

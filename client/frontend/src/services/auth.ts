@@ -33,7 +33,12 @@ export const LOGOUT_TIMEOUT_MS = 5_000;
  * para não apagar o cookie recém-emitido.
  */
 export async function logout(): Promise<void> {
-  await api.post('/auth/logout', undefined, { timeout: LOGOUT_TIMEOUT_MS });
+  await api.post('/auth/logout', undefined, {
+    timeout: LOGOUT_TIMEOUT_MS,
+    // Anti-CSRF exigido pelo backend (#296): formulários cross-site não
+    // conseguem definir este header.
+    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+  });
 }
 
 const TRANSIENT_MAX_AGE_MS = 10 * 60 * 1000;

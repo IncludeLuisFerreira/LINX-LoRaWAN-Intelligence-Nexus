@@ -12,6 +12,8 @@ import {
   devLoginEnabled,
   exchangeAuth0Code,
   login,
+  LOGOUT_TIMEOUT_MS,
+  logout,
   missingAuth0Config,
 } from './auth';
 
@@ -209,6 +211,18 @@ describe('auth service', () => {
       ),
     ).rejects.toThrow('network down');
     expect(sessionStorage.getItem('linx.auth0.state')).toBeNull();
+  });
+
+  it('posts logout with the anti-CSRF header and a bounded timeout', async () => {
+    post.mockResolvedValue({ data: undefined });
+
+    await logout();
+
+    expect(post).toHaveBeenCalledWith('/auth/logout', undefined, {
+      timeout: LOGOUT_TIMEOUT_MS,
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    expect(LOGOUT_TIMEOUT_MS).toBe(5000);
   });
 
   it('builds the Auth0 logout URL with client_id and returnTo', () => {

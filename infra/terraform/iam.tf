@@ -73,6 +73,15 @@ resource "aws_iam_role_policy" "k3s_node" {
         Action   = "kms:Decrypt"
         Resource = data.aws_kms_alias.ssm.target_key_arn
       },
+      {
+        Sid    = "PostgresBackupS3"
+        Effect = "Allow"
+        Action = [
+          "s3:PutObject",
+          "s3:AbortMultipartUpload",
+        ]
+        Resource = "${aws_s3_bucket.backups.arn}/postgres/*"
+      },
     ]
   })
 }

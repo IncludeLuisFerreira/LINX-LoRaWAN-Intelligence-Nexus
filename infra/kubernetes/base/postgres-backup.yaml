@@ -1,0 +1,59 @@
+# Backup diário do PostgreSQL do plano de controle para S3 (issue #107).
+# A imagem embute scripts/backup.sh (pg_dump -Fc + aws s3 cp). Credenciais AWS
+# vêm do instance profile do nó via IMDSv2; o pod não monta token do K8s.
+# Retenção de 7 dias é feita pelo lifecycle do bucket no Terraform.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: linx
+spec:
+  schedule: "0 3 * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app: postgres-backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: postgres-backup
+              image: includeluisferreira/linx-postgres-backup:dev
+              imagePullPolicy: Always
+              command: ["/usr/local/bin/backup.sh"]
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: linx-secrets
+                      key: DATABASE_URL
+                - name: BACKUP_S3_BUCKET
+                  valueFrom:
+                    configMapKeyRef:
+                      name: linx-config
+                      key: BACKUP_S3_BUCKET
+                - name: BACKUP_S3_PREFIX
+                  valueFrom:
+                    configMapKeyRef:
+                      name: linx-config
+                      key: BACKUP_S3_PREFIX
+                - name: AWS_REGION
+                  valueFrom:
+                    configMapKeyRef:
+                      name: linx-config
+                      key: AWS_REGION
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi

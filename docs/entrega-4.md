@@ -727,8 +727,9 @@ terraform -chdir=infra/terraform destroy -var-file=terraform.tfvars
 - **ALB não cobre frontend/gRPC:** só `identity-api`/`/health` na 30080; não há
   ingress controller, WAF nem TLS para o `agent-bridge`.
 - **Sem WAF/Shield:** a borda pública é o SG + ALB opcional.
-- **Sem backup/DR automatizado:** não há pg_dump agendado, restore testado,
-  replicação cross-region ou runbook de DR.
+- **Backup diário, sem DR multi-region:** há `pg_dump` diário ao S3 (issue
+  #107, runbook em `docs/devops/backup-restore.md`) com restore documentado;
+  não há replicação cross-region, failover automático nem PITR.
 - **Sem métricas Prometheus:** observabilidade é CloudWatch Logs + alarmes;
   não há `/metrics`, dashboards ou tracing distribuído.
 - **Imagens `:dev` mutáveis:** o manifesto usa `imagePullPolicy: Always` e tag
