@@ -47,6 +47,9 @@ from control_api.routes.membership import router as membership_router
 from control_api.routes.network_connections import (
     router as network_connections_router,
 )
+from control_api.routes.notification_contacts import (
+    router as notification_contacts_router,
+)
 from control_api.routes.rules import router as rules_router
 from control_api.routes.sensor_types import router as sensor_types_router
 from control_api.routes.tenant import router as tenant_router
@@ -207,6 +210,7 @@ def create_app() -> FastAPI:
     application.include_router(tenant_router)
     application.include_router(membership_router)
     application.include_router(network_connections_router)
+    application.include_router(notification_contacts_router)
     application.include_router(internal_credentials_router)
     application.include_router(internal_router)
     application.include_router(ingest_router)

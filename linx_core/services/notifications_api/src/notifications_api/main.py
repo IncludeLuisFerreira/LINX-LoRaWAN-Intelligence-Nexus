@@ -93,6 +93,8 @@ def create_app() -> FastAPI:
             alert_id=(
                 str(payload.alert_id) if payload.alert_id is not None else None
             ),
+            email_to=payload.email_to or None,
+            telegram_chat_ids=payload.telegram_chat_ids or None,
         )
         return NotificationResponse.model_validate(result)
 

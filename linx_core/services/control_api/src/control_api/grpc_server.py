@@ -172,11 +172,24 @@ class ControlAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
             return
 
         try:
+            contacts = rule.notification_contacts
+            email_to = [
+                contact.value
+                for contact in contacts
+                if contact.channel == "email"
+            ]
+            telegram_chat_ids = [
+                contact.value
+                for contact in contacts
+                if contact.channel == "telegram"
+            ]
             delivered = self._notifier.notify_application(
                 application_id=str(rule.application_id),
                 action_type=rule.action_type,
                 message=message,
                 alert_id=str(alert.id),
+                email_to=email_to or None,
+                telegram_chat_ids=telegram_chat_ids or None,
             )
         except Exception:  # noqa: BLE001 - notificação nunca derruba o RPC
             logger.exception("Falha ao notificar alerta alert_id=%s", alert.id)

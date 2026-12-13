@@ -1,5 +1,6 @@
 import base64
 import math
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -16,6 +17,52 @@ from pydantic import (
 
 _HEX16 = r"^[0-9a-fA-F]{16}$"
 _MAX_DOWNLINK_BYTES = 242
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class NotificationContactCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel: Literal["email", "telegram"]
+    label: str | None = Field(default=None, max_length=100)
+    value: str = Field(min_length=1, max_length=254)
+
+    @model_validator(mode="after")
+    def _normalize(self) -> "NotificationContactCreate":
+        self.value = self.value.strip()
+        if not self.value:
+            raise ValueError("value must not be blank")
+        if self.channel == "email" and not _EMAIL_RE.match(self.value):
+            raise ValueError("value must be a valid email")
+        if self.label is not None:
+            self.label = self.label.strip() or None
+        return self
+
+
+class NotificationContactUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, max_length=100)
+    value: str | None = Field(default=None, max_length=254)
+
+    @model_validator(mode="after")
+    def _normalize(self) -> "NotificationContactUpdate":
+        if self.value is not None:
+            self.value = self.value.strip()
+            if not self.value:
+                raise ValueError("value must not be blank")
+        if self.label is not None:
+            self.label = self.label.strip() or None
+        return self
+
+
+class NotificationContactResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID4
+    channel: str
+    label: str | None
+    value: str
 
 
 def _decode_downlink_payload(value: str) -> bytes:
@@ -48,6 +95,7 @@ class RuleCreate(BaseModel):
     operator: Literal[">", "<", "==", "!="]
     threshold: float
     action_type: Literal["downlink", "telegram", "email"]
+    notification_contact_ids: list[UUID4] = Field(default_factory=list)
 
     @field_validator("sensor_field")
     @classmethod
@@ -60,6 +108,37 @@ class RuleCreate(BaseModel):
     @field_validator("threshold")
     @classmethod
     def _finite_threshold(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("threshold must be finite")
+        return value
+
+
+class RuleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sensor_field: str | None = Field(
+        default=None, min_length=1, max_length=100
+    )
+    operator: Literal[">", "<", "==", "!="] | None = None
+    threshold: float | None = None
+    action_type: Literal["downlink", "telegram", "email"] | None = None
+    notification_contact_ids: list[UUID4] | None = None
+
+    @field_validator("sensor_field")
+    @classmethod
+    def _strip_sensor_field(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("sensor_field must not be blank")
+        return cleaned
+
+    @field_validator("threshold")
+    @classmethod
+    def _finite_threshold(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
         if not math.isfinite(value):
             raise ValueError("threshold must be finite")
         return value
@@ -80,6 +159,9 @@ class RuleResponse(BaseModel):
     synced_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    notification_contacts: list[NotificationContactResponse] = Field(
+        default_factory=list
+    )
 
 
 class DownlinkCreate(BaseModel):

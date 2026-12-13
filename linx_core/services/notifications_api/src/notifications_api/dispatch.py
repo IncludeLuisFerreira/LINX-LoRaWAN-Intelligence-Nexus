@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
-from typing import Callable
+from dataclasses import dataclass, field, replace
+from typing import Callable, Sequence
 
 from notifications_api.config import (
     NotificationChannel,
@@ -22,6 +22,7 @@ class NotificationTarget:
     channels: tuple[NotificationChannel, ...]
     telegram_chat_id: str | None
     email_to: tuple[str, ...]
+    telegram_chat_ids: tuple[str, ...] = ()
     blocked_reason: str | None = None
 
 
@@ -89,6 +90,7 @@ def resolve_notification_target(
         channels=channels,
         telegram_chat_id=telegram_chat_id,
         email_to=email_to,
+        telegram_chat_ids=(telegram_chat_id,) if telegram_chat_id else (),
         blocked_reason=blocked_reason,
     )
 
@@ -104,17 +106,21 @@ def _run_channel(
 ) -> ChannelResult:
     try:
         if channel == "telegram":
-            if not target.telegram_chat_id:
+            chat_ids = target.telegram_chat_ids or (
+                (target.telegram_chat_id,) if target.telegram_chat_id else ()
+            )
+            if not chat_ids:
                 return ChannelResult(
                     channel,
                     False,
                     "telegram_chat_id is not configured",
                 )
-            telegram_sender(
-                chat_id=target.telegram_chat_id,
-                message=message,
-                settings=settings,
-            )
+            for chat_id in chat_ids:
+                telegram_sender(
+                    chat_id=chat_id,
+                    message=message,
+                    settings=settings,
+                )
         else:
             if not target.email_to:
                 return ChannelResult(
@@ -152,6 +158,8 @@ def notify_application(
     action_type: NotificationChannel | None = None,
     subject: str | None = None,
     alert_id: str | None = None,
+    email_to: Sequence[str] | None = None,
+    telegram_chat_ids: Sequence[str] | None = None,
     settings: NotificationSettings | None = None,
     telegram_sender: Callable[..., None] = send_telegram,
     email_sender: Callable[..., None] = send_email,
@@ -169,6 +177,22 @@ def notify_application(
         )
 
     target = resolve_notification_target(app_key, action_type, app_settings)
+
+    if email_to:
+        target = replace(
+            target,
+            email_to=tuple(address for address in email_to if address.strip()),
+        )
+    if telegram_chat_ids:
+        cleaned = tuple(
+            chat_id for chat_id in telegram_chat_ids if chat_id.strip()
+        )
+        if cleaned:
+            target = replace(
+                target,
+                telegram_chat_id=cleaned[0],
+                telegram_chat_ids=cleaned,
+            )
 
     if target.blocked_reason is not None:
         logger.warning(

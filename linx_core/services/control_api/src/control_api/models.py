@@ -6,15 +6,84 @@ from linx_shared.db.base_class import Base
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Column,
     DateTime,
     Float,
     ForeignKey,
     Integer,
     String,
+    Table,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+rule_notification_contact = Table(
+    "rule_notification_contact",
+    Base.metadata,
+    Column(
+        "rule_id",
+        UUID(as_uuid=True),
+        ForeignKey("rule.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "contact_id",
+        UUID(as_uuid=True),
+        ForeignKey("notification_contact.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+
+class NotificationContact(Base):
+    __tablename__ = "notification_contact"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenant.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("application.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    value: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "application_id",
+            "channel",
+            "value",
+            name="uq_notification_contact_app_channel_value",
+        ),
+        CheckConstraint(
+            "channel IN ('email', 'telegram')",
+            name="ck_notification_contact_channel",
+        ),
+    )
 
 
 class Rule(Base):
@@ -89,6 +158,10 @@ class Rule(Base):
             "sync_status IN ('pending', 'synced', 'failed')",
             name="ck_rule_sync_status",
         ),
+    )
+
+    notification_contacts: Mapped[list["NotificationContact"]] = relationship(
+        secondary=rule_notification_contact,
     )
 
 

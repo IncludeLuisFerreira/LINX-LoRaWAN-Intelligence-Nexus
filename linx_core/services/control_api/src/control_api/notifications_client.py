@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx2
 from linx_shared.core.config import require_secret
@@ -23,6 +23,8 @@ class ApplicationNotifier(Protocol):
         message: str,
         alert_id: str | None = None,
         subject: str | None = None,
+        email_to: list[str] | None = None,
+        telegram_chat_ids: list[str] | None = None,
     ) -> bool: ...
 
 
@@ -81,6 +83,8 @@ class NotificationsClient:
         message: str,
         alert_id: str | None = None,
         subject: str | None = None,
+        email_to: list[str] | None = None,
+        telegram_chat_ids: list[str] | None = None,
     ) -> bool:
         if not self._base_url or not self._service_token:
             logger.warning(
@@ -89,7 +93,7 @@ class NotificationsClient:
             )
             return False
 
-        payload = {
+        payload: dict[str, Any] = {
             "application_id": application_id,
             "action_type": action_type,
             "message": message,
@@ -98,6 +102,10 @@ class NotificationsClient:
             payload["alert_id"] = alert_id
         if subject is not None:
             payload["subject"] = subject
+        if email_to:
+            payload["email_to"] = email_to
+        if telegram_chat_ids:
+            payload["telegram_chat_ids"] = telegram_chat_ids
 
         try:
             response = self._client.post(
