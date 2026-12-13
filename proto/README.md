@@ -1,44 +1,57 @@
 # Contratos gRPC
 
 Os contratos gRPC da plataforma ficam em `proto/` e os stubs Python são
-versionados no pacote compartilhado `linx_shared.grpc`.
+versionados no pacote compartilhado `linx_shared.grpc`
+(`linx_core/shared/src/linx_shared/grpc/`). O pacote `linx_shared` é o dono
+único dos stubs; não há cópia gerada em `middleware/` nem em `client/`.
+
+| Contrato | Serviço | Porta padrão | Stubs |
+| -------- | ------- | ------------ | ----- |
+| `linx_agent.proto` | `AgentBridge` | `50051` (servidor do `control_api`) | `linx_agent_pb2`, `linx_agent_pb2_grpc` |
+| `linx_docker_provisioner.proto` | `DockerProvisioner` | `50052` (rede interna do Compose) | `linx_docker_provisioner_pb2`, `linx_docker_provisioner_pb2_grpc` |
 
 ## `proto/linx_agent.proto`
 
-Contrato compartilhado entre o **Linx Core** (servidor) e o **Client Agent
-API** (middleware compartilhado). Define o serviço `AgentBridge`, que sustenta
-toda a comunicação gRPC entre os serviços da plataforma.
+Contrato compartilhado entre o **Linx Core** (plano de controle) e o agente do
+tenant. Define o serviço `AgentBridge`, com RPCs bidirecionais: cada lado expõe
+um servidor gRPC conforme o RPC.
 
-Definido na issue [#19](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/issues/19).
-A geração dos stubs Python é feita na issue #20.
+Definido na issue
+[#19](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/issues/19).
+A geração dos stubs é da issue #20.
 
 ## Serviço `AgentBridge`
 
-| RPC              | Request        | Response     | Direção                         | Uso (Sprint) |
-| ---------------- | -------------- | ------------ | ------------------------------- | ------------ |
-| `GetAppConfig`   | `AppId`        | `AppConfig`  | Client Agent → SaaS             | **Depreciado em 2026-12-04** (#336) |
-| `IngestTelemetry`| `TelemetryEvent` | `Ack`      | SaaS → Client Agent             | Ingestão de telemetria (S2/S3) |
-| `SyncRule`       | `Rule`         | `Ack`        | SaaS → Client Agent             | Replicar regra ao tenant (S6) |
-| `ReportViolation`| `Violation`    | `Ack`        | Client Agent → SaaS             | Notificar violação de regra (S6) |
+| RPC | Request | Response | Direção | Uso |
+| --- | ------- | -------- | ------- | --- |
+| `GetAppConfig` | `AppId` | `AppConfig` | Agente → SaaS | **Depreciado em 2026-12-04** (#336); sem host em runtime. |
+| `IngestTelemetry` | `TelemetryEvent` | `Ack` | SaaS → Agente | Caminho de ingestão do Sprint 3. |
+| `SyncRule` | `Rule` | `Ack` | SaaS → Agente | Replicar regra ao tenant (S6); emissor no `control_api`. |
+| `ReportViolation` | `Violation` | `Ack` | Agente → SaaS | Notificar violação; hospedado pelo `control_api`. |
 
 > **Deprecação (2026-12-04, #336):** o `agent_bridge` foi removido como
 > serviço de runtime; `GetAppConfig` deixa de existir e nenhum host devolve
-> `db_password`. O `ReportViolation` é hospedado pelo `control_api` (cliente
-> no tenant: #95); o `SyncRule` continua sendo emitido pelo `control_api`
-> para o tenant (receptor: #98). O contrato e os stubs continuam
-> compartilhados e intocados.
+> `db_password`. O RPC continua declarado no `.proto` para compatibilidade do
+> contrato e dos stubs. `ReportViolation` é hospedado pelo `control_api`
+> (cliente no tenant: #95); `SyncRule` continua sendo emitido pelo
+> `control_api` para o tenant (receptor: #98).
+
+> **Quem consome:** o `control_api` usa `linx_agent_pb2_grpc` para hospedar
+> `ReportViolation` e para emitir `SyncRule`; o `jobs_worker`/`jobs_status_worker`
+> usam o contrato do provisioner. O `client_agent` (middleware) **não** usa
+> atualmente os stubs de `linx_agent.proto`: após a #336 ele só usa
+> `linx_shared.logging` e `linx_shared.auth` de `linx_shared`.
 
 > **Nota sobre direção (bidirecional):** o contrato é único, mas cada lado
 > expõe um servidor gRPC conforme o RPC. O **plano de controle**
-> (`control_api`) hospeda `ReportViolation`; o **Client Agent API**
-> (middleware compartilhado) hospeda `SyncRule` e `IngestTelemetry`. A
-> persistência de telemetria é feita pelo serviço `telemetry_consumer`, que
-> consome o exchange RabbitMQ `linx.telemetry` e grava no TimescaleDB do
-> tenant. O RPC `IngestTelemetry` cobre o caminho de roteamento do SaaS
-> (Sprint 3), a confirmar na implementação.
+> (`control_api`, porta `50051`) hospeda `ReportViolation`; o **agente no
+> tenant** hospeda `SyncRule` e `IngestTelemetry` quando essas rotas estiverem
+> implementadas. A persistência de telemetria no caminho atual é feita pelo
+> [`telemetry_consumer`](../client/services/telemetry_consumer/README.md), que
+> consome o RabbitMQ e grava no TimescaleDB — não pelo RPC `IngestTelemetry`.
 
-> **Segurança:** `GetAppConfig` foi removido; nenhum RPC do plano de controle
-> devolve credencial de banco. `ReportViolation` exige o metadado
+> **Segurança:** `GetAppConfig` foi removido do runtime; nenhum RPC do plano
+> de controle devolve credencial de banco. `ReportViolation` exige o metadado
 > `authorization: Bearer <AGENT_REPORT_TOKEN>` (mín. 32 chars, distinto dos
 > demais tokens); mTLS é obrigatório em produção e opcional em dev local —
 > geração em `scripts/gen-grpc-certs.sh` (host default `control_api`, cliente
@@ -104,23 +117,24 @@ A geração dos stubs Python é feita na issue #20.
 
 ## `proto/linx_docker_provisioner.proto`
 
-Contrato interno entre o plano de controle e o `docker_provisioner`
-(servidor). No provisionamento assíncrono, o `identity_api` valida
-tenant/application no Postgres e enfileira um job; o `jobs_worker` chama
-`ProvisionApplication` enviando apenas o `app_id`. No delete da aplicação, o
-`identity_api` chama `DeprovisionApplication` antes de remover o registro. O
-provisioner concentra a política de imagem, porta, rede e variáveis de
-ambiente.
+Contrato interno entre o plano de controle e o `docker_provisioner` (servidor).
+No provisionamento assíncrono, o `identity_api` valida tenant/application no
+Postgres e enfileira um job; o `jobs_worker` chama `ProvisionApplication`
+enviando apenas o `app_id`. No delete da aplicação, o `control_api` chama
+`DeprovisionApplication` antes de remover o registro. O provisioner concentra
+a política de imagem, porta, rede e variáveis de ambiente.
+
+| RPC | Request | Response | Chamador |
+| --- | ------- | -------- | -------- |
+| `ProvisionApplication` | `ProvisionApplicationRequest { app_id }` | `ProvisionApplicationResponse` | `jobs_worker` |
+| `DeprovisionApplication` | `DeprovisionApplicationRequest { app_id }` | `DeprovisionApplicationResponse` | `control_api` |
 
 | Item | Valor |
 | ---- | ----- |
 | Serviço | `DockerProvisioner` |
-| RPCs | `ProvisionApplication`, `DeprovisionApplication` |
 | Porta | `50052` (rede interna do Compose) |
-| Autenticação | metadado `authorization: Bearer <PROVISIONER_SERVICE_TOKEN>` |
-| Request (provision) | `ProvisionApplicationRequest { string app_id = 1; }` |
+| Autenticação | metadado `authorization: Bearer <PROVISIONER_SERVICE_TOKEN>` (mín. 32 chars) |
 | Response (provision) | `container_id`, `port`, `network`, `image`, `status`, `created`, `mqtt_topic` |
-| Request (deprovision) | `DeprovisionApplicationRequest { string app_id = 1; }` |
 | Response (deprovision) | `network`, `removed`, `containers_removed` |
 
 > `DB_PASSWORD` é gerado pelo provisioner e injetado apenas no container do
@@ -141,10 +155,9 @@ protoc --descriptor_set_out=/dev/null --proto_path=proto \
 ## Gerar stubs Python
 
 Os stubs são versionados em um único lugar:
-`linx_core/shared/src/linx_shared/grpc/` (pacote `linx_shared`). O
-`client_agent` resolve `linx_agent_pb2` por esse pacote (path dependency),
-como o serviço `routing`; não há mais cópia sob `middleware/` (#215). Para
-regenerar:
+`linx_core/shared/src/linx_shared/grpc/` (pacote `linx_shared`). Nenhum
+serviço mantém cópia própria; quem precisa do contrato consome
+`linx_shared.grpc` via path dependency (`linx_core/shared`). Para regenerar:
 
 ```bash
 bash scripts/gen_proto.sh
@@ -153,5 +166,5 @@ bash scripts/gen_proto.sh
 O script usa `grpc_tools.protoc` para os dois contratos e corrige os imports
 absolutos gerados para relativos (`from . import <proto>_pb2`), necessário
 dentro do pacote. Requer `grpcio-tools` instalado em `linx_core/shared` (dev
-dependency). O CI regenera os stubs e falha se divergirem do versionado
-(drift gate).
+dependency) e grava em `linx_core/shared/src/linx_shared/grpc/`. O CI regenera
+os stubs e falha se divergirem do versionado (drift gate).

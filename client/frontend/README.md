@@ -26,7 +26,20 @@ recebido em cookie `httpOnly` definido pelo `identity_api`.
   — testes de unidade e integração (cobertura mínima de 70%).
 - **[MSW (Mock Service Worker)](https://mswjs.io/)** — mocking de API e de
   WebSocket por contrato.
-- **OxLint** / **Prettier** / **Husky** — qualidade e formatação.
+- **OxLint** / **Prettier** — qualidade e formatação.
+
+## Transporte e portas
+
+| Item | Valor |
+| ---- | ----- |
+| Dev server | Vite em `5173`, com proxy `/api` → `http://localhost:8000` e `/ws` → `VITE_WS_PROXY_TARGET`. |
+| Container | nginx em `80` (SPA + proxy `/api/` e `/ws/`). |
+| Borda HTTPS | `frontend-tls` publica `80` (redirect/ACME) e `443` (TLS 1.3), encaminhando para o nginx interno. |
+
+O nginx interno **não** injeta `X-Service-Token`: `/api/` usa o access JWT do
+browser e `/ws/` usa o ticket efêmero `?ticket=`. Por isso o serviço `frontend`
+não deve ser publicado diretamente (ele confia em `X-Forwarded-Proto` da
+borda).
 
 ## Navegação
 
@@ -39,9 +52,12 @@ Drill-down hierárquico com breadcrumbs:
 /tenants                                     → lista de tenants
 /orgs                                        → alias de /tenants (pós-login)
 /tenants/:tenantId                           → workspace (Applications | Configurações)
+/tenants/:tenantId/users                     → gestão de usuários (TenantAdminOnly)
 /tenants/:tenantId/applications/:appId       → workspace (Devices | Configurações)
 /devices                                     → lista global de devices
 /rules                                       → regras de negócio (formulário + listagem)
+/alerts                                      → alertas disparados pelo motor de regras (polling 5s)
+/history                                     → histórico de telemetria por aplicação/device
 /dashboard                                   → menu de aplicações para escolher o dashboard
 /dashboard/:appId                            → dashboard de telemetria (gráfico de linha)
 /onboarding                                  → wizard de cadastro de device (3 passos; aceita `?app=<id>` para pré-selecionar a aplicação)
@@ -67,24 +83,27 @@ frontend/
 │   │       └── icons/       # ícones SVG inline
 │   ├── contexts/
 │   │   └── AuthContext.tsx  # provider/hook de autenticação JWT
-│   ├── hooks/
-│   │   └── useAsyncData.ts  # loading/erro/reload para fetches de página
+│   ├── hooks/               # useAsyncData, telemetria, alertas, provisionamento
 │   ├── mocks/               # handlers MSW (tenant, application, device, rule)
 │   ├── pages/
 │   │   ├── Login.tsx        # entrada Auth0 (PKCE + redirect)
 │   │   ├── AuthCallback.tsx # troca do code e redireciona pós-login
 │   │   ├── tenants/         # TenantListPage, TenantDetailPage, TenantFormModal
+│   │   ├── users/           # Users (membros do tenant)
 │   │   ├── applications/    # ApplicationDetailPage, ApplicationFormModal
 │   │   ├── devices/         # DeviceListPage, DeviceNicknameModal
 │   │   ├── rules/           # Rules (formulário e listagem de regras)
+│   │   ├── alerts/          # Alertas disparados
+│   │   ├── history/         # Histórico de telemetria
 │   │   ├── dashboard/       # DashboardSelectPage, Dashboard (telemetria)
 │   │   ├── onboarding/      # OnboardingWizard (scan → confirm → select app)
 │   │   └── NotFound.tsx
-│   ├── services/            # api, auth, tenant, app, device, rule
-│   ├── utils/               # cn, format, tr005, jwt (exp/claims)
+│   ├── services/            # api, auth, tenant, app, device, rule, alert, telemetry, webhook, apiCredential, networkConnection
+│   ├── utils/               # cn, format, tr005, jwt (exp/claims), dateRange
 │   ├── routes.tsx
 │   └── main.tsx
 ├── nginx.conf
+├── nginx-tls.conf           # borda HTTPS (montada no serviço frontend-tls)
 ├── vitest.config.ts
 └── vite.config.ts
 ```
@@ -178,13 +197,20 @@ O front consome o `identity_api` via `baseURL` `/api/v1`:
 
 | Recurso     | Endpoints                                                                              |
 | ----------- | -------------------------------------------------------------------------------------- |
-| Auth        | `POST /auth/auth0/exchange`, `POST /auth/login` (legado/local)                          |
+| Auth        | `POST /auth/auth0/exchange`, `POST /auth/cognito/exchange`, `POST /auth/login` (legado/local), `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/ws-ticket` |
 | Tenant      | `POST/GET /tenant`, `GET/PATCH/DELETE /tenant/{id}`                                    |
-| Application | `POST/GET /tenant/{tid}/applications`, `GET/PATCH/DELETE .../applications/{aid}`       |
+| Application | `POST/GET /tenant/{tid}/applications`, `GET/PATCH/DELETE .../applications/{aid}`, `GET .../applications/{aid}/status` |
 | Device      | `GET /devices?app_id=`, `POST /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` |
-| User        | `GET /user`, `PATCH /user/{id}` (`role` / `is_active`)                                 |
+| Profile     | `GET /device-profile/?app_id=`                                                         |
+| Downlink    | `POST /downlinks` (`dev_eui`, `payload` base64, `f_port`, `confirmed`)                  |
+| User        | `GET /user`, `PATCH /user/{id}` (`role` / `is_active`), `GET /auth/login-history`       |
+| Membros     | `GET/POST /tenant/{tid}/members`, `DELETE /tenant/{tid}/members/{uid}`                 |
 | Invite      | `POST /tenant/{tenant_id}/invite`                                                      |
 | Rule        | `GET /rules`, `POST /rules` (`sensor_field`, `operator`, `threshold`, `action_type`)   |
+| Alertas     | `GET /alerts` (`skip`/`limit` e cursor `since`)                                        |
+| Webhooks    | `GET/POST /tenant/{tid}/applications/{aid}/webhooks`, `PATCH/DELETE .../{wid}`, `GET .../{wid}/deliveries` |
+| API keys    | `GET/POST /tenant/{tid}/applications/{aid}/api-keys`, `POST .../{kid}/rotate`, `DELETE .../{kid}` |
+| Network     | `GET/POST /tenant/{tid}/applications/{aid}/network-connections`, `DELETE .../{cid}`, `POST .../{cid}/rotate-ingest-token` |
 | Telemetry   | `GET /telemetry?dev_eui=&limit=&before=`                                               |
 
 > O `PATCH /devices/{id}` aceita apenas `nickname`.
@@ -391,7 +417,7 @@ npm run lint         # oxlint
 npm run format       # prettier
 npm test             # vitest (run)
 npm run test:watch   # vitest (watch)
-npx vitest run --coverage   # cobertura (mínimo 70%)
+npm run test:coverage # vitest com cobertura (mínimo 70%)
 ```
 
 ### Variáveis
@@ -400,13 +426,14 @@ npx vitest run --coverage   # cobertura (mínimo 70%)
 | ---------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `VITE_API_URL`         | `/api/v1`               | Base URL da API (relativo; resolvido pelo proxy).                                                                                  |
 | `VITE_WS_URL`          | vazio                   | Base URL do WebSocket de telemetria. Vazio resolve para a mesma origem (`ws`/`wss`).                                               |
-| `VITE_WS_PROXY_TARGET` | `http://localhost:8000` | Alvo do proxy `/ws` no dev server. Aponte para um `telemetry_consumer` alcançável (o default `localhost:8000` é o `identity_api`). |
+| `VITE_WS_PROXY_TARGET` | `http://localhost:8011` | Alvo do proxy `/ws` no dev server. Aponte para um `telemetry_consumer` alcançável. |
 | `VITE_ENABLE_MOCKS`    | `false`                 | Liga o MSW no bundle. Use `true` para demos sem backend.                                                                           |
 | `VITE_AUTH0_DOMAIN`    | vazio (obrigatório)     | Domínio do tenant Auth0, sem `https://` (ex.: `empresa.us.auth0.com`).                                                             |
 | `VITE_AUTH0_CLIENT_ID` | vazio (obrigatório)     | Client ID da aplicação SPA no Auth0.                                                                                               |
 | `VITE_AUTH0_AUDIENCE`  | vazio (obrigatório)     | Identifier da API no Auth0; garante access token JWT (não opaco). Deve casar com `AUTH0_AUDIENCE` no backend.                      |
 | `VITE_AUTH0_SCOPE`     | `openid profile email`  | Escopos OIDC pedidos na Hosted UI.                                                                                                 |
 | `VITE_AUTH_FAKE`       | `false`                 | Demo offline: com `VITE_ENABLE_MOCKS=true`, cria token sintético em memória. Nunca use em produção.                                |
+| `VITE_DEV_LOGIN`       | `false`                 | Login local de desenvolvimento: exibe formulário e-mail/senha que chama `POST /api/v1/auth/login` (backend real), sem Auth0.       |
 
 ## Docker
 
@@ -435,6 +462,12 @@ docker build -t frontend:dev \
   --build-arg VITE_AUTH0_AUDIENCE=https://api.linx.example \
   .
 ```
+
+Outros `ARG` de build: `VITE_ENABLE_MOCKS` (default `false`), `VITE_DEV_LOGIN`
+(default `false`) e `REQUIRE_AUTH0_CONFIG` (default `false`; use `true` em
+publish/release para falhar o build se o bundle sair sem Auth0).
+`BACKEND_URL` e `WS_BACKEND_URL` são variáveis de runtime do nginx; a CSP usa
+`AUTH0_DOMAIN` (default `*.auth0.com`).
 
 Para habilitar mocks em um container de demonstração:
 
