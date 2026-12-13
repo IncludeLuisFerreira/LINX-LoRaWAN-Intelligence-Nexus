@@ -10,10 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from sqlalchemy.orm import Session
 
 from control_api.auth import require_external_scope
-from control_api.routes.external.audit import audit_external_request
 from control_api.chirpstack import ChirpStackClient
 from control_api.dependencies import get_chirpstack_client
 from control_api.routes.external.apps import ensure_app
+from control_api.routes.external.audit import audit_external_request
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
 from control_api.services.downlink_service import DownlinkService
 

@@ -25,7 +25,9 @@ def test_create_validates() -> None:
     with pytest.raises(ValidationError):
         ApiCredentialCreate(name="   ", scopes=["devices:read"])
     with pytest.raises(ValidationError):
-        ApiCredentialCreate(name="x", scopes=["devices:read"], extra=1)
+        ApiCredentialCreate.model_validate(
+            {"name": "x", "scopes": ["devices:read"], "extra": 1}
+        )
 
 
 def test_response_from_attributes() -> None:

@@ -80,6 +80,4 @@ def audit_external_request(
             db.commit()
         except Exception as exc:  # noqa: BLE001 - não derruba a rota
             db.rollback()
-            logger.warning(
-                "failed to persist external api audit log: %s", exc
-            )
+            logger.warning("failed to persist external api audit log: %s", exc)

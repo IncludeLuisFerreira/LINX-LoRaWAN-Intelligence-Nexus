@@ -118,9 +118,7 @@ class ControleSettings(Settings):
     @field_validator("linx_encryption_key")
     @classmethod
     def _validate_linx_encryption_key(cls, value: str) -> str:
-        return require_secret(
-            "LINX_ENCRYPTION_KEY", value, min_length=32
-        )
+        return require_secret("LINX_ENCRYPTION_KEY", value, min_length=32)
 
     @field_validator("mosquitto_admin_ca_cert", mode="before")
     @classmethod

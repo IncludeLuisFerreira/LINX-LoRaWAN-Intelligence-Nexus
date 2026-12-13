@@ -30,7 +30,7 @@ def test_parse_api_key_prefix() -> None:
     prefix = parse_api_key_prefix(key)
 
     assert len(prefix) == 18
-    assert prefix == KEY_PREFIX + key[len(KEY_PREFIX) :][:8]
+    assert prefix == KEY_PREFIX + key.removeprefix(KEY_PREFIX)[:8]
 
 
 def test_hash_and_verify_roundtrip() -> None:

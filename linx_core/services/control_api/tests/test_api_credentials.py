@@ -15,15 +15,15 @@ from linx_shared.models.api_credential import ApiCredential
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 
+from control_api.config import settings
+from control_api.main import app
+from control_api.redis_client import get_redis
 from control_api.services.api_credential_service import (
     ApiCredentialService,
     ExpirationInPastError,
     InvalidApiKeyError,
     InvalidScopeError,
 )
-from control_api.config import settings
-from control_api.main import app
-from control_api.redis_client import get_redis
 
 client = TestClient(app)
 
@@ -280,8 +280,7 @@ def test_last_used_throttled_once_per_minute(
 
 def _api_keys_url(tenant_id, application_id) -> str:
     return (
-        f"/api/v1/tenant/{tenant_id}/applications/{application_id}"
-        "/api-keys"
+        f"/api/v1/tenant/{tenant_id}/applications/{application_id}" "/api-keys"
     )
 
 

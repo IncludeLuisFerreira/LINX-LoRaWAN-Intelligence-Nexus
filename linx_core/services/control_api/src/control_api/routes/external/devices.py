@@ -11,10 +11,10 @@ from linx_shared.schemas.device import DeviceCreate, DeviceResponse
 from sqlalchemy.orm import Session
 
 from control_api.auth import require_external_scope
-from control_api.routes.external.audit import audit_external_request
 from control_api.chirpstack import ChirpStackClient
 from control_api.dependencies import get_chirpstack_client
 from control_api.routes.external.apps import ensure_app, load_app
+from control_api.routes.external.audit import audit_external_request
 from control_api.services.device_service import DeviceService
 
 router = APIRouter(tags=["External"])
@@ -36,7 +36,9 @@ def list_app_devices(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
-    credential: ApiCredential = Depends(require_external_scope("devices:read")),
+    credential: ApiCredential = Depends(
+        require_external_scope("devices:read")
+    ),
     _audit: None = Depends(audit_external_request),
 ) -> list[Device]:
     ensure_app(credential, app_id)

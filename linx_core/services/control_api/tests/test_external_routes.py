@@ -57,18 +57,14 @@ def _credential(db, application, scopes):
 
 
 def test_app_divergent_404(db_session, application):
-    credential, headers = _credential(
-        db_session, application, ["apps:read"]
-    )
+    credential, headers = _credential(db_session, application, ["apps:read"])
     other = Application(
         id=uuid.uuid4(), tenant_id=application.tenant_id, name="Outra"
     )
     db_session.add(other)
     db_session.commit()
 
-    response = client.get(
-        f"/api/v1/ext/v1/apps/{other.id}", headers=headers
-    )
+    response = client.get(f"/api/v1/ext/v1/apps/{other.id}", headers=headers)
 
     assert response.status_code == 404
     assert response.json() == {"detail": "Application not found!"}
@@ -123,16 +119,13 @@ def test_downlink_requires_downlinks_write(db_session, application):
     }
 
 
-def test_request_logged_without_authorization_header(
-    db_session, application
-):
+def test_request_logged_without_authorization_header(db_session, application):
     credential, headers = _credential(
         db_session, application, ["devices:read"]
     )
 
     response = client.get(
-        f"/api/v1/ext/v1/apps/{application.id}/devices"
-        "?skip=0&limit=100",
+        f"/api/v1/ext/v1/apps/{application.id}/devices" "?skip=0&limit=100",
         headers=headers,
     )
     assert response.status_code == 200, response.text

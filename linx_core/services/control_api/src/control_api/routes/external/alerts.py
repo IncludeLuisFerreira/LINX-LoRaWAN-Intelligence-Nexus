@@ -13,9 +13,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from control_api.auth import require_external_scope
-from control_api.routes.external.audit import audit_external_request
 from control_api.models import Alert, Rule
 from control_api.routes.external.apps import ensure_app
+from control_api.routes.external.audit import audit_external_request
 
 router = APIRouter(tags=["External"])
 

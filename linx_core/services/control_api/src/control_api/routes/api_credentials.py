@@ -18,12 +18,12 @@ from linx_shared.models.user import User
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
+from control_api.auth import require_access_token
+from control_api.authorization import ensure_tenant_access
 from control_api.services.api_credential_service import (
     ApiCredentialError,
     ApiCredentialService,
 )
-from control_api.auth import require_access_token
-from control_api.authorization import ensure_tenant_access
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["ApiCredential"])
 

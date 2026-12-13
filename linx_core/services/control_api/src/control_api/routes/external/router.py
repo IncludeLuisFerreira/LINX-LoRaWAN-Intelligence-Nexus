@@ -1,7 +1,8 @@
 """Pacote das rotas externas ``/api/v1/ext/v1`` (#375).
 
-Isolado do contrato interno do edge (``/internal/v1`` + ``X-Edge-Service-Token``):
-a única autenticação aceita aqui é ``Authorization: Bearer linx_live_...``.
+Isolado do contrato interno do edge (``/internal/v1`` +
+``X-Edge-Service-Token``): a única autenticação aceita aqui é
+``Authorization: Bearer linx_live_...``.
 """
 
 from __future__ import annotations

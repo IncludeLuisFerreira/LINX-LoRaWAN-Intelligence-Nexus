@@ -27,11 +27,11 @@ from pydantic import (
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from control_api.require_scope import require_edge_token
 from control_api.services.api_credential_service import (
     ApiCredentialService,
     InvalidApiKeyError,
 )
-from control_api.require_scope import require_edge_token
 
 logger = logging.getLogger(__name__)
 
