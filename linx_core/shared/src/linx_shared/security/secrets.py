@@ -8,15 +8,28 @@ constante por ``hmac.compare_digest``.
 """
 
 import base64
+import binascii
 import hashlib
 import hmac
 import secrets
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 KEY_PREFIX = "linx_live_"
+INGEST_TOKEN_PREFIX = "linx_ingest_"
 RANDOM_BYTES = 32
 PREFIX_RANDOM_LENGTH = 8
 HASH_VERSION = 1
 APP_SERVICE_TOKEN_PEPPER_ENV = "APP_SERVICE_TOKEN_PEPPER"
+
+# Criptografia reversível de segredos de provedor (#376). O envelope é
+# texto versionado, distinto do blob binário do ``app_key``.
+SECRET_ENCRYPTION_KEY_ENV = "LINX_ENCRYPTION_KEY"
+SECRET_KEY_SIZE = 32
+SECRET_NONCE_SIZE = 12
+SECRET_KEY_ID_SIZE = 4
+SECRET_ENVELOPE_VERSION = "v1"
 
 SCOPE_ALLOWLIST: frozenset[str] = frozenset(
     {
@@ -28,6 +41,8 @@ SCOPE_ALLOWLIST: frozenset[str] = frozenset(
         "telemetry:read",
         "webhooks:read",
         "webhooks:write",
+        "network:read",
+        "network:write",
     }
 )
 
@@ -108,3 +123,136 @@ def app_service_token_matches(
     return hmac.compare_digest(
         provided_token.encode("utf-8"), expected.encode("utf-8")
     )
+
+
+class SecretEncryptionError(ValueError):
+    """Falha ao carregar a chave ou processar o envelope de segredo."""
+
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(text: str) -> bytes:
+    padded = text + "=" * (-len(text) % 4)
+    return base64.urlsafe_b64decode(padded.encode("ascii"))
+
+
+def load_secret_encryption_key(raw: str) -> bytes:
+    """Decodifica ``LINX_ENCRYPTION_KEY`` em 32 bytes.
+
+    Aceita hex de 64 caracteres ou base64 de 32 bytes. Valores de ambiente
+    legados com pelo menos 32 caracteres (mas que não decodificam em 32
+    bytes) são derivados via SHA-256, mantendo o contrato ``min_length=32``
+    já usado pelo ``ControleSettings``.
+    """
+    value = (raw or "").strip()
+    if not value:
+        raise SecretEncryptionError(
+            f"{SECRET_ENCRYPTION_KEY_ENV} is required and must not be empty"
+        )
+
+    if len(value) == SECRET_KEY_SIZE * 2:
+        try:
+            return bytes.fromhex(value)
+        except ValueError:
+            pass
+
+    try:
+        decoded = _b64url_decode(value)
+    except (binascii.Error, ValueError, UnicodeEncodeError):
+        decoded = b""
+    if len(decoded) == SECRET_KEY_SIZE:
+        return decoded
+
+    if len(value.encode("utf-8")) >= SECRET_KEY_SIZE:
+        return hashlib.sha256(value.encode("utf-8")).digest()
+
+    raise SecretEncryptionError(
+        f"{SECRET_ENCRYPTION_KEY_ENV} must be 64 hex characters, base64 "
+        f"encoding {SECRET_KEY_SIZE} bytes, or at least "
+        f"{SECRET_KEY_SIZE} characters"
+    )
+
+
+def _validate_secret_key(key: bytes) -> None:
+    if not isinstance(key, bytes) or len(key) != SECRET_KEY_SIZE:
+        raise SecretEncryptionError(
+            f"encryption key must be exactly {SECRET_KEY_SIZE} bytes"
+        )
+
+
+def _secret_key_id(key: bytes) -> bytes:
+    return hashlib.sha256(key).digest()[:SECRET_KEY_ID_SIZE]
+
+
+def encrypt_secret(plaintext: str, key: bytes) -> str:
+    """Criptografa texto com AES-256-GCM em envelope ``v1|...``."""
+    _validate_secret_key(key)
+    if not isinstance(plaintext, str):
+        raise SecretEncryptionError("secret plaintext must be a string")
+
+    nonce = secrets.token_bytes(SECRET_NONCE_SIZE)
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
+    return "|".join(
+        (
+            SECRET_ENVELOPE_VERSION,
+            _secret_key_id(key).hex(),
+            _b64url_encode(nonce),
+            _b64url_encode(ciphertext),
+        )
+    )
+
+
+def decrypt_secret(blob: str, key: bytes) -> str:
+    """Descriptografa o envelope ``v1|key_id|nonce|ciphertext``."""
+    _validate_secret_key(key)
+    if not isinstance(blob, str):
+        raise SecretEncryptionError("secret envelope must be a string")
+
+    parts = blob.split("|")
+    if len(parts) != 4:
+        raise SecretEncryptionError("invalid secret envelope")
+    version, stored_key_id, nonce_text, ciphertext_text = parts
+    if version != SECRET_ENVELOPE_VERSION:
+        raise SecretEncryptionError(
+            f"unsupported secret envelope version: {version}"
+        )
+    if not hmac.compare_digest(stored_key_id, _secret_key_id(key).hex()):
+        raise SecretEncryptionError(
+            "could not decrypt secret: wrong key (key identifier mismatch)"
+        )
+
+    try:
+        nonce = _b64url_decode(nonce_text)
+        ciphertext = _b64url_decode(ciphertext_text)
+        plaintext = AESGCM(key).decrypt(nonce, ciphertext, None)
+    except (InvalidTag, binascii.Error, ValueError):
+        raise SecretEncryptionError(
+            "could not decrypt secret: wrong key or corrupted blob"
+        ) from None
+    return plaintext.decode("utf-8")
+
+
+def generate_ingest_token() -> str:
+    """Gera ``linx_ingest_<base64url(32 bytes sem padding)>``."""
+    return INGEST_TOKEN_PREFIX + _b64url_encode(
+        secrets.token_bytes(RANDOM_BYTES)
+    )
+
+
+def hash_ingest_token(
+    token: str, pepper: str, version: int = HASH_VERSION
+) -> bytes:
+    """Calcula o HMAC-SHA256+pepper do token de ingestão."""
+    return hash_api_key(token, pepper, version)
+
+
+def verify_ingest_token(
+    token: str,
+    token_hash: bytes,
+    pepper: str,
+    version: int = HASH_VERSION,
+) -> bool:
+    """Compara em tempo constante o token com o hash armazenado."""
+    return verify_api_key(token, token_hash, pepper, version)

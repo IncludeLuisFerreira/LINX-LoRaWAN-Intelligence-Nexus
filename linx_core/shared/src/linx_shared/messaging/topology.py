@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from linx_shared.jobs.constants import (
     JOB_TYPE_PROVISION_APPLICATION,
@@ -15,6 +16,12 @@ from linx_shared.jobs.constants import (
     PROVISIONING_DLQ,
     PROVISIONING_QUEUE,
     PROVISIONING_REQUESTED,
+)
+from linx_shared.messaging.events import (
+    CANONICAL_EXCHANGE,
+    CANONICAL_EXCHANGE_TYPE,
+    canonical_queue,
+    canonical_routing_key,
 )
 
 
@@ -66,6 +73,62 @@ def job_type_topology(
 JOB_TYPE_TOPOLOGIES: tuple[JobTypeTopology, ...] = (
     job_type_topology(JOB_TYPE_PROVISION_APPLICATION),
 )
+
+
+@dataclass(frozen=True)
+class CanonicalTopology:
+    """Exchange, routing key e fila canônicos de uma aplicação (#376)."""
+
+    app_id: str
+    exchange: str
+    exchange_type: str
+    durable: bool
+    routing_key: str
+    queue: str
+    binding_key: str
+
+
+def canonical_topology(app_id: str) -> CanonicalTopology:
+    """Deriva a topologia canônica do app sem tocar no broker."""
+    cleaned = (app_id or "").strip()
+    if not cleaned:
+        raise ValueError("app_id não pode ser vazio")
+    routing_key = canonical_routing_key(cleaned)
+    return CanonicalTopology(
+        app_id=cleaned,
+        exchange=CANONICAL_EXCHANGE,
+        exchange_type=CANONICAL_EXCHANGE_TYPE,
+        durable=True,
+        routing_key=routing_key,
+        queue=canonical_queue(cleaned),
+        binding_key=routing_key,
+    )
+
+
+def declare_canonical_topology(channel: Any, app_id: str) -> CanonicalTopology:
+    """Aplica a topologia canônica idempotente no canal.
+
+    Declara exchange, fila e binding.
+
+    Assim como ``jobs.broker.declare_topology``, não importa Pika: o canal é
+    usado por duck typing. Pode ser chamada a cada publicação.
+    """
+    topology = canonical_topology(app_id)
+    channel.exchange_declare(
+        exchange=topology.exchange,
+        exchange_type=topology.exchange_type,
+        durable=topology.durable,
+    )
+    channel.queue_declare(
+        queue=topology.queue,
+        durable=topology.durable,
+    )
+    channel.queue_bind(
+        queue=topology.queue,
+        exchange=topology.exchange,
+        routing_key=topology.binding_key,
+    )
+    return topology
 
 
 def topologies_for(job_types: Sequence[str]) -> tuple[JobTypeTopology, ...]:

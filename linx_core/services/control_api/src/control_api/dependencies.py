@@ -3,6 +3,8 @@ from functools import lru_cache
 from threading import Lock
 
 from linx_shared.clients.docker_provisioner import DockerProvisionerClient
+from linx_shared.messaging.pika_adapter import PikaPublisher
+from linx_shared.messaging.publisher import CanonicalEventPublisher
 
 from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
@@ -44,6 +46,25 @@ def close_chirpstack_client() -> None:
         if _build_chirpstack_client.cache_info().currsize:
             _build_chirpstack_client().close()
             _build_chirpstack_client.cache_clear()
+
+
+@lru_cache
+def _build_canonical_publisher() -> CanonicalEventPublisher | None:
+    if not (settings.rabbitmq_amqp_url or "").strip():
+        return None
+    return CanonicalEventPublisher(PikaPublisher(settings.rabbitmq_amqp_url))
+
+
+def get_canonical_publisher() -> CanonicalEventPublisher | None:
+    return _build_canonical_publisher()
+
+
+def close_canonical_publisher() -> None:
+    if _build_canonical_publisher.cache_info().currsize:
+        publisher = _build_canonical_publisher()
+        if publisher is not None:
+            publisher.close()
+        _build_canonical_publisher.cache_clear()
 
 
 @lru_cache

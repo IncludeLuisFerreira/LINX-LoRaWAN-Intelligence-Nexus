@@ -133,7 +133,7 @@ def test_missing_scope_403(db_session, credential):
     assert getattr(exc.value, "status_code", None) == 403
 
 
-def test_ingest_stub_501(db_session):
+def test_ingest_missing_connection_404(db_session):
     with pytest.raises(Exception) as exc:
         get_ingest_connection(
             "11111111-1111-1111-1111-111111111111",
@@ -141,4 +141,4 @@ def test_ingest_stub_501(db_session):
             db=db_session,
         )
 
-    assert getattr(exc.value, "status_code", None) == 501
+    assert getattr(exc.value, "status_code", None) == 404

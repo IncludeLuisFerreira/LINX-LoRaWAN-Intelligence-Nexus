@@ -1,9 +1,10 @@
-"""Regra de negócio de devices compartilhada pelas rotas (#375)."""
+"""Regra de negócio de devices compartilhada pelas rotas (#375/#376)."""
 
 from __future__ import annotations
 
 import logging
 import uuid
+from typing import Any
 
 from fastapi import HTTPException, status
 from linx_shared.core.exceptions import ExternalServiceError
@@ -15,8 +16,17 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
+from control_api.providers.base import (
+    DeviceProfileNotFound,
+    ProviderError,
+    ProviderValidationError,
+)
+from control_api.providers.factory import get_adapter
+from control_api.services.network_connection_service import (
+    resolve_default_connection,
+    resolve_device_connection,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +50,7 @@ class DeviceService:
     def provision(
         self,
         db: Session,
-        chirpstack: ChirpStackClient,
+        chirpstack: Any,
         payload: DeviceCreate,
     ) -> Device:
         application = db.get(Application, payload.app_id)
@@ -50,26 +60,8 @@ class DeviceService:
                 detail="Application not found!",
             )
 
-        try:
-            profiles = chirpstack.list_device_profiles(
-                str(application.tenant_id)
-            )
-        except ExternalServiceError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    "Failed to validate device profile in ChirpStack: "
-                    f"{exc.message}"
-                ),
-            ) from exc
-
-        if str(payload.device_profile_id) not in {
-            profile.id for profile in profiles
-        }:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Device profile not found for this tenant!",
-            )
+        connection = resolve_default_connection(db, application)
+        adapter = get_adapter(connection, chirpstack_client=chirpstack)
 
         existing = (
             db.query(Device).filter(Device.dev_eui == payload.dev_eui).first()
@@ -80,23 +72,22 @@ class DeviceService:
                 detail="Device already exists!",
             )
 
-        encrypted_app_key = encrypt_app_key(
-            payload.app_key, settings.app_key_encryption_key_bytes
-        )
-
-        created = False
         try:
-            chirpstack.create_device_for_app(
-                dev_eui=payload.dev_eui,
-                application_id=str(payload.app_id),
-                device_profile_id=str(payload.device_profile_id),
-                join_eui=payload.join_eui,
-            )
-            created = True
-            chirpstack.create_device_keys(payload.dev_eui, payload.app_key)
+            adapter.provision_device(payload, payload.app_key, connection)
+        except DeviceProfileNotFound as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except ProviderValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "Failed to validate device profile in ChirpStack: "
+                    f"{exc.message}"
+                ),
+            ) from exc
         except ExternalServiceError as exc:
-            if created:
-                self._delete_device_best_effort(chirpstack, payload.dev_eui)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=(
@@ -104,6 +95,15 @@ class DeviceService:
                     f"{exc.message}"
                 ),
             ) from exc
+        except ProviderError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+        encrypted_app_key = encrypt_app_key(
+            payload.app_key, settings.app_key_encryption_key_bytes
+        )
 
         new_device = Device(
             dev_eui=payload.dev_eui,
@@ -112,13 +112,15 @@ class DeviceService:
             app_key=encrypted_app_key,
             device_profile_id=payload.device_profile_id,
             nickname=payload.nickname,
+            network_connection_id=connection.id,
+            external_provider_device_id=payload.dev_eui,
         )
         db.add(new_device)
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
-            # Não compensar o ChirpStack aqui: numa corrida de dev_eui, o
+            # Não compensar o provedor aqui: numa corrida de dev_eui, o
             # registro vencedor pode pertencer a outra request; deletar
             # removeria o device correto. A UNIQUE do banco resolve.
             raise HTTPException(
@@ -131,7 +133,7 @@ class DeviceService:
     def remove_by_dev_eui(
         self,
         db: Session,
-        chirpstack: ChirpStackClient,
+        chirpstack: Any,
         app_id: uuid.UUID,
         dev_eui: str,
     ) -> None:
@@ -147,9 +149,18 @@ class DeviceService:
                 detail="Device not found!",
             )
 
+        application = db.get(Application, app_id)
+        if application is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Application not found!",
+            )
+        connection = resolve_device_connection(db, device, application)
+        adapter = get_adapter(connection, chirpstack_client=chirpstack)
+
         db.delete(device)
         db.commit()
-        self._delete_device_best_effort(chirpstack, normalized)
+        self._delete_device_best_effort(adapter, connection, normalized)
 
     def update_nickname(
         self, db: Session, device_id: uuid.UUID, nickname: str | None
@@ -167,12 +178,12 @@ class DeviceService:
 
     @staticmethod
     def _delete_device_best_effort(
-        chirpstack: ChirpStackClient, dev_eui: str
+        adapter: Any, connection: Any, dev_eui: str
     ) -> None:
         try:
-            chirpstack.delete_device(dev_eui)
-        except ExternalServiceError:
+            adapter.deprovision_device(dev_eui, connection)
+        except (ExternalServiceError, ProviderError):
             logger.warning(
-                "Failed to delete device %s in ChirpStack; continuing",
+                "Failed to delete device %s in provider; continuing",
                 dev_eui,
             )

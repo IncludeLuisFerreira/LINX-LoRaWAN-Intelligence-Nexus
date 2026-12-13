@@ -34,6 +34,7 @@ import {
   type ApplicationFormData,
 } from './ApplicationFormModal';
 import { ApiCredentialsCard } from './ApiCredentialsCard';
+import { NetworkConnectionsCard } from './NetworkConnectionsCard';
 import { WebhooksCard } from './WebhooksCard';
 
 type LoadResult = {
@@ -347,6 +348,7 @@ export default function ApplicationDetailPage() {
             content: (
               <div className="space-y-4">
                 <ApiCredentialsCard tenantId={tenantId} appId={appId} />
+                <NetworkConnectionsCard tenantId={tenantId} appId={appId} />
                 <WebhooksCard tenantId={tenantId} appId={appId} />
               </div>
             ),
