@@ -59,6 +59,32 @@ services:
     depends_on:
       - mosquitto
 
+  # One-shot: importa os device profiles do Linx (globais, AU915) no primeiro
+  # boot, para o wizard de onboarding nao ficar sem perfil. Idempotente: o
+  # importador faz upsert por device/regiao/firmware. Repete enquanto o
+  # PostgreSQL/migracoes do ChirpStack nao estiverem prontos.
+  chirpstack-device-profiles-init:
+    image: chirpstack/chirpstack:4
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        i=0;
+        until chirpstack -c /etc/chirpstack import-device-profiles -d /device-profiles; do
+        i=$$((i+1));
+        if [ $$i -ge 30 ]; then echo "device-profile import failed" >&2; exit 1; fi;
+        echo "chirpstack not ready, retrying ($$i/30)..." >&2;
+        sleep 5;
+        done
+    environment:
+      - POSTGRESQL_HOST=postgres
+    volumes:
+      - ./configuration/chirpstack:/etc/chirpstack:ro
+      - ./device-profiles-seed:/device-profiles:ro
+    depends_on:
+      - postgres
+      - chirpstack
+
   chirpstack-rest-api:
     image: chirpstack/chirpstack-rest-api:4
     restart: unless-stopped
