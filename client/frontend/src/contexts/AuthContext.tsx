@@ -26,6 +26,7 @@ import {
   setUnauthorizedHandler,
   subscribeAccessToken,
 } from '../services/api';
+import { broadcastLogout, subscribeAuthChannel } from '../services/authChannel';
 import { decodeToken, getPermissions } from '../utils/jwt';
 
 interface AuthContextValue {
@@ -97,6 +98,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Sem limpar o throttle, um novo login logo após o logout ficaria
     // bloqueado no redirect automático por até 60s.
     clearLoginRedirect();
+    // As outras abas da mesma origem deslogam sem re-POST (o cookie já foi
+    // apagado por esta aba).
+    broadcastLogout();
 
     const pending = logoutRequest()
       .catch(() => {
@@ -135,6 +139,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUnauthorizedHandler(null);
     };
   }, [logout, navigate]);
+
+  // Logout disparado em outra aba: só limpa o estado local e navega. Não
+  // re-POSTa /auth/logout (o cookie já foi apagado) nem re-emite o broadcast
+  // (evita loop entre abas).
+  useEffect(() => {
+    return subscribeAuthChannel(() => {
+      clearAccessToken();
+      invalidateRefresh();
+      clearLoginRedirect();
+      navigate('/login', { replace: true });
+    });
+  }, [navigate]);
 
   // Restaura a sessão no reload usando o cookie httpOnly. A Promise é
   // compartilhada (single-flight); o próprio refresh aplica o token na fonte
