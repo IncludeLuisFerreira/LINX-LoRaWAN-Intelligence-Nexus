@@ -58,6 +58,9 @@ class ControleSettings(Settings):
     notifications_api_url: str = ""
     notifications_service_token: str = Field(default="", repr=False)
     notifications_timeout_seconds: float = 10.0
+    telemetry_consumer_url: str = ""
+    telemetry_service_token: str = Field(default="", repr=False)
+    telemetry_timeout_seconds: float = 10.0
     mosquitto_admin_host: str = ""
     mosquitto_admin_port: int = 8883
     mosquitto_admin_username: str = "linx-admin"
