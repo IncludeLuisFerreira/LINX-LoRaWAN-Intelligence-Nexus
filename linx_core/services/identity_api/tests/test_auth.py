@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from http.cookies import Morsel, SimpleCookie
 from uuid import UUID, uuid4
 
+import fakeredis
 import jwt
 import pytest
 from argon2 import PasswordHasher
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from identity_api.config import settings
 from identity_api.main import app
+from identity_api.redis_client import get_redis
 from identity_api.security import (
     ACCESS_TOKEN_AUDIENCE,
     JWT_ISSUER,
@@ -57,6 +59,20 @@ def db_connection() -> Generator[Connection, None, None]:
     app.dependency_overrides.pop(get_db, None)
     transaction.rollback()
     connection.close()
+
+
+@pytest.fixture(autouse=True)
+def fake_redis() -> Generator[fakeredis.FakeRedis, None, None]:
+    """Redis em memória: a suíte nunca toca um Redis real."""
+    fake = fakeredis.FakeRedis(decode_responses=True)
+
+    def override() -> fakeredis.FakeRedis:
+        return fake
+
+    app.dependency_overrides[get_redis] = override
+    yield fake
+    app.dependency_overrides.pop(get_redis, None)
+    fake.flushall()
 
 
 def _public_key() -> str:
@@ -802,3 +818,51 @@ def test_logout_clears_refresh_cookie():
     assert cookie["path"] == "/api/v1/auth"
     assert cookie["max-age"] == "0" or cookie["expires"]
     assert "refresh_token" not in client.cookies
+
+
+def test_logout_revokes_refresh_token(fake_redis):
+    _create_user()
+    refresh_token, _ = _login()
+    jti = _claims(refresh_token)["jti"]
+    client.cookies.set("refresh_token", refresh_token)
+
+    response = client.post(LOGOUT_URL)
+
+    assert response.status_code == 204
+    assert fake_redis.get(f"refresh:revoked:{jti}") == "1"
+    assert 'refresh_token=""' in response.headers["set-cookie"]
+
+
+def test_refresh_rejects_revoked_token(fake_redis):
+    _create_user()
+    refresh_token, _ = _login()
+    client.cookies.set("refresh_token", refresh_token)
+    client.post(LOGOUT_URL)
+
+    _assert_refresh_unauthorized(_post_refresh(refresh_token))
+
+
+def test_refresh_accepts_non_revoked_token(fake_redis):
+    _create_user()
+    refresh_token, _ = _login()
+
+    assert _post_refresh(refresh_token).status_code == 200
+
+
+def test_logout_without_cookie_is_idempotent(fake_redis):
+    client.cookies.clear()
+
+    response = client.post(LOGOUT_URL)
+
+    assert response.status_code == 204
+    assert fake_redis.keys("refresh:revoked:*") == []
+
+
+def test_logout_with_invalid_cookie_still_clears(fake_redis):
+    client.cookies.set("refresh_token", "not-a-jwt")
+
+    response = client.post(LOGOUT_URL)
+
+    assert response.status_code == 204
+    assert 'refresh_token=""' in response.headers["set-cookie"]
+    assert fake_redis.keys("refresh:revoked:*") == []

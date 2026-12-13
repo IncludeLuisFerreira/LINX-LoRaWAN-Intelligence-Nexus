@@ -21,12 +21,15 @@ from pydantic import (
     Field,
     StringConstraints,
 )
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
 from identity_api.rate_limit import limiter
+from identity_api.redis_client import get_redis
 from identity_api.security import (
     ACCESS_TOKEN_TTL,
     DUMMY_PASSWORD_HASH,
@@ -48,6 +51,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
+REFRESH_REVOKED_KEY_PREFIX = "refresh:revoked"
 INVALID_CREDENTIALS = "Invalid email or password"
 INVALID_REFRESH_TOKEN = "Invalid refresh token"
 CSRF_HEADER = "X-Requested-With"
@@ -272,6 +276,7 @@ def refresh(
         str | None, Header(alias=CSRF_HEADER, include_in_schema=False)
     ] = None,
     refresh_token: Annotated[str | None, Cookie()] = None,
+    redis: Redis = Depends(get_redis),
     db: Session = Depends(get_db),
 ) -> TokenResponse:
     _require_csrf_header(x_requested_with)
@@ -280,8 +285,19 @@ def refresh(
         _refresh_unauthorized()
 
     try:
-        user_id, _ = decode_refresh_token(refresh_token)
+        user_id, jti = decode_refresh_token(refresh_token)
     except ValueError:
+        _refresh_unauthorized()
+
+    try:
+        revoked = redis.exists(f"{REFRESH_REVOKED_KEY_PREFIX}:{jti}")
+    except RedisError:
+        # Política fail-open (Q5): sem Redis, não derruba o refresh; o cookie
+        # httpOnly continua sendo o controle primário da sessão.
+        logger.info("auth.refresh_revocation_check_failed")
+        revoked = False
+    if revoked:
+        logger.info("auth.refresh_revoked")
         _refresh_unauthorized()
 
     user = db.get(User, user_id)
@@ -298,8 +314,33 @@ def refresh(
     status_code=status.HTTP_204_NO_CONTENT,
     responses={204: {"description": "Refresh cookie cleared"}},
 )
-def logout(response: Response) -> None:
-    """Apaga o cookie httpOnly de refresh; o access token é só em memória."""
+def logout(
+    response: Response,
+    refresh_token: Annotated[str | None, Cookie()] = None,
+    redis: Redis = Depends(get_redis),
+) -> None:
+    """Revoga o refresh token e apaga o cookie httpOnly.
+
+    A revogação é best-effort: a limpeza do cookie continua sendo o controle
+    primário e o logout é idempotente (`204` mesmo sem cookie ou com token
+    inválido/expirado).
+    """
+    if refresh_token:
+        try:
+            _, jti = decode_refresh_token(refresh_token)
+        except ValueError:
+            jti = None
+        if jti:
+            try:
+                redis.setex(
+                    f"{REFRESH_REVOKED_KEY_PREFIX}:{jti}",
+                    int(REFRESH_TOKEN_TTL.total_seconds()),
+                    "1",
+                )
+            except RedisError:
+                logger.info("auth.logout_revocation_failed")
+            else:
+                logger.info("auth.logout_revoked jti=%s", jti)
     response.delete_cookie(
         key=REFRESH_COOKIE_NAME,
         path=REFRESH_COOKIE_PATH,
