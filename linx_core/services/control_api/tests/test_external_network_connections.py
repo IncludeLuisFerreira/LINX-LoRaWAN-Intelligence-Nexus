@@ -110,6 +110,25 @@ def test_create_and_list_masked(external_context):
     assert "ingest_token" not in items[0]
 
 
+def test_duplicate_name_returns_409(external_context):
+    headers = _credential(external_context, ["network:read", "network:write"])
+
+    first = client.post(
+        _url(external_context), json=_payload(), headers=headers
+    )
+    assert first.status_code == 201, first.text
+
+    duplicate = client.post(
+        _url(external_context), json=_payload(), headers=headers
+    )
+
+    assert duplicate.status_code == 409, duplicate.text
+    assert "already exists" in duplicate.json()["detail"]
+
+    listing = client.get(_url(external_context), headers=headers)
+    assert len(listing.json()) == 1
+
+
 def test_rotate_and_delete(external_context):
     headers = _credential(external_context, ["network:write"])
 

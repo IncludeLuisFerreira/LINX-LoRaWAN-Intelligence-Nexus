@@ -176,6 +176,25 @@ def test_create_invalid_config_422(application, jwt_private_key):
     assert response.status_code == 422
 
 
+def test_duplicate_name_returns_409(application, jwt_private_key):
+    _create(application, jwt_private_key)
+
+    response = client.post(
+        _url(application),
+        json=_payload(),
+        headers=_jwt_headers(jwt_private_key, application.tenant_id),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "already exists" in response.json()["detail"]
+
+    listing = client.get(
+        _url(application),
+        headers=_jwt_headers(jwt_private_key, application.tenant_id),
+    )
+    assert len(listing.json()) == 1
+
+
 def test_member_cannot_create(application, jwt_private_key):
     response = client.post(
         _url(application),

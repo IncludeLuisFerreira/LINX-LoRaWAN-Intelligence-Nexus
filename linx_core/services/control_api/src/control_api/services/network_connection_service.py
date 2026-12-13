@@ -21,6 +21,7 @@ from linx_shared.security.secrets import (
     load_secret_encryption_key,
 )
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
@@ -46,6 +47,10 @@ class InvalidProviderConfigError(NetworkConnectionError):
 
 class NetworkConnectionNotFoundError(NetworkConnectionError):
     status_code = 404
+
+
+class DuplicateNetworkConnectionError(NetworkConnectionError):
+    status_code = 409
 
 
 def encrypt_config(config: dict[str, Any]) -> bytes | None:
@@ -166,7 +171,14 @@ class NetworkConnectionService:
             )
 
         db.add(connection)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise DuplicateNetworkConnectionError(
+                "A network connection with this name already exists for "
+                "the application"
+            ) from exc
         db.refresh(connection)
         return connection, token
 
