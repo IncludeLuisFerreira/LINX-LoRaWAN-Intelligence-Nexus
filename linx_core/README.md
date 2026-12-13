@@ -23,7 +23,7 @@ linx_core/
 │   │   ├── docker-entrypoint.sh
 │   │   ├── alembic.ini
 │   │   ├── migrations/        # Alembic (dono: control_api)
-│   │   ├── src/control_api/  # main.py + routes/ + sync/ + grpc_server/
+│   │   ├── src/control_api/  # main.py + routes/ + sync.py + grpc_server.py
 │   │   └── tests/
 │   ├── docker_provisioner/    # microserviço gRPC (DockerProvisioner) → :50052
 │   │   ├── pyproject.toml
@@ -88,7 +88,7 @@ linx_core/
 Arquitetura do fluxo assíncrono de provisionamento:
 
 ```
-identity_api ──(job + outbox)──> Postgres
+control_api ──(job + outbox)──> Postgres
       │                              │
       │                              └── outbox relay ──> RabbitMQ (linx.jobs.provisioning)
       │                                                        │
@@ -99,7 +99,7 @@ identity_api ──(job + outbox)──> Postgres
       └── GET /jobs/{id} <── Postgres <── estado final <── jobs_status_worker <──────────────┘
 ```
 
-O `identity_api` responde `202 Accepted` sem esperar o container. O
+O `control_api` responde `202 Accepted` sem esperar o container. O
 `jobs_worker` consome a fila de comandos, executa o handler e publica eventos
 de status na exchange `linx.jobs.events`, que os roteia para a fila
 `linx.jobs.status`. O `jobs_status_worker` consome essa fila e persiste o
@@ -239,13 +239,15 @@ host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
 | `POST` | `.../api-keys/{credential_id}/rotate` | Rotaciona a chave da credencial. |
 | `DELETE` | `.../api-keys/{credential_id}` | Revoga a credencial. |
 | `POST`/`GET`/`PATCH`/`DELETE` | `/api/v1/tenant/{id}/applications/{app_id}/webhooks[/...]` | Config de webhooks e log de entregas (#367). |
+| `POST`/`GET`/`PATCH`/`DELETE` | `/api/v1/tenant/{id}/applications/{app_id}/network-connections[/...]` | Conexões southbound (#376); espelho externo em `/api/v1/ext/v1/apps/{app_id}/network-connections`. |
 | `*` | `/internal/v1/...` | Rotas internas chamadas pelo `integration_edge` via `X-Edge-Service-Token` (apps, devices, alerts, downlinks, webhooks, credenciais). |
 | `*` | `/api/v1/ext/v1/...` | API externa headless; OpenAPI público dedicado em `/api/v1/ext/v1/openapi.json`. |
 | `GET`  | `/health` | Health check do banco (público, interno). |
 
 - JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).
 - Autorização por tenant via claims `tenant:<id>:read`/`tenant:<id>:admin`;
-  `X-Service-Token` continua aceito para chamadas internas.
+  `X-Service-Token` continua aceito nas rotas de serviço legadas, mas **não**
+  em `/internal/v1` (que exige `X-Edge-Service-Token`).
 - `tenant_id` é derivado da aplicação; se enviado, precisa coincidir.
 - Falha de `SyncRule` mantém a regra `pending`, grava erro/tentativa e o loop
   de retry reenvia com backoff; após `RULE_SYNC_MAX_ATTEMPTS`, marca `failed`.
@@ -580,6 +582,14 @@ poetry -C services/integration_edge run uvicorn integration_edge.main:app --port
 poetry -C services/telemetry_edge run uvicorn telemetry_edge.main:app --port 8013
 ```
 
+> `integration_edge`/`telemetry_edge` precisam de `EDGE_SERVICE_TOKEN` (e demais
+> segredos da API externa), que ficam em `control_api.env`, não no `.env`. Em
+> modo host, carregue-o antes de subir os dois:
+>
+> ```bash
+> set -a; . ./control_api.env; set +a
+> ```
+
 > `poetry -C <serviço>` executa o comando com o diretório de trabalho do
 > serviço; por isso o `task run` carrega o `.env` da raiz antes de subir os
 > processos.
@@ -748,7 +758,7 @@ Resposta esperada (`200`):
 | `SMTP_USE_TLS` / `SMTP_USE_SSL` | STARTTLS (587) ou TLS implícito (465). | `true` / `false` |
 | `NOTIFICATION_APPS` | JSON por `application_id` com `channels`, `telegram_chat_id` e `email_to`. | `{}` |
 | `EDGE_SERVICE_TOKEN` | Token de serviço compartilhado entre `integration_edge`, `control_api` (`X-Edge-Service-Token`) e `telemetry_edge`; vem de `control_api.env`. | *(obrigatório)* |
-| `EXT_REDIS_URL` | Redis da API externa: DB 2 (cache/rate limit do edge), DB 3 (fan-out do `telemetry_edge`). | `redis://redis:6379/2` (edge) / `.../3` (telemetria) |
+| `EXT_REDIS_URL` | Redis da API externa: DB 2 (edge), DB 3 (telemetria no Compose; default local `localhost:6379/0`). | `redis://redis:6379/2` / `.../3` |
 | `LINX_KEY_PEPPER` / `LINX_ENCRYPTION_KEY` | Pepper de hash e chave de criptografia das API keys externas (#375). | *(obrigatório)* |
 | `EXT_CACHE_TTL_SECONDS` / `EXT_API_RATE_LIMIT_DEFAULT` / `EXT_RATE_LIMIT_FAIL_OPEN` | Cache e limite por credencial da API externa. | `30` / `60/minute` / `false` |
 | `RABBIT_URL` | Broker central consumido pelo `telemetry_edge`. | *(obrigatório)* |

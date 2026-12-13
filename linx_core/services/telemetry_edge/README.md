@@ -72,7 +72,7 @@ a migration é útil para provisionar o TimescaleDB fora do processo.
 | `TELEMETRY_STORE_URL` | — | TimescaleDB central (obrigatória). |
 | `TELEMETRY_STORE_SCHEMA` | `public` | Schema do store. |
 | `WEBHOOK_DB_URL` | — | Postgres principal para webhooks. |
-| `EXT_REDIS_URL` | `redis://redis:6379/3` | Redis de fan-out/tickets (DB 3, separado do edge em DB 2). |
+| `EXT_REDIS_URL` | `redis://redis:6379/3` (Compose) | Redis de fan-out/tickets. Compose usa DB 3; o default local do código é `localhost:6379/0` — defina explicitamente. |
 | `EDGE_SERVICE_TOKEN` | — | Revalida a identidade vinda do edge (vem de `control_api.env`; o Compose o injeta aqui). |
 | `STREAM_TICKET_SECRET` / `STREAM_TICKET_TTL_SECONDS` | — / `60` | Ticket do SSE; se vazio, cai para `EDGE_SERVICE_TOKEN`. |
 | `HTTP_HOST` / `HTTP_PORT` | `0.0.0.0` / `8000` | Bind HTTP. |
@@ -83,6 +83,9 @@ a migration é útil para provisionar o TimescaleDB fora do processo.
 poetry install
 poetry run uvicorn telemetry_edge.main:app --port 8013
 ```
+
+> Precisa de `EDGE_SERVICE_TOKEN` do `control_api.env` (não do `.env`):
+> `set -a; . ../../control_api.env; set +a`.
 
 ## Testes
 

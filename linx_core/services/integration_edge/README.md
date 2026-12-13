@@ -79,6 +79,9 @@ poetry install
 poetry run uvicorn integration_edge.main:app --port 8012
 ```
 
+> Precisa de `EDGE_SERVICE_TOKEN` (e demais segredos da API externa) do
+> `control_api.env`, não do `.env`: `set -a; . ../../control_api.env; set +a`.
+
 ## Testes
 
 ```bash

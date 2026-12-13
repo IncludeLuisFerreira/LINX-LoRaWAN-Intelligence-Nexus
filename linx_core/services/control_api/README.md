@@ -23,13 +23,12 @@ control_api/
 │   ├── main.py                 # create_app, lifespan, gRPC
 │   ├── config.py               # ControleSettings (fail-closed)
 │   ├── auth.py / authorization.py / require_scope.py   # JWT + RBAC + scopes
-│   ├── grpc_server.py          # AgentBridge: ReportViolation, SyncRule
+│   ├── grpc_server.py          # AgentBridge: apenas ReportViolation (SyncRule/ingest = UNIMPLEMENTED)
 │   ├── grpc_client.py          # cliente DockerProvisioner (delete de app)
 │   ├── chirpstack.py           # integração ChirpStack (gRPC)
 │   ├── rabbitmq_client.py      # provisionamento de credencial/vhost
 │   ├── mqtt_admin.py           # isolamento Mosquitto por tenant
 │   ├── notifications_client.py # dispara alertas no notifications_api
-│   ├── network_connections.py  # conexões southbound (#376)
 │   ├── sync.py                 # loop de sincronização de regras
 │   ├── services/               # regras de domínio (device, downlink, ...)
 │   └── routes/
@@ -68,6 +67,7 @@ control_api/
 | Jobs | `/api/v1/tenant/{id}/jobs/{job_id}` | Status do job de provisionamento. |
 | API keys | `/api/v1/tenant/{id}/applications/{id}/api-keys` | Cria/lista/rotaciona/remove credenciais da API externa. |
 | Webhooks (JWT) | `/api/v1/tenant/{id}/applications/{id}/webhooks` | Config e log de entregas. |
+| Network connections | `/api/v1/tenant/{id}/applications/{app_id}/network-connections[/...]` | Conexões southbound (#376); espelho externo em `/api/v1/ext/v1/apps/{app_id}/network-connections` (scopes `network:read`/`network:write`). |
 | Internos | `/internal/v1/...` | Chamados pelo `integration_edge` via `X-Edge-Service-Token` (apps, devices, alerts, downlinks, webhooks, credenciais). |
 | Externos | `/api/v1/ext/v1/...` | API externa headless (OpenAPI público dedicado). |
 | Health | `/health` | Health check do banco. |
