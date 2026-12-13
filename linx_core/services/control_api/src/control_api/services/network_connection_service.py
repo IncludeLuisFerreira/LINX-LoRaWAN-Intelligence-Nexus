@@ -170,16 +170,12 @@ class NetworkConnectionService:
         db.refresh(connection)
         return connection, token
 
-    def list(
-        self, db: Session, app_id: uuid.UUID
-    ) -> list[NetworkConnection]:
+    def list(self, db: Session, app_id: uuid.UUID) -> list[NetworkConnection]:
         return list(
             db.scalars(
                 select(NetworkConnection)
                 .where(NetworkConnection.app_id == app_id)
-                .order_by(
-                    NetworkConnection.created_at, NetworkConnection.id
-                )
+                .order_by(NetworkConnection.created_at, NetworkConnection.id)
             ).all()
         )
 

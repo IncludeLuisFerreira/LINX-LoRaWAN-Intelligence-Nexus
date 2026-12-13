@@ -15,9 +15,7 @@ PROVIDER = "ttn"
 
 def _dev_eui(raw: dict[str, Any]) -> str:
     ids = raw.get("end_device_ids") or {}
-    dev_eui = ids.get("dev_eui") or raw.get("dev_eui") or ids.get(
-        "device_id"
-    )
+    dev_eui = ids.get("dev_eui") or raw.get("dev_eui") or ids.get("device_id")
     if not dev_eui:
         raise NormalizationError("ttn payload missing dev_eui")
     return str(dev_eui)

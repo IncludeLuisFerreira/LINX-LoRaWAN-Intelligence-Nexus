@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from pydantic import ValidationError
 from linx_shared.schemas.canonical_event import CanonicalUplinkEvent
+from pydantic import ValidationError
 
 from control_api.ingest.errors import NormalizationError
 from control_api.ingest.providers import (
@@ -35,9 +35,7 @@ def normalize(
         raise NormalizationError("payload must be a JSON object")
     normalizer = _NORMALIZERS.get(provider_type)
     if normalizer is None:
-        raise NormalizationError(
-            f"unsupported provider_type: {provider_type}"
-        )
+        raise NormalizationError(f"unsupported provider_type: {provider_type}")
     try:
         return normalizer(raw, app_id, network_connection_id)
     except NormalizationError:

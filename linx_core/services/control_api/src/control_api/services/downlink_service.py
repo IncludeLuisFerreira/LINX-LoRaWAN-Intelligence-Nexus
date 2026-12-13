@@ -48,11 +48,12 @@ class DownlinkService:
             )
 
         application = db.get(Application, app_id)
-        connection = None
-        if application is not None:
-            connection = resolve_device_connection(
-                db, device, application
+        if application is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Application not found!",
             )
+        connection = resolve_device_connection(db, device, application)
         adapter = get_adapter(connection, chirpstack_client=chirpstack)
 
         try:
@@ -79,10 +80,7 @@ class DownlinkService:
         except ProviderError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    "Failed to enqueue downlink in ChirpStack: "
-                    f"{exc}"
-                ),
+                detail=("Failed to enqueue downlink in ChirpStack: " f"{exc}"),
             ) from exc
 
         return DownlinkResponse(status="queued")

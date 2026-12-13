@@ -46,9 +46,7 @@ def normalize(
         app_id=app_id,
         dev_eui=dev_eui,
         timestamp=parse_timestamp(meta.get("time") or raw.get("timestamp")),
-        payload_raw=str(
-            params.get("payload") or raw.get("payload_raw") or ""
-        ),
+        payload_raw=str(params.get("payload") or raw.get("payload_raw") or ""),
         decoded=params.get("decoded") or raw.get("decoded"),
         radio=radio,
         network_connection_id=network_connection_id,

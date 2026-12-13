@@ -125,8 +125,8 @@ def test_remove_deletes_chirpstack_then_db(
 class RecordingAdapter:
     def __init__(self) -> None:
         self.connection = None
-        self.provisioned = []
-        self.deprovisioned = []
+        self.provisioned: list[tuple] = []
+        self.deprovisioned: list[str] = []
 
     def provision_device(self, device, app_key, connection):
         self.connection = connection

@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 
-from linx_shared.messaging.events import CANONICAL_EXCHANGE, canonical_routing_key
+from linx_shared.messaging.events import (
+    CANONICAL_EXCHANGE,
+    canonical_routing_key,
+)
 from linx_shared.messaging.ports import Publisher
 from linx_shared.schemas.canonical_event import CanonicalUplinkEvent
 

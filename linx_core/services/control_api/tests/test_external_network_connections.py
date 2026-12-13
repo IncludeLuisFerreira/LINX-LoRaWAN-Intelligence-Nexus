@@ -28,9 +28,7 @@ def fake_service():
     service = NetworkConnectionService(
         adapter_factory=lambda connection: adapter
     )
-    app.dependency_overrides[get_network_connection_service] = (
-        lambda: service
-    )
+    app.dependency_overrides[get_network_connection_service] = lambda: service
     yield service
     app.dependency_overrides.pop(get_network_connection_service, None)
 
@@ -92,9 +90,7 @@ def test_app_divergent_404(external_context):
 
 
 def test_create_and_list_masked(external_context):
-    headers = _credential(
-        external_context, ["network:read", "network:write"]
-    )
+    headers = _credential(external_context, ["network:read", "network:write"])
 
     created = client.post(
         _url(external_context), json=_payload(), headers=headers

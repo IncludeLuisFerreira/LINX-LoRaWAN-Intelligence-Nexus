@@ -10,7 +10,10 @@ from linx_shared.messaging.events import (
 )
 from linx_shared.messaging.publisher import CanonicalEventPublisher
 from linx_shared.messaging.topology import canonical_topology
-from linx_shared.schemas.canonical_event import CanonicalUplinkEvent
+from linx_shared.schemas.canonical_event import (
+    CanonicalUplinkEvent,
+    RadioInfo,
+)
 
 APP_ID = "3a4b5c6d-1e2f-4a5b-8c7d-9e0f1a2b3c4d"
 
@@ -54,7 +57,7 @@ def _event(app_id: str = APP_ID) -> CanonicalUplinkEvent:
         timestamp=datetime.now(timezone.utc),
         payload_raw="AQIDBA==",
         decoded={"temperature": 21.5},
-        radio={"rssi": -95, "snr": 7.5, "gateway_id": "gw-01"},
+        radio=RadioInfo(rssi=-95, snr=7.5, gateway_id="gw-01"),
         network_connection_id=uuid.uuid4(),
     )
 

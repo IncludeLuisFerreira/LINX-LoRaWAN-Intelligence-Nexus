@@ -84,9 +84,7 @@ def ingest_uplink(
         ) from exc
 
     # Cross-app: um dev_eui já vinculado a outra aplicação nunca é aceito.
-    device = db.scalar(
-        select(Device).where(Device.dev_eui == event.dev_eui)
-    )
+    device = db.scalar(select(Device).where(Device.dev_eui == event.dev_eui))
     if device is not None and device.app_id != connection.app_id:
         raise _not_found()
 

@@ -15,8 +15,8 @@ PROVIDER = "chirpstack"
 
 def _dev_eui(raw: dict[str, Any]) -> str:
     device_info = raw.get("deviceInfo") or {}
-    dev_eui = device_info.get("devEui") or raw.get("devEui") or raw.get(
-        "dev_eui"
+    dev_eui = (
+        device_info.get("devEui") or raw.get("devEui") or raw.get("dev_eui")
     )
     if not dev_eui:
         raise NormalizationError("chirpstack payload missing dev_eui")

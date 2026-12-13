@@ -61,9 +61,7 @@ def test_validate_connection_uses_base_url_and_key():
         )
     )
 
-    assert captured["url"] == (
-        f"{BASE_URL}/1.0/applications/{APP_ID}"
-    )
+    assert captured["url"] == (f"{BASE_URL}/1.0/applications/{APP_ID}")
     assert captured["auth"] == f"Bearer {API_KEY}"
 
 

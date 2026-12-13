@@ -78,8 +78,7 @@ class TtnAdapter(NetworkProviderAdapter):
             ) from exc
         if response.status_code >= 400:
             raise ProviderValidationError(
-                "TTN validation failed with status "
-                f"{response.status_code}"
+                "TTN validation failed with status " f"{response.status_code}"
             )
 
     def provision_device(

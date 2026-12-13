@@ -55,20 +55,20 @@ class NetworkConnectionResponse(BaseModel):
     @classmethod
     def from_connection(
         cls,
-        connection: object,
+        connection: Any,
         *,
         config: dict[str, Any] | None = None,
         ingest_token: str | None = None,
     ) -> "NetworkConnectionResponse":
         return cls(
-            id=connection.id,  # type: ignore[attr-defined]
-            tenant_id=connection.tenant_id,  # type: ignore[attr-defined]
-            app_id=connection.app_id,  # type: ignore[attr-defined]
-            name=connection.name,  # type: ignore[attr-defined]
-            provider_type=connection.provider_type,  # type: ignore[attr-defined]
-            status=connection.status,  # type: ignore[attr-defined]
-            is_default=connection.is_default,  # type: ignore[attr-defined]
-            created_at=connection.created_at,  # type: ignore[attr-defined]
+            id=connection.id,
+            tenant_id=connection.tenant_id,
+            app_id=connection.app_id,
+            name=connection.name,
+            provider_type=connection.provider_type,
+            status=connection.status,
+            is_default=connection.is_default,
+            created_at=connection.created_at,
             config=mask_config(config or {}),
             ingest_token=ingest_token,
         )

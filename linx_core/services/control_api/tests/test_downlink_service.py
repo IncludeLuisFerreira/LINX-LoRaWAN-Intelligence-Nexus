@@ -105,7 +105,7 @@ def test_device_wrong_app_404(db_session, application, chirpstack):
 class RecordingAdapter:
     def __init__(self) -> None:
         self.connection = None
-        self.calls = []
+        self.calls: list[tuple[str, bytes, int, bool]] = []
 
     def send_downlink(self, dev_eui, data, f_port, confirmed, connection):
         self.connection = connection

@@ -46,9 +46,7 @@ def _connection(provider_type: str) -> NetworkConnection:
 )
 def test_get_adapter(provider_type, class_name) -> None:
     fake = SimpleNamespace()
-    adapter = get_adapter(
-        _connection(provider_type), chirpstack_client=fake
-    )
+    adapter = get_adapter(_connection(provider_type), chirpstack_client=fake)
 
     assert type(adapter).__name__ == class_name
 
@@ -60,7 +58,8 @@ def test_unknown_provider_raises() -> None:
 
 def test_connection_without_provider_defaults_to_chirpstack() -> None:
     adapter = get_adapter(
-        SimpleNamespace(provider_type=None), chirpstack_client=SimpleNamespace()
+        SimpleNamespace(provider_type=None),  # type: ignore[arg-type]
+        chirpstack_client=SimpleNamespace(),
     )
 
     assert type(adapter).__name__ == "ChirpStackAdapter"

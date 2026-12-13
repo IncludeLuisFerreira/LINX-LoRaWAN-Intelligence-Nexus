@@ -150,11 +150,12 @@ class DeviceService:
             )
 
         application = db.get(Application, app_id)
-        connection = None
-        if application is not None:
-            connection = resolve_device_connection(
-                db, device, application
+        if application is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Application not found!",
             )
+        connection = resolve_device_connection(db, device, application)
         adapter = get_adapter(connection, chirpstack_client=chirpstack)
 
         db.delete(device)

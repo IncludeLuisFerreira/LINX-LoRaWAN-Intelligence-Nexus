@@ -2,6 +2,7 @@
 
 import uuid
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,9 +18,9 @@ from linx_shared.security.secrets import (
 from control_api.auth import get_ingest_connection
 from control_api.config import settings
 from control_api.dependencies import get_canonical_publisher
-from control_api.main import app
 from control_api.ingest.errors import NormalizationError
 from control_api.ingest.normalizer import normalize
+from control_api.main import app
 
 DEV_EUI = "0102030405060708"
 client = TestClient(app)
@@ -27,7 +28,7 @@ client = TestClient(app)
 
 class FakePublisher:
     def __init__(self) -> None:
-        self.events = []
+        self.events: list[Any] = []
         self.closed = False
 
     def publish(self, event) -> None:
@@ -66,9 +67,7 @@ def context(db_session):
         name="TTN",
         provider_type="ttn",
         config_encrypted=None,
-        ingest_token_hash=hash_ingest_token(
-            token, settings.linx_key_pepper
-        ),
+        ingest_token_hash=hash_ingest_token(token, settings.linx_key_pepper),
         is_default=True,
         status="active",
     )
