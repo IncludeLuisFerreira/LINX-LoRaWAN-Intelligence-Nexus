@@ -25,8 +25,9 @@
 # - integration_edge/telemetry_edge NÃO sobem: dependem de `timescaledb-central`,
 #   que não existe em nenhum compose (caminho central #367). Criar credenciais
 #   de integração externa pela UI funciona; chamar /api/v1/ext/v1/* não.
-# - O histórico REST do dashboard usa o WS ao vivo; o REST interno de
-#   telemetria exige X-Service-Token e não é roteado pelo gateway.
+# - O histórico REST do dashboard passa pelo control_api (proxy autenticado
+#   que injeta o X-Service-Token do consumer); o token é espelhado de
+#   client/.env para linx_core/.env em sync_telemetry_proxy_env.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -405,6 +406,22 @@ PY
   resolve_dev_db_password
 }
 
+# O histórico REST de telemetria passa pelo control_api (proxy autenticado),
+# que precisa da URL do consumer e do mesmo TELEMETRY_SERVICE_TOKEN do client.
+# Copia só depois de sync_client_env, que gera o token se estiver vazio.
+sync_telemetry_proxy_env() {
+  local token
+  token="$(env_get "$CLIENT_ENV" TELEMETRY_SERVICE_TOKEN || true)"
+  if [ -z "$token" ]; then
+    return 0
+  fi
+  ensure_key "$CORE_ENV" TELEMETRY_CONSUMER_URL "http://telemetry_consumer:8000"
+  if [ "$(env_get "$CORE_ENV" TELEMETRY_SERVICE_TOKEN || true)" != "$token" ]; then
+    env_set "$CORE_ENV" TELEMETRY_SERVICE_TOKEN "$token"
+    info "  TELEMETRY_SERVICE_TOKEN espelhado em $CORE_ENV"
+  fi
+}
+
 # O DB_PASSWORD do client/.env pode ser um placeholder (validadores do
 # telemetry_consumer rejeitam). Para não reescrever a senha de um volume já
 # existente nem o .env compartilhado com outras stacks, geramos um segredo de
@@ -632,6 +649,7 @@ dev_up() {
   sync_auth_env
   sync_core_env
   sync_client_env
+  sync_telemetry_proxy_env
   write_overrides
 
   info "Construindo imagem mínima de tenant (linx-tenant-app:latest)"
