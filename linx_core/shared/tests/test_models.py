@@ -121,7 +121,8 @@ def test_db_base_reexports_base_and_session():
 
 def test_db_base_import_registers_models():
     code = (
-        "from linx_shared.db.base import Base; " "print(sorted(Base.metadata.tables))"
+        "from linx_shared.db.base import Base; "
+        "print(sorted(Base.metadata.tables))"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],

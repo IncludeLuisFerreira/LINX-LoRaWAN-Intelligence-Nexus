@@ -254,6 +254,25 @@ const mockSensorTypes = [
   { id: 'generic', label: 'Genérico', fields: [] },
 ];
 
+// Espelha `expand_telemetry_fields` do control_api: o preset `sensor_type`
+// vira linhas de `telemetry_fields` com a ordem declarada no catálogo.
+function expandMockTelemetryFields(
+  sensorType: string,
+): MockTelemetryField[] | null {
+  const template = mockSensorTypes.find((item) => item.id === sensorType);
+  if (!template) return null;
+  return template.fields.map((field, index) => ({
+    field_name: field.field_name,
+    label: field.label,
+    unit: field.unit,
+    chart_type: field.chart_type,
+    aggregation: field.aggregation,
+    min_value: field.min,
+    max_value: field.max,
+    sort_order: index,
+  }));
+}
+
 function findTenant(tenantId: string): MockTenant | undefined {
   return mockTenants.find((tenant) => tenant.id === tenantId);
 }
@@ -722,6 +741,16 @@ export const handlers = [
       );
     }
 
+    const expandedFields = body.sensor_type
+      ? expandMockTelemetryFields(body.sensor_type)
+      : null;
+    if (body.sensor_type && expandedFields === null) {
+      return HttpResponse.json(
+        { detail: 'Unknown sensor_type' },
+        { status: 400 },
+      );
+    }
+
     const newDevice: MockDevice = {
       id: crypto.randomUUID(),
       dev_eui: body.dev_eui.toLowerCase(),
@@ -730,7 +759,9 @@ export const handlers = [
       device_profile_id: body.device_profile_id,
       nickname: body.nickname?.trim() ? body.nickname.trim() : null,
       sensor_type: body.sensor_type ?? null,
-      telemetry_fields: body.telemetry_fields ?? [],
+      telemetry_fields: body.sensor_type
+        ? (expandedFields ?? [])
+        : (body.telemetry_fields ?? []),
       created_at: now(),
       updated_at: now(),
     };

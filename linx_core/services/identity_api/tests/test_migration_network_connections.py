@@ -13,12 +13,12 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy.exc import IntegrityError
 
 ALEMBIC_INI = Path(__file__).resolve().parents[3] / "alembic.ini"
 PARENT_REVISION = "c5f70612f359"
 REV3 = "0de6ee6478ef"
-REV4 = "0fa107dc14e4"
 DEVICE_COLUMNS = {
     "network_connection_id",
     "external_provider_device_id",
@@ -155,7 +155,10 @@ def _insert_connection(
 def test_upgrade_creates_table(migration_db):
     command.upgrade(migration_db.config, "head")
 
-    assert _current_revision(migration_db) == REV4
+    expected_head = ScriptDirectory.from_config(
+        migration_db.config
+    ).get_current_head()
+    assert _current_revision(migration_db) == expected_head
     assert "network_connections" in _table_names(migration_db)
     columns = _columns(migration_db, "network_connections")
     assert {

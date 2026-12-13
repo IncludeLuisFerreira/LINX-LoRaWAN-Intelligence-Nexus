@@ -3,12 +3,11 @@
 from uuid import uuid4
 
 import pytest
-from sqlalchemy.exc import IntegrityError
-
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.telemetry_field import TelemetryField
 from linx_shared.models.tenant import Tenant
+from sqlalchemy.exc import IntegrityError
 
 
 def _make_device(db_session, dev_eui: str = "aabbccddeeff0011") -> Device:
