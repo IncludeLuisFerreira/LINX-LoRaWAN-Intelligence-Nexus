@@ -57,6 +57,10 @@ services:
         VITE_AUTH_FAKE: ${VITE_AUTH_FAKE:-false}
         VITE_DEV_LOGIN: ${VITE_DEV_LOGIN:-false}
         REQUIRE_AUTH0_CONFIG: ${REQUIRE_AUTH0_CONFIG:-false}
+        # Status do Sistema (#102). URLs de /health por serviço (opcionais).
+        VITE_HEALTH_SAAS_URL: ${VITE_HEALTH_SAAS_URL:-/health}
+        VITE_HEALTH_AGENT_URL: ${VITE_HEALTH_AGENT_URL:-}
+        VITE_HEALTH_CHIRPSTACK_URL: ${VITE_HEALTH_CHIRPSTACK_URL:-}
     restart: unless-stopped
     environment:
       # Destino do proxy /api do nginx do dashboard (backend do plano de controle).

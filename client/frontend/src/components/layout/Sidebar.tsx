@@ -1,6 +1,7 @@
 import { NavLink } from 'react-router-dom';
 import { cn } from '../../utils/cn';
 import {
+  Activity,
   Bell,
   Building,
   Cpu,
@@ -17,6 +18,7 @@ const navItems = [
   { label: 'Alertas', path: '/alerts', icon: Bell },
   { label: 'Dashboard', path: '/dashboard', icon: Layers },
   { label: 'Histórico', path: '/history', icon: History },
+  { label: 'Status', path: '/status', icon: Activity },
   { label: 'Onboarding', path: '/onboarding', icon: Cpu },
 ];
 
