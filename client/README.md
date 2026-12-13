@@ -4,9 +4,9 @@ Componentes executados no lado do cliente, um ambiente por aplicação:
 
 | Caminho | Papel | Documentação |
 | ------- | ----- | ------------ |
-| `frontend/` | Dashboard web React 19 + Vite + TypeScript + Tailwind. | [`frontend/README.md`](frontend/README.md) |
-| `services/telemetry_consumer/` | FastAPI: ingestão AMQP + leitura REST/WebSocket sobre TimescaleDB. | [`services/telemetry_consumer/README.md`](services/telemetry_consumer/README.md) |
-| `tenant_app/` | Imagem mínima provisionada por aplicação (validação do provisioner). | [`tenant_app/README.md`](tenant_app/README.md) |
+| `frontend/` | Dashboard web React 19 + Vite + TypeScript + Tailwind. | [`frontend/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/frontend/README.md) |
+| `services/telemetry_consumer/` | FastAPI: ingestão AMQP + leitura REST/WebSocket sobre TimescaleDB. | [`services/telemetry_consumer/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/services/telemetry_consumer/README.md) |
+| `tenant_app/` | Imagem mínima provisionada por aplicação (validação do provisioner). | [`tenant_app/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/tenant_app/README.md) |
 | `db/schema.sql` | Schema TimescaleDB (hypertable `telemetry`). | — |
 | `docker-compose.yml` | Stack local: TimescaleDB + telemetry_consumer + frontend + borda TLS. | — |
 
@@ -44,7 +44,7 @@ componente fora responde `503`/`degraded`. `GET /telemetry` aceita `dev_eui`,
 retorna `{ items, next_cursor }`.
 
 Detalhes de endpoints, configuração, DLQ, testes e Docker:
-[`services/telemetry_consumer/README.md`](services/telemetry_consumer/README.md).
+[`services/telemetry_consumer/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/services/telemetry_consumer/README.md).
 
 ## `frontend`
 
@@ -62,7 +62,7 @@ injetar token de serviço.
 - Borda HTTPS: `nginx-tls.conf` + `scripts/frontend-cert.sh` (TLS 1.3).
 
 Detalhes de telas, autenticação, variáveis e deploy:
-[`frontend/README.md`](frontend/README.md).
+[`frontend/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/frontend/README.md).
 
 ## `tenant_app`
 
@@ -75,7 +75,7 @@ o provisioner injeta `APP_ID`, `MQTT_TOPIC`, `DB_PASSWORD` e
 make build-tenant-image
 ```
 
-Detalhes: [`tenant_app/README.md`](tenant_app/README.md).
+Detalhes: [`tenant_app/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/tenant_app/README.md).
 
 ## Banco de dados
 

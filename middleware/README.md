@@ -5,8 +5,8 @@ rede LoRaWAN (ChirpStack/Mosquitto) e o plano de controle (`linx_core/`):
 
 | Serviço | Transporte | Papel | Documentação |
 | ------- | ---------- | ----- | ------------ |
-| `routing` | MQTT TLS → AMQP | Ingestão de uplinks: valida e publica envelopes no RabbitMQ. | [`services/routing/README.md`](services/routing/README.md) |
-| `client_agent` | HTTP `:8001` | API por tenant: health local e identidade via JWT. | [`services/client_agent/README.md`](services/client_agent/README.md) |
+| `routing` | MQTT TLS → AMQP | Ingestão de uplinks: valida e publica envelopes no RabbitMQ. | [`services/routing/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/routing/README.md) |
+| `client_agent` | HTTP `:8001` | API por tenant: health local e identidade via JWT. | [`services/client_agent/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/client_agent/README.md) |
 
 ## Arquitetura de mensageria
 
@@ -23,7 +23,7 @@ durável por aplicação, `{RABBIT_EXCHANGE_PREFIX}.{app_id}` (prefix default
 com binding `#`.
 
 A persistência e a leitura da telemetria ficam no cliente:
-[`client/services/telemetry_consumer`](../client/services/telemetry_consumer/README.md).
+[`client/services/telemetry_consumer`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/services/telemetry_consumer/README.md).
 
 ## `routing`
 
@@ -36,7 +36,7 @@ persistente), valida tópico/JSON/envelope e publica com routing key
   `timestamp` e, quando presentes, `rssi`/`snr`.
 - Configuração: `MQTT_*`, `RABBIT_URL`, `RABBIT_EXCHANGE_PREFIX`,
   `RABBIT_AUDIT_QUEUE`, `RABBIT_CENTRAL_QUEUE`, `MAX_PAYLOAD_BYTES`.
-- Detalhes completos: [`services/routing/README.md`](services/routing/README.md).
+- Detalhes completos: [`services/routing/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/routing/README.md).
 
 ## `client_agent`
 
@@ -48,7 +48,7 @@ configuração e não roteia requisições de usuários.
 - Endpoints: `GET /health` e `GET /api/v1/agent/me`.
 - Configuração: `JWT_PUBLIC_KEY` e `SERVICE_TOKEN`.
 - Detalhes completos:
-  [`services/client_agent/README.md`](services/client_agent/README.md).
+  [`services/client_agent/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/client_agent/README.md).
 
 ## Rodar e testar (todos)
 

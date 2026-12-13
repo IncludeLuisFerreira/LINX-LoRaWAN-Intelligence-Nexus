@@ -79,7 +79,7 @@ linx_core/
 ```
 
 > Biblioteca comum `linx_shared` (models, sessão, schemas, stubs gRPC, jobs/outbox): detalhes em
-> [`shared/README.md`](shared/README.md).
+> [`shared/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/shared/README.md).
 
 Arquitetura do fluxo assíncrono de provisionamento:
 
@@ -108,11 +108,11 @@ mínimo — nunca senhas ou tokens.
 
 ## Serviços
 
-### [`identity_api`](services/identity_api/README.md) (REST — porta 8000 interna, host 8001)
+### [`identity_api`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/identity_api/README.md) (REST — porta 8000 interna, host 8001)
 
 Serviço FastAPI com os recursos de identidade/catálogo. Detalhes de rotas,
 configuração e fluxo de autenticação em
-[`services/identity_api/README.md`](services/identity_api/README.md).
+[`services/identity_api/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/identity_api/README.md).
 
 | Método  | Rota                       | Descrição                                          |
 | :-----: | -------------------------- | -------------------------------------------------- |
@@ -164,11 +164,11 @@ done
 `{tenant_id, email, role}` e TTL de 48h. A resposta é `{"invite_token": "..."}`;
 o frontend monta o link de convite.
 
-### [`control_api`](services/control_api/README.md) (REST — porta 8000 interna, host 8002)
+### [`control_api`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/control_api/README.md) (REST — porta 8000 interna, host 8002)
 
 Serviço de plano de controle (issue #90). Doc completo, com todas as rotas,
 gRPC e configuração, em
-[`services/control_api/README.md`](services/control_api/README.md). O gateway
+[`services/control_api/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/control_api/README.md). O gateway
 publica `8000` no host e roteia `/api/v1/rules`, `/api/v1/device-profile`,
 `/api/v1/devices`, `/api/v1/tenant` (CRUD e members),
 `/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` para cá;
@@ -224,10 +224,10 @@ O gRPC roda no mesmo processo do `control_api` e implementa apenas
 > A porta `50051` é `expose` no Compose — nunca `ports`. O `control_api`
 > consulta o Postgres via `linx_shared`.
 
-### [`notifications_api`](services/notifications_api/README.md) (REST interno — porta 8000, `expose`)
+### [`notifications_api`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/notifications_api/README.md) (REST interno — porta 8000, `expose`)
 
 Serviço interno de alertas (issue #92). Doc completo em
-[`services/notifications_api/README.md`](services/notifications_api/README.md).
+[`services/notifications_api/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/notifications_api/README.md).
 O `control_api` chama o endpoint
 autenticado depois de persistir um `Alert`; o serviço resolve o destino por
 aplicação e dispara Telegram e/ou e-mail.
@@ -269,7 +269,7 @@ ou `SMTP_*` e `NOTIFICATION_APPS` no `.env`, crie uma regra com
 confira `alert.notified=true` no Postgres. O endpoint retorna `delivered` e um
 resultado por canal; falha de um canal não impede o outro.
 
-### [`integration_edge`](services/integration_edge/README.md) (REST — porta 8000 interna, host 8012)
+### [`integration_edge`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/integration_edge/README.md) (REST — porta 8000 interna, host 8012)
 
 Borda pública da **API externa headless** (`/api/v1/ext/v1`). Valida
 `Authorization: Bearer linx_live_...` contra o `control_api`, cacheia a
@@ -290,9 +290,9 @@ preservando SSE. Também envia o log de auditoria em lote para
 | `GET` | `/api/v1/ext/v1/apps/{app_id}/stream` | SSE (API key ou `?ticket=`). |
 
 Doc completo em
-[`services/integration_edge/README.md`](services/integration_edge/README.md).
+[`services/integration_edge/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/integration_edge/README.md).
 
-### [`telemetry_edge`](services/telemetry_edge/README.md) (REST/SSE — porta 8000 interna, host 8013)
+### [`telemetry_edge`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/telemetry_edge/README.md) (REST/SSE — porta 8000 interna, host 8013)
 
 Caminho central de telemetria. Consome a fila agregada do RabbitMQ, grava no
 TimescaleDB central com deduplicação, faz fan-out por app no Redis e serve
@@ -309,13 +309,13 @@ configuração e estado das entregas.
 
 Health em `/healthz`; readiness em `/readyz` (verifica o store). Doc completo
 em
-[`services/telemetry_edge/README.md`](services/telemetry_edge/README.md).
+[`services/telemetry_edge/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/telemetry_edge/README.md).
 
-### [`docker_provisioner`](services/docker_provisioner/README.md) (gRPC — porta 50052)
+### [`docker_provisioner`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/docker_provisioner/README.md) (gRPC — porta 50052)
 
 Serviço interno que cria e reaproveita containers Docker por aplicação. Doc
 completo em
-[`services/docker_provisioner/README.md`](services/docker_provisioner/README.md).
+[`services/docker_provisioner/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/docker_provisioner/README.md).
 É o único serviço do plano de controle com acesso ao `/var/run/docker.sock`.
 
 | RPC | Direção | Uso |
@@ -326,14 +326,14 @@ completo em
 Contrato em `proto/linx_docker_provisioner.proto`. A chamada exige o metadado
 `authorization: Bearer <PROVISIONER_SERVICE_TOKEN>` e a porta não é publicada no host.
 
-### [`jobs_worker`](services/jobs_worker/README.md) e [`jobs_status_worker`](services/jobs_status_worker/README.md)
+### [`jobs_worker`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/jobs_worker/README.md) e [`jobs_status_worker`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/jobs_status_worker/README.md)
 
 Workers RabbitMQ sem porta HTTP. O `jobs_worker` consome a fila de comandos,
 executa o handler de provisionamento, mantém o outbox relay e o reaper de
 leases. O `jobs_status_worker` consome os eventos de status e aplica o estado
 final na tabela `jobs`. Detalhes em
-[`services/jobs_worker/README.md`](services/jobs_worker/README.md) e
-[`services/jobs_status_worker/README.md`](services/jobs_status_worker/README.md).
+[`services/jobs_worker/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/jobs_worker/README.md) e
+[`services/jobs_status_worker/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/jobs_status_worker/README.md).
 
 ## Provisionamento assíncrono (issues #58 e #60)
 
