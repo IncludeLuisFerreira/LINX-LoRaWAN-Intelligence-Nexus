@@ -10,6 +10,7 @@ from argon2 import PasswordHasher
 from cryptography.hazmat.primitives import serialization
 from fastapi.testclient import TestClient
 from linx_shared.db.base import engine, get_db
+from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
@@ -882,3 +883,41 @@ def test_logout_with_csrf_header_returns_204():
     response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
 
     assert response.status_code == 204
+
+
+def test_refresh_fails_open_when_redis_is_unavailable(
+    fake_redis, monkeypatch, caplog
+):
+    _create_user()
+    refresh_token, _ = _login()
+
+    def unavailable(*args, **kwargs):
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(fake_redis, "exists", unavailable)
+
+    with caplog.at_level("INFO"):
+        response = _post_refresh(refresh_token)
+
+    assert response.status_code == 200
+    assert "auth.refresh_revocation_check_failed" in caplog.text
+
+
+def test_logout_with_redis_unavailable_still_returns_204(
+    fake_redis, monkeypatch, caplog
+):
+    _create_user()
+    refresh_token, _ = _login()
+    client.cookies.set("refresh_token", refresh_token)
+
+    def unavailable(*args, **kwargs):
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(fake_redis, "setex", unavailable)
+
+    with caplog.at_level("INFO"):
+        response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
+
+    assert response.status_code == 204
+    assert 'refresh_token=""' in response.headers["set-cookie"]
+    assert "auth.logout_revocation_failed" in caplog.text
