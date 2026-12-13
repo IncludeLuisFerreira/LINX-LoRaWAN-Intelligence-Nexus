@@ -125,7 +125,7 @@ def _with_key(
 
 
 @router.post(
-    "/{tenant_id}/applications/{app_id}/credentials",
+    "/{tenant_id}/applications/{app_id}/api-keys",
     status_code=status.HTTP_201_CREATED,
     response_model=ApiCredentialWithKeyResponse,
 )
@@ -157,7 +157,7 @@ def create_credential(
 
 
 @router.get(
-    "/{tenant_id}/applications/{app_id}/credentials",
+    "/{tenant_id}/applications/{app_id}/api-keys",
     status_code=status.HTTP_200_OK,
     response_model=list[ApiCredentialResponse],
 )
@@ -176,7 +176,7 @@ def list_credentials(
 
 
 @router.post(
-    "/{tenant_id}/applications/{app_id}/credentials/{credential_id}/rotate",
+    "/{tenant_id}/applications/{app_id}/api-keys/{credential_id}/rotate",
     status_code=status.HTTP_200_OK,
     response_model=ApiCredentialWithKeyResponse,
 )
@@ -202,7 +202,7 @@ def rotate_credential(
 
 
 @router.delete(
-    "/{tenant_id}/applications/{app_id}/credentials/{credential_id}",
+    "/{tenant_id}/applications/{app_id}/api-keys/{credential_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def revoke_credential(

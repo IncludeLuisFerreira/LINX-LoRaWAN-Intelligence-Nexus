@@ -278,10 +278,10 @@ def test_last_used_throttled_once_per_minute(
 # --- Rotas JWT de gestão de credenciais (#367) ---
 
 
-def _credentials_url(tenant_id, application_id) -> str:
+def _api_keys_url(tenant_id, application_id) -> str:
     return (
         f"/api/v1/tenant/{tenant_id}/applications/{application_id}"
-        "/credentials"
+        "/api-keys"
     )
 
 
@@ -324,7 +324,7 @@ def _create_credential(
 ) -> dict:
     headers = _admin_headers(jwt_private_key, application.tenant_id)
     response = client.post(
-        _credentials_url(application.tenant_id, application.id),
+        _api_keys_url(application.tenant_id, application.id),
         json={"name": name, "scopes": ["devices:read"]},
         headers=headers,
     )
@@ -336,7 +336,7 @@ def test_admin_creates_credential(application, jwt_private_key):
     headers = _admin_headers(jwt_private_key, application.tenant_id)
 
     response = client.post(
-        _credentials_url(application.tenant_id, application.id),
+        _api_keys_url(application.tenant_id, application.id),
         json={
             "name": "Integração",
             "scopes": ["devices:read", "telemetry:read"],
@@ -364,7 +364,7 @@ def test_member_cannot_create(application, jwt_private_key):
     )
 
     response = client.post(
-        _credentials_url(application.tenant_id, application.id),
+        _api_keys_url(application.tenant_id, application.id),
         json={"name": "Sem permissão", "scopes": ["devices:read"]},
         headers=headers,
     )
@@ -378,7 +378,7 @@ def test_create_returns_key_once(application, jwt_private_key):
     full_key = created["key"]
 
     listing = client.get(
-        _credentials_url(application.tenant_id, application.id),
+        _api_keys_url(application.tenant_id, application.id),
         headers=_jwt_headers(jwt_private_key, application.tenant_id),
     )
 
@@ -397,7 +397,7 @@ def test_rotate_returns_new_key_once(application, jwt_private_key):
     headers = _admin_headers(jwt_private_key, application.tenant_id)
 
     response = client.post(
-        f"{_credentials_url(application.tenant_id, application.id)}"
+        f"{_api_keys_url(application.tenant_id, application.id)}"
         f"/{created['id']}/rotate",
         headers=headers,
     )
@@ -412,7 +412,7 @@ def test_rotate_returns_new_key_once(application, jwt_private_key):
     assert "key_hash" not in rotated
 
     listing = client.get(
-        _credentials_url(application.tenant_id, application.id),
+        _api_keys_url(application.tenant_id, application.id),
         headers=_jwt_headers(jwt_private_key, application.tenant_id),
     )
     assert listing.status_code == 200, listing.text
@@ -427,7 +427,7 @@ def test_revoke(application, jwt_private_key):
     created = _create_credential(application, jwt_private_key)
     headers = _admin_headers(jwt_private_key, application.tenant_id)
     url = (
-        f"{_credentials_url(application.tenant_id, application.id)}"
+        f"{_api_keys_url(application.tenant_id, application.id)}"
         f"/{created['id']}"
     )
 
@@ -435,7 +435,7 @@ def test_revoke(application, jwt_private_key):
     assert response.status_code == 204
 
     listing = client.get(
-        _credentials_url(application.tenant_id, application.id),
+        _api_keys_url(application.tenant_id, application.id),
         headers=_jwt_headers(jwt_private_key, application.tenant_id),
     )
     assert listing.status_code == 200, listing.text
@@ -457,7 +457,7 @@ def test_application_from_other_tenant_returns_404(
 
     headers = _admin_headers(jwt_private_key, application.tenant_id)
     response = client.post(
-        _credentials_url(application.tenant_id, other_application.id),
+        _api_keys_url(application.tenant_id, other_application.id),
         json={"name": "Hijack", "scopes": ["devices:read"]},
         headers=headers,
     )

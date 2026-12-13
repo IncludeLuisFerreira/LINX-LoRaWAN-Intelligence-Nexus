@@ -39,7 +39,7 @@ describe('apiCredentialService', () => {
     const result = await apiCredentialService.list('t1', 'a1');
 
     expect(mocked.get).toHaveBeenCalledWith(
-      '/tenant/t1/applications/a1/credentials',
+      '/tenant/t1/applications/a1/api-keys',
     );
     expect(result).toEqual([credential]);
   });
@@ -54,7 +54,7 @@ describe('apiCredentialService', () => {
     });
 
     expect(mocked.post).toHaveBeenCalledWith(
-      '/tenant/t1/applications/a1/credentials',
+      '/tenant/t1/applications/a1/api-keys',
       { name: 'Integração ERP', scopes: [...DEFAULT_API_CREDENTIAL_SCOPES] },
     );
     expect(result.key).toBe('linx_live_ab12_secret');
@@ -67,7 +67,7 @@ describe('apiCredentialService', () => {
     const result = await apiCredentialService.rotate('t1', 'a1', 'cred-1');
 
     expect(mocked.post).toHaveBeenCalledWith(
-      '/tenant/t1/applications/a1/credentials/cred-1/rotate',
+      '/tenant/t1/applications/a1/api-keys/cred-1/rotate',
     );
     expect(result.key).toBe('linx_live_new_secret');
   });
@@ -78,7 +78,7 @@ describe('apiCredentialService', () => {
     await apiCredentialService.revoke('t1', 'a1', 'cred-1');
 
     expect(mocked.delete).toHaveBeenCalledWith(
-      '/tenant/t1/applications/a1/credentials/cred-1',
+      '/tenant/t1/applications/a1/api-keys/cred-1',
     );
   });
 });
