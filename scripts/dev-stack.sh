@@ -377,7 +377,8 @@ sync_core_env() {
   ensure_secret "$CORE_ENV" APP_SERVICE_TOKEN_PEPPER
   ensure_secret "$CORE_ENV" PROVISIONER_SERVICE_TOKEN
   ensure_secret "$CORE_ENV" NOTIFICATIONS_SERVICE_TOKEN
-  ensure_secret "$CORE_ENV" API_KEY_PEPPER
+  ensure_secret "$CORE_ENV" LINX_KEY_PEPPER
+  ensure_secret "$CORE_ENV" LINX_ENCRYPTION_KEY
   ensure_secret "$CORE_ENV" EDGE_SERVICE_TOKEN
   ensure_secret "$CORE_ENV" AGENT_REPORT_TOKEN
   ensure_secret "$CORE_ENV" RABBITMQ_TENANT_SECRET

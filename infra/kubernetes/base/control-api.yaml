@@ -34,6 +34,20 @@ spec:
           env:
             - name: CHIRPSTACK_CA_CERT
               value: /etc/chirpstack-ca/ca.crt
+            # API externa (#375): segredos no linx-control-secrets. O
+            # EDGE_SERVICE_TOKEN continua vindo do linx-secrets compartilhado.
+            - name: LINX_KEY_PEPPER
+              valueFrom:
+                secretKeyRef:
+                  name: linx-control-secrets
+                  key: LINX_KEY_PEPPER
+            - name: LINX_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: linx-control-secrets
+                  key: LINX_ENCRYPTION_KEY
+            - name: EXT_REDIS_URL
+              value: redis://redis:6379/2
             # O agent bridge foi removido (#336); sem gRPC não há exigência de
             # mTLS server-side neste serviço.
             - name: GRPC_ENABLED
