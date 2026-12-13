@@ -158,6 +158,16 @@ interface MockRule {
 
 const mockRules: MockRule[] = [];
 
+interface MockNotificationContact {
+  id: string;
+  app_id: string;
+  channel: 'email' | 'telegram';
+  label: string | null;
+  value: string;
+}
+
+const mockNotificationContacts: MockNotificationContact[] = [];
+
 interface MockAlert {
   id: string;
   rule_id: string;
@@ -804,8 +814,8 @@ export const handlers = [
   }),
 
   // --- RULES (#86) ---
-  // O endpoint REST ainda não existe no backend (issue #90); o MSW permite
-  // demonstrar e testar o fluxo completo da tela de regras.
+  // Espelha o contrato REST de regras. O GET lista no escopo do tenant e o
+  // POST exige `application_id`, como no backend.
   http.get('*/api/v1/rules', () => {
     return HttpResponse.json(mockRules);
   }),
@@ -828,6 +838,100 @@ export const handlers = [
     mockRules.push(rule);
     return HttpResponse.json(rule, { status: 201 });
   }),
+
+  http.patch('*/api/v1/rules/:rule_id', async ({ params, request }) => {
+    const index = mockRules.findIndex(
+      (rule) => rule.id === String(params.rule_id),
+    );
+    if (index === -1) return new HttpResponse(null, { status: 404 });
+
+    const body = (await request.json()) as Partial<MockRule>;
+    if (body.threshold !== undefined && !Number.isFinite(body.threshold)) {
+      return validationError('Regra inválida');
+    }
+    const updated: MockRule = { ...mockRules[index], ...body };
+    if (typeof updated.sensor_field === 'string') {
+      updated.sensor_field = updated.sensor_field.trim();
+    }
+    mockRules[index] = updated;
+    return HttpResponse.json(updated);
+  }),
+
+  http.delete('*/api/v1/rules/:rule_id', ({ params }) => {
+    const index = mockRules.findIndex(
+      (rule) => rule.id === String(params.rule_id),
+    );
+    if (index === -1) return new HttpResponse(null, { status: 404 });
+    mockRules.splice(index, 1);
+    return new HttpResponse(null, { status: 204 });
+  }),
+
+  // --- NOTIFICATION CONTACTS ---
+  http.get(
+    '*/api/v1/applications/:app_id/notification-contacts',
+    ({ params }) =>
+      HttpResponse.json(
+        mockNotificationContacts.filter(
+          (contact) => contact.app_id === String(params.app_id),
+        ),
+      ),
+  ),
+
+  http.post(
+    '*/api/v1/applications/:app_id/notification-contacts',
+    async ({ params, request }) => {
+      const body = (await request.json()) as {
+        channel?: 'email' | 'telegram';
+        label?: string | null;
+        value?: string;
+      };
+      if (!body.channel || !body.value?.trim()) {
+        return validationError('Contato inválido');
+      }
+      const contact: MockNotificationContact = {
+        id: crypto.randomUUID(),
+        app_id: String(params.app_id),
+        channel: body.channel,
+        label: body.label ?? null,
+        value: body.value.trim(),
+      };
+      mockNotificationContacts.push(contact);
+      return HttpResponse.json(contact, { status: 201 });
+    },
+  ),
+
+  http.patch(
+    '*/api/v1/applications/:app_id/notification-contacts/:contact_id',
+    async ({ params, request }) => {
+      const contact = mockNotificationContacts.find(
+        (item) =>
+          item.id === String(params.contact_id) &&
+          item.app_id === String(params.app_id),
+      );
+      if (!contact) return new HttpResponse(null, { status: 404 });
+      const body = (await request.json()) as {
+        label?: string | null;
+        value?: string;
+      };
+      if (body.value !== undefined) contact.value = body.value.trim();
+      if (body.label !== undefined) contact.label = body.label;
+      return HttpResponse.json(contact);
+    },
+  ),
+
+  http.delete(
+    '*/api/v1/applications/:app_id/notification-contacts/:contact_id',
+    ({ params }) => {
+      const index = mockNotificationContacts.findIndex(
+        (item) =>
+          item.id === String(params.contact_id) &&
+          item.app_id === String(params.app_id),
+      );
+      if (index === -1) return new HttpResponse(null, { status: 404 });
+      mockNotificationContacts.splice(index, 1);
+      return new HttpResponse(null, { status: 204 });
+    },
+  ),
 
   // --- ALERTS (#87) ---
   // Contrato previsto: GET /alerts paginado por skip/limit, com cursor

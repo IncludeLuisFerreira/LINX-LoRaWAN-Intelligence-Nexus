@@ -48,27 +48,15 @@ const HEURISTIC_FIELDS: Record<
   pressure: { unit: 'hPa', chart_type: 'number' },
 };
 
-/** Valor numérico mais recente do campo (por timestamp), ou `null`. */
-function latestValue(
+/** Média das leituras carregadas do campo (arredondada a 2 casas), ou `null`. */
+function averageValue(
   items: TelemetryItem[],
   fieldName: string,
 ): number | null {
-  let latestMs = Number.NEGATIVE_INFINITY;
-  let latest: number | null = null;
-  for (const item of items) {
-    const value = item.payload?.[fieldName];
-    const ms = Date.parse(item.time);
-    if (
-      typeof value === 'number' &&
-      Number.isFinite(value) &&
-      !Number.isNaN(ms) &&
-      ms >= latestMs
-    ) {
-      latestMs = ms;
-      latest = value;
-    }
-  }
-  return latest;
+  const values = buildSeries(items, fieldName).map((point) => point.value);
+  if (values.length === 0) return null;
+  const sum = values.reduce((acc, value) => acc + value, 0);
+  return Math.round((sum / values.length) * 100) / 100;
 }
 
 interface DeviceHistory {
@@ -82,15 +70,17 @@ async function loadHistories(
   const results = await Promise.allSettled(
     devices.map((device) => telemetryService.history(device.dev_eui)),
   );
-  if (results.length > 0 && results.every((result) => result.status === 'rejected')) {
+  if (
+    results.length > 0 &&
+    results.every((result) => result.status === 'rejected')
+  ) {
     throw (results[0] as PromiseRejectedResult).reason;
   }
   return devices.map((device, index) => {
     const result = results[index];
     return {
       devEui: device.dev_eui,
-      history:
-        result.status === 'fulfilled' ? result.value : EMPTY_HISTORY,
+      history: result.status === 'fulfilled' ? result.value : EMPTY_HISTORY,
     };
   });
 }
@@ -105,7 +95,7 @@ function renderFieldWidget(
   items: TelemetryItem[],
 ) {
   const series = buildSeries(items, key);
-  const value = latestValue(items, key);
+  const value = averageValue(items, key);
 
   if (chartType === 'gauge') {
     const { min, max } = resolveGaugeRange({
@@ -122,12 +112,21 @@ function renderFieldWidget(
         max={max}
         unit={unit}
         label={label}
+        caption="Média das leituras"
       />
     );
   }
 
   if (chartType === 'number') {
-    return <NumberCard key={key} value={value} unit={unit} label={label} />;
+    return (
+      <NumberCard
+        key={key}
+        value={value}
+        unit={unit}
+        label={label}
+        caption="Média das leituras"
+      />
+    );
   }
 
   return (
@@ -201,17 +200,14 @@ export default function Dashboard() {
     error: historyError,
     loading: historyLoading,
     reload: reloadHistory,
-  } = useAsyncData(
-    () => {
-      if (activeDevEui === ALL_DEVICES) return loadHistories(devices);
-      if (activeDevEui)
-        return telemetryService
-          .history(activeDevEui)
-          .then((result) => [{ devEui: activeDevEui, history: result }]);
-      return Promise.resolve([] as DeviceHistory[]);
-    },
-    [appId, activeDevEui, devices.length],
-  );
+  } = useAsyncData(() => {
+    if (activeDevEui === ALL_DEVICES) return loadHistories(devices);
+    if (activeDevEui)
+      return telemetryService
+        .history(activeDevEui)
+        .then((result) => [{ devEui: activeDevEui, history: result }]);
+    return Promise.resolve([] as DeviceHistory[]);
+  }, [appId, activeDevEui, devices.length]);
 
   const entries = history ?? [];
 

@@ -4,6 +4,7 @@ export interface GaugeChartProps {
   max: number;
   unit?: string | null;
   label?: string | null;
+  caption?: string | null;
 }
 
 const RADIUS = 40;
@@ -21,6 +22,7 @@ export function GaugeChart({
   max,
   unit,
   label,
+  caption,
 }: GaugeChartProps) {
   const numeric =
     typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -52,10 +54,9 @@ export function GaugeChart({
         />
       </svg>
       <div className="text-xl font-semibold text-slate-800">
-        {numeric != null
-          ? `${numeric}${unit != null ? ` ${unit}` : ''}`
-          : '—'}
+        {numeric != null ? `${numeric}${unit != null ? ` ${unit}` : ''}` : '—'}
       </div>
+      {caption != null && <div className="text-xs text-muted">{caption}</div>}
     </div>
   );
 }

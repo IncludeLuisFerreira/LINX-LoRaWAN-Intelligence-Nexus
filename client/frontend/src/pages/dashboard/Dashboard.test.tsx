@@ -102,9 +102,7 @@ describe('Dashboard', () => {
       'aabbccddeeff0303',
     );
 
-    await waitFor(() =>
-      expect(calls).toContain('aabbccddeeff0303'),
-    );
+    await waitFor(() => expect(calls).toContain('aabbccddeeff0303'));
   });
 
   it('shows a retryable error when history fails', async () => {
@@ -363,7 +361,7 @@ describe('Dashboard', () => {
     expect(screen.getByText('temperature')).toBeInTheDocument();
   });
 
-  it('shows the newest reading in the gauge, not the oldest', async () => {
+  it('shows the average of the loaded readings in the gauge', async () => {
     const appId = await firstAppId();
     await createDevice(appId, 'aabbccddeeffee01');
 
@@ -374,9 +372,10 @@ describe('Dashboard', () => {
       'aabbccddeeffee01',
     );
 
-    // Mock de telemetria: item mais novo (index 0) tem temperature 20; o mais
-    // antigo tem outro valor. O gauge deve refletir o mais novo.
-    expect(await screen.findByText('20 °C')).toBeInTheDocument();
+    // Histórico mock: temperature = 20 + (index % 8) em 100 leituras →
+    // média 23.42. O gauge deve mostrar a média e rotulá-la explicitamente.
+    expect(await screen.findByText('23.42 °C')).toBeInTheDocument();
+    expect(screen.getAllByText('Média das leituras').length).toBeGreaterThan(0);
   });
 
   it('ignores nested payload objects without crashing', async () => {
