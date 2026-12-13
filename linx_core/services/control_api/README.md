@@ -1,0 +1,213 @@
+# control_api
+
+Microserviço de **plano de controle** do LINX. Concentra regras, tenants,
+aplicações, devices, downlinks, alertas, credenciais, webhooks e ingestão
+southbound. Expõe uma API REST para o frontend/gateway, uma API externa
+headless e um servidor gRPC para o Client Agent.
+
+## Transporte e portas
+
+| Item | Valor |
+| ---- | ----- |
+| REST | FastAPI/Uvicorn |
+| Porta REST interna | `8000` |
+| Porta REST publicada no host (Compose) | `127.0.0.1:8002:8000` |
+| gRPC | `50051` (somente `expose`, nunca publicada no host) |
+| Documentação REST | `/docs` apenas fora de `production` |
+
+## Responsabilidades
+
+- CRUD de regras (`Rule`) com sincronização assíncrona para o agente do tenant.
+- CRUD de tenants, vínculos usuário/tenant e memberships.
+- CRUD de aplicações e devices; criptografia de `app_key` (AES-256-GCM).
+- Provisionamento assíncrono de aplicação (job + outbox no Postgres).
+- Downlinks, alertas, device profiles e conexões de rede.
+- Credenciais de API externa (`linx_live_...`), webhooks e log de auditoria.
+- Ingestão southbound por provider (ChirpStack, TTN, Everynet, genérico).
+- RPC gRPC `ReportViolation` do contrato `AgentBridge`.
+
+## REST — rotas principais
+
+### Regras
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `POST` | `/api/v1/rules` | Persiste a regra e dispara `SyncRule` ao tenant (claim + retry). |
+
+### Tenants e members
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `POST` | `/api/v1/tenant/` | Cria tenant no Postgres e no ChirpStack. |
+| `POST` | `/api/v1/tenant/provision` | Cria tenant a partir do signup Cognito (uso interno). |
+| `GET` | `/api/v1/tenant` | Lista tenants visíveis ao principal. |
+| `GET` | `/api/v1/tenant/{tenant_id}` | Detalha tenant. |
+| `PATCH` | `/api/v1/tenant/{tenant_id}` | Atualiza tenant. |
+| `DELETE` | `/api/v1/tenant/{tenant_id}` | Remove tenant e o apaga no ChirpStack. |
+| `POST` | `/api/v1/tenant/{tenant_id}/members` | Cria/atualiza vínculo (admin). |
+| `GET` | `/api/v1/tenant/{tenant_id}/members` | Lista vínculos (admin). |
+| `DELETE` | `/api/v1/tenant/{tenant_id}/members/{user_id}` | Remove vínculo (admin). |
+
+### Aplicações e jobs
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `POST` | `/api/v1/tenant/{tenant_id}/applications` | Cria application, provisiona RabbitMQ e enfileira job. |
+| `GET` | `/api/v1/tenant/{tenant_id}/applications` | Lista applications. |
+| `GET` | `/api/v1/tenant/{tenant_id}/applications/{application_id}` | Detalha application. |
+| `PATCH` | `/api/v1/tenant/{tenant_id}/applications/{application_id}` | Atualiza e replica no ChirpStack. |
+| `DELETE` | `/api/v1/tenant/{tenant_id}/applications/{application_id}` | Remove aplicação, container/rede e credencial RabbitMQ. |
+| `POST` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/provision` | Reenfileira/reaproveita job ativo (`202`). |
+| `GET` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/status` | Status da instância provisionada. |
+| `GET` | `/api/v1/tenant/{tenant_id}/jobs/{job_id}` | Status do job de provisionamento. |
+
+### Devices, downlinks, alertas e perfis
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `GET` | `/api/v1/device-profile/` | Lista device profiles do tenant no ChirpStack. |
+| `GET` | `/api/v1/devices?app_id=` | Lista devices da application. |
+| `POST` | `/api/v1/devices` | Cria device, criptografa `app_key` e provisiona no ChirpStack. |
+| `PATCH` | `/api/v1/devices/{device_id}` | Atualiza o device. |
+| `DELETE` | `/api/v1/devices/{device_id}` | Remove o device e o apaga no ChirpStack. |
+| `POST` | `/api/v1/downlinks` | Enfileira downlink. |
+| `GET` | `/api/v1/alerts` | Lista alertas. |
+
+### Credenciais, webhooks e rede
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `POST` | `/api/v1/tenant/{t}/applications/{a}/api-keys` | Cria API key externa (segredo exibido uma vez). |
+| `GET` | `/api/v1/tenant/{t}/applications/{a}/api-keys` | Lista API keys. |
+| `POST` | `/api/v1/tenant/{t}/applications/{a}/api-keys/{id}/rotate` | Rotaciona. |
+| `DELETE` | `/api/v1/tenant/{t}/applications/{a}/api-keys/{id}` | Revoga. |
+| `POST`/`GET`/`DELETE` | `/api/v1/tenant/{t}/applications/{a}/network-connections...` | Gerencia conexões de rede. |
+| `POST`/`GET`/`PATCH`/`DELETE` | `/api/v1/tenant/{t}/applications/{a}/webhooks...` | CRUD de webhooks e entregas (JWT de usuário). |
+
+### Ingestão southbound
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `POST` | `/api/v1/ingest/v1/{provider_type}/{connection_id}` | Recebe uplink do provider e normaliza. |
+
+### API interna da borda — `/internal/v1`
+
+Exige `X-Edge-Service-Token` (constante `EDGE_SERVICE_TOKEN`). A identidade da
+credencial é revalidada no banco e o `app_id` do path precisa coincidir.
+
+| Método | Rota | Uso |
+| :----: | ---- | --- |
+| `POST` | `/api-credentials/validate` | Valida `linx_live_...` para `integration_edge`/`telemetry_edge`. |
+| `POST` | `/api-request-logs` | Recebe lote de auditoria do edge. |
+| `GET` | `/apps/{app_id}` | Metadados da aplicação. |
+| `GET`/`POST`/`DELETE` | `/apps/{app_id}/devices...` | Devices da aplicação. |
+| `GET` | `/apps/{app_id}/alerts` | Alertas da aplicação. |
+| `POST` | `/apps/{app_id}/devices/{dev_eui}/downlinks` | Downlink. |
+| `*` | `/apps/{app_id}/webhooks...` | CRUD de webhooks e entregas. |
+
+### API externa — `/api/v1/ext/v1`
+
+Rotas equivalentes às internas, autenticadas **somente** por
+`Authorization: Bearer linx_live_...` com escopo (`apps:read`, `devices:write`,
+`telemetry:read`, `webhooks:write`, etc.). Inclui OpenAPI dedicado em
+`/api/v1/ext/v1/openapi.json`. No Compose o gateway encaminha esse prefixo ao
+`integration_edge`, que faz proxy para as rotas internas.
+
+## gRPC — contrato `AgentBridge`
+
+O processo hospeda o servidor gRPC em `50051` (configurável). Do contrato
+`proto/linx_agent.proto`:
+
+| RPC | Implementação atual |
+| --- | ------------------- |
+| `ReportViolation` | **Implementado.** Persiste `Alert`, deduplica por `violation_id` e notifica o `notifications_api` quando a regra pede `telegram`/`email`. Exige `AGENT_REPORT_TOKEN`. |
+| `GetAppConfig` | `UNIMPLEMENTED` (aposentado). |
+| `IngestTelemetry` | `UNIMPLEMENTED`. |
+| `SyncRule` | `UNIMPLEMENTED` no servidor; a emissão é feita pelo **cliente** `RuleSyncClient` para o agente do tenant. |
+
+O `ReportViolation` usa `AGENT_REPORT_TOKEN` no metadado
+`authorization: Bearer <token>` e exige mTLS em produção (os três caminhos
+`GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`, `GRPC_PRIVATE_KEY_PATH`).
+Nenhum RPC devolve credencial de banco.
+
+## Sincronização de regras
+
+`POST /api/v1/rules` grava a regra como `pending` e tenta um `SyncRule`
+imediato. O destino é `TENANT_AGENT_GRPC_TARGET` ou, se vazio, o
+`ApplicationInstance.host` da aplicação na porta `TENANT_AGENT_GRPC_PORT`
+(padrão `50053`). Um worker opcional (`RULE_SYNC_WORKER_ENABLED`) reprocessa
+regras `pending` com backoff exponencial; após `RULE_SYNC_MAX_ATTEMPTS` a
+regra vira `failed` com `last_sync_error`.
+
+Se `TENANT_AGENT_SERVICE_TOKEN` estiver configurado, o cliente recusa enviar
+o token por canal inseguro, a menos que
+`TENANT_AGENT_GRPC_ALLOW_INSECURE=true`.
+
+## Fluxo de provisionamento
+
+```
+control_api ──(Application + ApplicationInstance PENDING + Job + job_outbox)
+     │                                    │
+     │                                    └── relay (jobs_worker) → RabbitMQ
+     └── POST .../provision → 202 + job_id
+                                             jobs_worker → gRPC → docker_provisioner
+                                             status → RabbitMQ → jobs_status_worker → Postgres
+```
+
+O `DELETE` de application chama `DeprovisionApplication` no
+`docker_provisioner` (quando `PROVISIONER_GRPC_HOST` está definido) antes de
+remover a linha do Postgres.
+
+## Dependências
+
+| Dependência | Uso |
+| ----------- | --- |
+| Postgres | Regras, tenants, applications, devices, jobs, credenciais, webhooks. Dono da migration de `rule`. |
+| RabbitMQ | Credenciais/vhosts por tenant e provisionamento. |
+| Redis (`EXT_REDIS_URL`) | Rate limit da API externa. |
+| ChirpStack | Device profiles, devices, tenants e applications. |
+| `docker_provisioner` | Deprovisionamento no delete de aplicação. |
+| `notifications_api` | Notificação de alertas. |
+| Mosquitto (opcional) | Isolamento MQTT por tenant (Dynamic Security). |
+| Agente do tenant (gRPC) | Recebe `SyncRule`. |
+
+## Configuração principal
+
+| Variável | Descrição |
+| -------- | --------- |
+| `DATABASE_URL` | Postgres. |
+| `JWT_PUBLIC_KEY` | PEM RSA pública que valida os access JWT do `identity_api`. |
+| `SERVICE_TOKEN` | Token interno aceito como `X-Service-Token`. |
+| `AGENT_REPORT_TOKEN` | Token do RPC `ReportViolation` (≥ 32 chars, distinto dos demais). |
+| `GRPC_ENABLED`, `GRPC_HOST`, `GRPC_PORT` | Servidor gRPC. |
+| `GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`, `GRPC_PRIVATE_KEY_PATH` | mTLS (obrigatório em produção). |
+| `TENANT_AGENT_GRPC_TARGET`, `TENANT_AGENT_GRPC_PORT`, `TENANT_AGENT_GRPC_TIMEOUT_SECONDS`, `TENANT_AGENT_SERVICE_TOKEN`, `TENANT_AGENT_GRPC_ALLOW_INSECURE` | Emissão de `SyncRule`. |
+| `RULE_SYNC_WORKER_ENABLED`, `RULE_SYNC_*` | Retry de sincronização. |
+| `CHIRPSTACK_HOST`, `CHIRPSTACK_API_TOKEN`, `CHIRPSTACK_USE_TLS`, `CHIRPSTACK_CA_CERT` | Integração ChirpStack. |
+| `APP_KEY_ENCRYPTION_KEY` | Criptografia de `devices.app_key` (mesma do `identity_api`). |
+| `RABBITMQ_*` | Credenciais por tenant e provisionamento. |
+| `PROVISIONER_GRPC_HOST`, `PROVISIONER_GRPC_TIMEOUT_SECONDS`, `PROVISIONER_SERVICE_TOKEN` | Deprovisionamento Docker. |
+| `NOTIFICATIONS_API_URL`, `NOTIFICATIONS_SERVICE_TOKEN`, `NOTIFICATIONS_TIMEOUT_SECONDS` | Notificações. |
+| `MOSQUITTO_ADMIN_*`, `MOSQUITTO_TENANT_SECRET` | Isolamento MQTT por tenant. |
+| `LINX_KEY_PEPPER`, `LINX_ENCRYPTION_KEY`, `EDGE_SERVICE_TOKEN`, `EXT_REDIS_URL`, `EXT_CACHE_TTL_SECONDS`, `EXT_API_RATE_LIMIT_DEFAULT`, `EXT_RATE_LIMIT_FAIL_OPEN` | API externa e borda. |
+
+## Como rodar e testar
+
+```bash
+poetry -C services/control_api install
+poetry -C services/control_api run uvicorn control_api.main:app --port 8002
+
+# testes (exigem Postgres com as migrations aplicadas)
+poetry -C services/control_api run pytest
+```
+
+## Relações com outros serviços
+
+- **identity_api**: fornece os JWT; o `control_api` não consulta usuários.
+- **docker_provisioner**: alvo do deprovisionamento no delete.
+- **jobs_worker / jobs_status_worker**: executam e persistem o provisionamento.
+- **notifications_api**: destino dos alertas disparados por `ReportViolation`.
+- **integration_edge**: chama `/internal/v1` para validar API keys e registrar
+  auditoria; faz proxy das rotas externas.
+- **telemetry_edge**: valida credenciais no `/internal/v1` e compartilha o
+  Postgres apenas para configuração de webhooks.
