@@ -381,6 +381,28 @@ describe('auth handlers', () => {
     expect(setCookie).toContain('Path=/api/v1/auth');
   });
 
+  it('rejects POST /auth/logout without the anti-CSRF header', async () => {
+    const res = await fetch(`${base}/auth/logout`, { method: 'POST' });
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      detail: 'Missing or invalid anti-CSRF header',
+    });
+  });
+
+  it('accepts POST /auth/logout with the header and clears the cookie', async () => {
+    const res = await fetch(`${base}/auth/logout`, {
+      method: 'POST',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+
+    expect(res.status).toBe(204);
+    const setCookie = res.headers.get('Set-Cookie') ?? '';
+    expect(setCookie).toContain('refresh_token=');
+    expect(setCookie).toContain('Max-Age=0');
+    expect(setCookie).toContain('Path=/api/v1/auth');
+  });
+
   it('rejects POST /auth/login without credentials', async () => {
     const res = await post(`${base}/auth/login`, {});
 

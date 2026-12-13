@@ -83,6 +83,18 @@ def test_openapi_does_not_expose_migrated_device_profile_route():
     assert "/api/v1/device-profile/" not in paths
 
 
+def test_openapi_exposes_logout_csrf_header():
+    logout = _openapi()["paths"]["/api/v1/auth/logout"]["post"]
+
+    parameters = {
+        parameter["name"]: parameter
+        for parameter in logout.get("parameters", [])
+    }
+    assert parameters["X-Requested-With"]["required"] is True
+    assert "403" in logout["responses"]
+    assert logout["responses"]["204"]
+
+
 def test_openapi_stub_file_matches_live_spec():
     stub = json.loads(STUB_PATH.read_text())
 

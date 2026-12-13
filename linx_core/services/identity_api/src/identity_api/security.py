@@ -284,8 +284,8 @@ def _configured_service_token() -> str:
     return (settings.service_token or "").strip()
 
 
-def decode_refresh_token(token: str) -> UUID:
-    """Valida um refresh token RS256 e devolve o UUID do sujeito."""
+def decode_refresh_token(token: str) -> tuple[UUID, str]:
+    """Valida um refresh token RS256 e devolve o sujeito e o `jti`."""
     try:
         claims = jwt.decode(
             token,
@@ -302,11 +302,12 @@ def decode_refresh_token(token: str) -> UUID:
         raise ValueError("invalid refresh token")
 
     subject = claims.get("sub")
-    if not isinstance(subject, str):
+    jti = claims.get("jti")
+    if not isinstance(subject, str) or not isinstance(jti, str) or not jti:
         raise ValueError("invalid refresh token")
 
     try:
-        return UUID(subject)
+        return UUID(subject), jti
     except ValueError as exc:
         raise ValueError("invalid refresh token") from exc
 
