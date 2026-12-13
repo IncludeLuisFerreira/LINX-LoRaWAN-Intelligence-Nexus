@@ -9,9 +9,16 @@ from fastapi.security import (
 )
 from linx_shared.auth import InvalidAccessToken, decode_access_token
 from linx_shared.core.config import require_secret
+from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
-from linx_shared.security.secrets import parse_api_key_prefix, verify_api_key
+from linx_shared.models.network_connection import NetworkConnection
+from linx_shared.security.secrets import (
+    INGEST_TOKEN_PREFIX,
+    parse_api_key_prefix,
+    verify_api_key,
+    verify_ingest_token,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -200,13 +207,44 @@ def require_external_scope(scope: str):
     return dependency
 
 
+def _extract_ingest_token(authorization: str | None) -> str:
+    """Aceita somente ``Bearer linx_ingest_...`` (nunca JWT)."""
+    if not authorization:
+        raise _unauthorized()
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise _unauthorized()
+    token = token.strip()
+    if not token.startswith(INGEST_TOKEN_PREFIX):
+        raise _unauthorized()
+    return token
+
+
 def get_ingest_connection(
-    connection_id: str,
+    connection_id: UUID4,
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),
-):
-    """Contrato de ingestão southbound — implementação fica para a #376."""
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail="not implemented (issue #376)",
-    )
+) -> NetworkConnection:
+    """Autentica a ingestão southbound por conexão (#376).
+
+    Lookup por ``connection_id`` + token ``linx_ingest_...`` comparado em
+    tempo constante com o ``ingest_token_hash``. JWT de usuário e
+    ``X-Service-Token`` nunca são aceitos.
+    """
+    connection = db.get(NetworkConnection, connection_id)
+    if connection is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Connection not found!",
+        )
+
+    token = _extract_ingest_token(authorization)
+    if not verify_ingest_token(
+        token,
+        connection.ingest_token_hash,
+        settings.linx_key_pepper,
+    ):
+        raise _unauthorized()
+    if (connection.status or "").strip().lower() != "active":
+        raise _unauthorized()
+    return connection

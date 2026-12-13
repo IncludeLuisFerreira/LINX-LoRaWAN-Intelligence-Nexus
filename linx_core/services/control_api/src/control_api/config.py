@@ -38,6 +38,7 @@ class ControleSettings(Settings):
     rabbitmq_vhost: str = "/"
     rabbitmq_tenant_secret: str = Field(default="", repr=False)
     rabbitmq_amqp_host: str = "rabbitmq:5672"
+    rabbitmq_amqp_url: str = Field(default="", repr=False)
     job_max_attempts: int = 3
     provisioner_grpc_host: str = ""
     provisioner_grpc_timeout_seconds: float = 10.0

@@ -19,6 +19,7 @@ from control_api.auth import (
 )
 from control_api.config import settings
 from control_api.dependencies import (
+    close_canonical_publisher,
     close_chirpstack_client,
     get_rule_sync_service,
 )
@@ -36,6 +37,7 @@ from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
 from control_api.routes.downlinks import router as downlinks_router
 from control_api.routes.external import router as external_router
+from control_api.routes.ingest.router import router as ingest_router
 from control_api.routes.internal import router as internal_router
 from control_api.routes.internal_credentials import (
     router as internal_credentials_router,
@@ -153,6 +155,7 @@ async def lifespan(_app: FastAPI):
         finally:
             if notifier is not None:
                 notifier.close()
+            close_canonical_publisher()
             close_chirpstack_client()
 
 
@@ -200,6 +203,7 @@ def create_app() -> FastAPI:
     application.include_router(membership_router)
     application.include_router(internal_credentials_router)
     application.include_router(internal_router)
+    application.include_router(ingest_router)
     application.include_router(external_router)
     application.include_router(webhooks_router)
     application.include_router(webhooks_jwt_router)
