@@ -52,6 +52,7 @@ describe('deviceService', () => {
       join_eui: '1122334455667788',
       app_key: '00112233445566778899aabbccddeeff',
       device_profile_id: 'profile-1',
+      sensor_type: 'temperature',
     };
 
     await deviceService.create(payload);

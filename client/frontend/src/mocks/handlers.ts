@@ -117,6 +117,17 @@ function nextMockProvisioningStatus(appId: string): ProvisioningStatusValue {
   ];
 }
 
+interface MockTelemetryField {
+  field_name: string;
+  label: string | null;
+  unit: string | null;
+  chart_type: string;
+  aggregation: string;
+  min_value: number | null;
+  max_value: number | null;
+  sort_order: number;
+}
+
 interface MockDevice {
   id: string;
   dev_eui: string;
@@ -124,6 +135,8 @@ interface MockDevice {
   join_eui: string;
   device_profile_id: string;
   nickname: string | null;
+  sensor_type: string | null;
+  telemetry_fields: MockTelemetryField[];
   created_at: string;
   updated_at: string;
 }
@@ -173,6 +186,73 @@ const mockAlerts: MockAlert[] = [
 ];
 
 const mockDeviceProfiles = [{ id: crypto.randomUUID(), name: 'Perfil Teste' }];
+
+const mockSensorTypes = [
+  {
+    id: 'temperature',
+    label: 'Temperatura',
+    fields: [
+      {
+        field_name: 'temperature',
+        label: 'Temperatura',
+        unit: '°C',
+        chart_type: 'gauge',
+        aggregation: 'none',
+        min: -20,
+        max: 60,
+      },
+      {
+        field_name: 'battery',
+        label: 'Bateria',
+        unit: '%',
+        chart_type: 'number',
+        aggregation: 'none',
+        min: 0,
+        max: 100,
+      },
+    ],
+  },
+  {
+    id: 'humidity',
+    label: 'Umidade',
+    fields: [
+      {
+        field_name: 'humidity',
+        label: 'Umidade',
+        unit: '%',
+        chart_type: 'gauge',
+        aggregation: 'none',
+        min: 0,
+        max: 100,
+      },
+    ],
+  },
+  {
+    id: 'weather',
+    label: 'Estação meteorológica',
+    fields: [
+      {
+        field_name: 'temperature',
+        label: 'Temperatura',
+        unit: '°C',
+        chart_type: 'gauge',
+        aggregation: 'none',
+        min: -20,
+        max: 60,
+      },
+      {
+        field_name: 'pressure',
+        label: 'Pressão',
+        unit: 'hPa',
+        chart_type: 'number',
+        aggregation: 'none',
+        min: null,
+        max: null,
+      },
+    ],
+  },
+  { id: 'generic', label: 'Genérico', fields: [] },
+];
 
 function findTenant(tenantId: string): MockTenant | undefined {
   return mockTenants.find((tenant) => tenant.id === tenantId);
@@ -540,6 +620,11 @@ export const handlers = [
     return HttpResponse.json(mockDeviceProfiles);
   }),
 
+  // --- SENSOR TYPES (#409) ---
+  http.get('*/api/v1/sensor-types', () => {
+    return HttpResponse.json(mockSensorTypes);
+  }),
+
   // --- DEVICES ---
   http.get('*/api/v1/devices', ({ request }) => {
     const appId = new URL(request.url).searchParams.get('app_id');
@@ -618,6 +703,8 @@ export const handlers = [
       app_key: string;
       device_profile_id: string;
       nickname?: string | null;
+      sensor_type?: string | null;
+      telemetry_fields?: MockTelemetryField[];
     };
 
     if (
@@ -642,6 +729,8 @@ export const handlers = [
       join_eui: body.join_eui.toLowerCase(),
       device_profile_id: body.device_profile_id,
       nickname: body.nickname?.trim() ? body.nickname.trim() : null,
+      sensor_type: body.sensor_type ?? null,
+      telemetry_fields: body.telemetry_fields ?? [],
       created_at: now(),
       updated_at: now(),
     };
