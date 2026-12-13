@@ -16,7 +16,7 @@ from linx_shared.models.tenant import Tenant
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from control_api.api_credentials import ApiCredentialService
+from control_api.services.api_credential_service import ApiCredentialService
 from control_api.config import settings
 from control_api.main import app
 from control_api.redis_client import get_redis

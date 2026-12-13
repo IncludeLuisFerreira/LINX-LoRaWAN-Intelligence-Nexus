@@ -27,7 +27,7 @@ from pydantic import (
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from control_api.api_credentials import (
+from control_api.services.api_credential_service import (
     ApiCredentialService,
     InvalidApiKeyError,
 )

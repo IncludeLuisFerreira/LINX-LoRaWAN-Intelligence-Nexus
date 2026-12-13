@@ -18,7 +18,7 @@ from linx_shared.models.user import User
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
-from control_api.api_credentials import (
+from control_api.services.api_credential_service import (
     ApiCredentialError,
     ApiCredentialService,
 )

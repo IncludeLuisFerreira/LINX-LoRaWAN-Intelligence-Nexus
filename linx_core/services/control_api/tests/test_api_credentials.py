@@ -15,7 +15,7 @@ from linx_shared.models.api_credential import ApiCredential
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 
-from control_api.api_credentials import (
+from control_api.services.api_credential_service import (
     ApiCredentialService,
     ExpirationInPastError,
     InvalidApiKeyError,

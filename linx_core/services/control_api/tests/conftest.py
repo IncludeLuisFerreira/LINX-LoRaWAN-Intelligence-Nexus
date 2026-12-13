@@ -153,7 +153,7 @@ def external_context(db_session):
     from linx_shared.models.application import Application
     from linx_shared.models.tenant import Tenant
 
-    from control_api.api_credentials import ApiCredentialService
+    from control_api.services.api_credential_service import ApiCredentialService
     from control_api.dependencies import get_chirpstack_client
     from control_api.main import app
     from control_api.redis_client import get_redis
