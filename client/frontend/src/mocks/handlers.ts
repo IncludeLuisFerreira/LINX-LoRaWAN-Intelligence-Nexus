@@ -350,7 +350,14 @@ export const handlers = [
     );
   }),
 
-  http.post('*/api/v1/auth/logout', () => {
+  http.post('*/api/v1/auth/logout', ({ request }) => {
+    // Espelha o anti-CSRF do backend (#296): sem o header customizado, 403.
+    if (request.headers.get('X-Requested-With') !== 'XMLHttpRequest') {
+      return HttpResponse.json(
+        { detail: 'Missing or invalid anti-CSRF header' },
+        { status: 403 },
+      );
+    }
     return new HttpResponse(null, {
       status: 204,
       headers: {
