@@ -1,0 +1,143 @@
+%% LINX — Arquitetura de alto nível (sistema completo)
+%% Legenda:
+%%   linha cheia  -->   síncrono (REST / WS / gRPC / consulta)
+%%   linha tracejada -.-> assíncrono (MQTT / RabbitMQ / SSE / webhook)
+
+flowchart TB
+    %% ================= ATORES / CLIENTES =================
+    subgraph ACT["Atores e canais de cliente"]
+        USER["Usuário (browser)&#10;dashboard React"]
+        DEV["Dispositivo / sensor&#10;LoRaWAN + gateway"]
+        INT["Integrador / sistema externo&#10;(API externa #367)"]
+        WEBHOOK["Endpoint webhook&#10;(sistema do integrador)"]
+        IDP["Provedores externos&#10;Auth0 · Cognito"]
+    end
+
+    %% ================= BORDA E CLIENTE (client/) =================
+    subgraph CLIENT["Ambiente isolado por aplicação (client/)"]
+        TLS["frontend-tls&#10;nginx 80/443"]
+        FE["frontend&#10;React 19 + nginx interno"]
+        TC["telemetry_consumer&#10;FastAPI :8011 (REST + WS)"]
+        TSAPP["timescaledb&#10;(por-app, hypertable telemetry)"]
+        TENANT["tenant_app&#10;(imagem mínima provisionada)"]
+    end
+
+    %% ================= INFRA LoRaWAN (infra/) =================
+    subgraph INFRA["Infra LoRaWAN (infra/)"]
+        CS["chirpstack&#10;+ gateway-bridge&#10;+ rest-api"]
+        PGIOT["postgres&#10;(chirpstack)"]
+        RGIOT["redis&#10;(chirpstack)"]
+        MOSQ["mosquitto&#10;MQTT TLS :8883"]
+        DYN["mosquitto-dynsec-init"]
+    end
+
+    %% ================= MIDDLEWARE =================
+    subgraph MID["Middleware (middleware/)"]
+        ROUT["routing&#10;(MQTT -> RabbitMQ)"]
+    end
+
+    %% ================= PLANO DE CONTROLE (linx_core/) =================
+    subgraph CORE["Plano de controle (linx_core/)"]
+        GW["gateway&#10;nginx :8000"]
+        IDAPI["identity_api&#10;:8001"]
+        CTAPI["control_api&#10;:8002 + gRPC :50051"]
+        NOTIF["notifications_api&#10;(interno)"]
+        IE["integration_edge&#10;:8012"]
+        TE["telemetry_edge&#10;:8013"]
+        DP["docker_provisioner&#10;gRPC :50052"]
+        JW["jobs_worker&#10;(RabbitMQ)"]
+        JSW["jobs_status_worker&#10;(RabbitMQ)"]
+        DBP["db&#10;Postgres principal"]
+        RED["redis&#10;(cache / rate-limit / fan-out)"]
+    end
+
+    %% ================= MENSAGERIA =================
+    subgraph MSG["Mensageria central (RabbitMQ)"]
+        EX["exchange topic&#10;linx.telemetry"]
+        QAPP["fila linx.telemetry.&lt;APP_ID&gt;&#10;(binding application.&lt;APP_ID&gt;.#)"]
+        QDLQ["fila linx.telemetry.&lt;APP_ID&gt;.dlq"]
+        QCENT["fila linx.telemetry.central&#10;(binding #)"]
+        QAUD["fila linx.telemetry.audit&#10;(binding #, sem consumidor)"]
+        QJOB["filas de jobs&#10;linx.jobs.provisioning&#10;events · status"]
+    end
+
+    %% ================= LACUNA DE AMBIENTE =================
+    subgraph GAP["Dependência ausente no ambiente local"]
+        TSC["timescaledb-central&#10;(NÃO existe em nenhum compose)"]
+    end
+
+    %% ================= AUTENTICAÇÃO E SESSÃO =================
+    USER -->|"HTTPS"| TLS
+    TLS -->|"TLS terminado"| FE
+    FE -->|"REST /api/v1/*"| GW
+    GW -->|"/api/v1/auth/* · /api/auth/*"| IDAPI
+    IDAPI -->|"credenciais/usuários"| DBP
+    IDAPI -->|"rate-limit DB0 · invites DB1"| RED
+    IDAPI -.->|"OAuth/OIDC"| IDP
+    IDAPI -->|"signup Cognito provisiona tenant"| CTAPI
+
+    %% ================= GESTÃO / CADASTRO =================
+    GW -->|"/api/v1/rules · devices · device-profile · tenant/*"| CTAPI
+    CTAPI -->|"apps/devices/regras/credenciais/webhooks"| DBP
+    CTAPI -->|"gRPC ChirpStack (tenant/device/app)"| CS
+    CTAPI -->|"dynsec (isolamento MQTT por tenant #255)"| MOSQ
+    CTAPI -->|"dispatch de alerta"| NOTIF
+    NOTIF -.->|"Telegram / SMTP"| WEBHOOK
+    CTAPI -->|"cache credencial DB2"| RED
+
+    %% Provisionamento assíncrono
+    CTAPI -->|"job + outbox"| DBP
+    DBP -.->|"outbox relay"| QJOB
+    QJOB -.->|"comandos"| JW
+    JW -->|"gRPC ProvisionApplication"| DP
+    DP -->|"/var/run/docker.sock (cria container)"| TENANT
+    JW -.->|"eventos de status"| QJOB
+    QJOB -.->|"linx.jobs.status"| JSW
+    JSW -->|"estado final"| DBP
+    CTAPI -->|"gRPC DeprovisionApplication (delete)"| DP
+
+    %% ================= TELEMETRIA PER-APP =================
+    DEV -->|"uplink LoRaWAN"| CS
+    CS -->|"publish MQTT (TLS :8883)"| MOSQ
+    MOSQ -.->|"topic application/+/device/+/event/up"| ROUT
+    ROUT -.->|"envelope normalizado, routing key"| EX
+    EX -.->|"binding application.&lt;APP_ID&gt;.#"| QAPP
+    QAPP -.->|"consumo AMQP"| TC
+    TC -->|"INSERT hypertable telemetry"| TSAPP
+    QAPP -.->|"falha após retries"| QDLQ
+
+    %% Leitura per-app (dashboard)
+    FE -->|"REST GET /telemetry (X-Service-Token)"| TC
+    FE -.->|"WS /ws/telemetry/{app_id}?ticket="| TC
+    GW -->|"/ws-ticket (JWT)"| IDAPI
+    IDAPI -->|"emite ticket type=ws"| FE
+    TC -->|"valida ticket (JWT_PUBLIC_KEY)"| IDAPI
+
+    %% ================= TELEMETRIA CENTRAL + EXTERNA (#367) =================
+    EX -.->|"binding #"| QCENT
+    EX -.->|"binding #"| QAUD
+    QCENT -.->|"consumo agregado"| TE
+    TE -->|"store central + dedup"| TSC
+    TE -->|"fan-out por app DB3"| RED
+    TE -->|"webhook endpoints/deliveries (WEBHOOK_DB_URL)"| DBP
+    TE -->|"valida credencial (control_api)"| CTAPI
+    TE -.->|"entrega webhook (HMAC + retry)"| WEBHOOK
+
+    %% API externa (integrador)
+    INT -->|"REST /api/v1/ext/v1/*"| GW
+    GW -->|"^~ /api/v1/ext/ (proxy_buffering off)"| IE
+    IE -->|"auth/cache/rate-limit DB2"| RED
+    IE -->|"/internal/v1/* (apps, devices, alerts, downlinks, webhooks)"| CTAPI
+    IE -->|"telemetria (histórico) + stream/tickets"| TE
+    IE -.->|"SSE pass-through /stream"| INT
+
+    %% ================= ESTILOS =================
+    classDef edge fill:#1f2937,stroke:#111,color:#fff
+    classDef store fill:#fef3c7,stroke:#f59e0b,color:#111
+    classDef async fill:#e0f2fe,stroke:#0284c7,color:#111
+    classDef gap fill:#fee2e2,stroke:#ef4444,color:#111,stroke-dasharray:5 5
+
+    class TLS,FE,GW,IDAPI,CTAPI,IE,TE,NOTIF,DP,JW,JSW,ROUT,TC,CS edge
+    class DBP,TSAPP,PGIOT,RED,RGIOT,TENANT store
+    class MOSQ,EX,QAPP,QDLQ,QCENT,QAUD,QJOB,DYN async
+    class TSC gap
