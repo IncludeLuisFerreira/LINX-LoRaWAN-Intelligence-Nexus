@@ -39,6 +39,10 @@ data:
           proxy_read_timeout 3600s;
           proxy_send_timeout 3600s;
         }
+        # Ingestão southbound (#376) fica no control-api, antes do catch-all.
+        location ^~ /api/v1/ingest/ {
+          proxy_pass http://control-api.linx.svc.cluster.local:8000;
+        }
         # Convite continua no identity_api (usa Redis e token de convite).
         location ~ ^/api/v1/tenant/[^/]+/invite(/|$) {
           proxy_pass http://identity-api.linx.svc.cluster.local:8000;
