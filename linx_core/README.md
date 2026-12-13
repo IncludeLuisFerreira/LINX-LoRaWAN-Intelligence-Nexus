@@ -78,6 +78,9 @@ linx_core/
 └── .env.example
 ```
 
+> Biblioteca comum `linx_shared` (models, sessão, schemas, stubs gRPC, jobs/outbox): detalhes em
+> [`shared/README.md`](shared/README.md).
+
 Arquitetura do fluxo assíncrono de provisionamento:
 
 ```
