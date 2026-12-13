@@ -325,6 +325,7 @@ def test_backfill_links_devices_to_default_connection(migration_db):
         ).scalar_one()
 
     assert device_connection == default_connection
-    assert _columns(migration_db, "devices")["network_connection_id"][
-        "nullable"
-    ] is True
+    assert (
+        _columns(migration_db, "devices")["network_connection_id"]["nullable"]
+        is True
+    )
