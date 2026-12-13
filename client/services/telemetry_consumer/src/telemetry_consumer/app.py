@@ -20,6 +20,8 @@ from telemetry_consumer.db import (
 )
 from telemetry_consumer.log_redaction import install_ticket_redaction
 from telemetry_consumer.routers.telemetry import router as telemetry_router
+from telemetry_consumer.rules_engine import RulesEngine
+from telemetry_consumer.rules_repository import RulesRepository
 
 install_ticket_redaction()
 
@@ -34,9 +36,16 @@ def create_app(
     pool_factory: Callable[..., Awaitable[Any]] = create_db_pool,
     consumer_factory: Callable[..., Any] = RabbitConsumer,
     db_probe: Callable[..., Awaitable[bool]] = probe_db,
+    rules_engine: RulesEngine | None = None,
+    rules_repository: RulesRepository | None = None,
 ) -> FastAPI:
     configure_logging("telemetry-consumer", fallback_to_text=True)
     app_settings = settings or ConsumerSettings()
+    engine = rules_engine or RulesEngine()
+    repository = rules_repository or RulesRepository(
+        refresh_seconds=app_settings.rules_refresh_seconds,
+        failure_backoff_seconds=app_settings.rules_failure_backoff_seconds,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -88,6 +97,16 @@ def create_app(
         app.state.broadcaster = broadcaster
 
         async def handler(envelope: dict[str, Any]) -> bool:
+            if envelope.get("app_id") != app_settings.app_id:
+                logger.warning(
+                    "envelope rejeitado: app_id %r não pertence a este "
+                    "pod (%r)",
+                    envelope.get("app_id"),
+                    app_settings.app_id,
+                )
+                raise ValueError(
+                    "app_id do envelope não corresponde ao APP_ID do pod"
+                )
             pool = await ensure_pool()
             if pool is None:
                 raise RuntimeError("database unavailable")
@@ -113,7 +132,27 @@ def create_app(
                         "snr": envelope.get("snr"),
                     }
                 )
+                await evaluate_rules(pool, envelope)
             return inserted
+
+        async def evaluate_rules(pool: Any, envelope: dict[str, Any]) -> None:
+            """Avalia as regras da app; falha nunca derruba a ingestão."""
+            if not app_settings.rules_enabled:
+                return
+            try:
+                rules = await repository.rules_for(pool, app_settings.app_id)
+                if not rules:
+                    return
+                engine.evaluate_all(
+                    rules,
+                    app_id=app_settings.app_id,
+                    dev_eui=envelope["dev_eui"],
+                    payload=envelope["payload"],
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "avaliação de regras falhou; ingestão segue: %s", exc
+                )
 
         consumer = consumer_factory(
             app_settings, asyncio.get_running_loop(), handler
@@ -133,6 +172,8 @@ def create_app(
     app = FastAPI(lifespan=lifespan)
     install_request_id_middleware(app)
     app.state.settings = app_settings
+    app.state.rules_engine = engine
+    app.state.rules_repository = repository
 
     @app.get("/health")
     async def health(request: Request, response: Response) -> dict[str, Any]:
@@ -168,6 +209,7 @@ def create_app(
         healthy = db_ok and mqtt_ok
         if not healthy:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        rules_stats = state.rules_engine.stats.snapshot()
         return {
             "status": "ok" if healthy else "degraded",
             "db": db_ok,
@@ -180,6 +222,9 @@ def create_app(
             "reconnects": consumer_state["reconnects"],
             "last_processed_at": consumer_state["last_processed_at"],
             "ws_connections": state.broadcaster.count,
+            "rules_evaluated": rules_stats["evaluated"],
+            "violations": rules_stats["violations"],
+            "rule_errors": rules_stats["errors"],
         }
 
     app.include_router(telemetry_router)

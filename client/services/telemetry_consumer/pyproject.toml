@@ -39,6 +39,8 @@ asyncpg = ">=0.31.0,<0.32.0"
 pydantic-settings = ">=2.15.0,<3.0.0"
 pika = ">=1.5.0,<2.0.0"
 pyjwt = { version = ">=2.10.1,<3.0.0", extras = ["crypto"] }
+# Motor de regras (#94): avaliação restrita de expressões, sem eval nativo.
+asteval = ">=1.0.10,<2.0.0"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -59,6 +61,11 @@ line_length = 79
 
 [tool.mypy]
 exclude = [".venv/"]
+
+# asteval não publica py.typed; o uso fica restrito a rules_engine.py.
+[[tool.mypy.overrides]]
+module = ["asteval", "asteval.*"]
+ignore_missing_imports = true
 
 [tool.taskipy.tasks]
 
