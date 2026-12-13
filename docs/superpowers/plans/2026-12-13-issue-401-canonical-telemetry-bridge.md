@@ -45,6 +45,8 @@
 Adicionar em `tests/test_consumer.py`:
 
 ```python
+CANONICAL_APP_ID = "0b9d1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+
 CANONICAL_BODY = {
     "event": "uplink",
     "event_id": "8f14e45f-ceea-467a-9575-4b0c2a8d1f11",
@@ -64,7 +66,7 @@ def test_decodes_canonical_envelope():
     app_id, item = consumer.decode_envelope(
         f"tenant.{CANONICAL_APP_ID}.canonical", body
     )
-    assert app_id == "app-1"
+    assert app_id == CANONICAL_APP_ID
     assert item.dev_eui == "aabbcc"
     assert item.event_type == "up"
     assert item.payload == {
