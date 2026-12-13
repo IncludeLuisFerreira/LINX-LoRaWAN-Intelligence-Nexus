@@ -392,4 +392,36 @@ describe('OnboardingWizard', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/Passo 3 de 3/i)).not.toBeInTheDocument();
   });
+
+  it('offers sensor type and submits it', async () => {
+    const appId = await firstAppId();
+    await decodeToStep2();
+
+    const devEui = screen.getByLabelText('DevEUI');
+    await userEvent.clear(devEui);
+    await userEvent.type(devEui, 'aabbccddeeff3001');
+
+    await goToStep3();
+    await userEvent.selectOptions(
+      await screen.findByLabelText('Aplicação'),
+      appId,
+    );
+    await screen.findByRole('option', { name: 'Perfil Teste' });
+
+    await userEvent.selectOptions(
+      await screen.findByLabelText('Tipo de sensor'),
+      'temperature',
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Cadastrar device' }),
+    );
+    await screen.findByText('devices-page');
+
+    const devices = (await (
+      await fetch(`${base}/devices?app_id=${appId}`)
+    ).json()) as { dev_eui: string; sensor_type: string | null }[];
+    const device = devices.find((d) => d.dev_eui === 'aabbccddeeff3001');
+    expect(device?.sensor_type).toBe('temperature');
+  });
 });
