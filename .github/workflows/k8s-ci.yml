@@ -53,6 +53,10 @@ jobs:
           # Fluent Bit envia logs dos containers ao CloudWatch (#339).
           echo "$out" | grep -q "^kind: DaemonSet$"
           echo "$out" | grep -q "^  name: fluent-bit$"
+          # Backup diário do PostgreSQL em CronJob (#107).
+          echo "$out" | grep -q "^kind: CronJob$"
+          echo "$out" | grep -A2 "^  name: postgres-backup$" | grep -q "namespace: linx"
+          echo "$out" | grep -qF "schedule: 0 3 * * *"
 
       - name: Render dockerhub overlay
         run: |
