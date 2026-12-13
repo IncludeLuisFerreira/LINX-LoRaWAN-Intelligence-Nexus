@@ -6,6 +6,10 @@ from fastapi.testclient import TestClient
 from telemetry_consumer.app import create_app
 from telemetry_consumer.config import ConsumerSettings
 from telemetry_consumer.rules_engine import Rule
+from telemetry_consumer.violation_reporter import (
+    ViolationReporterStats,
+    build_violation_id,
+)
 
 
 class FakePool:
@@ -288,6 +292,24 @@ class BrokenRulesRepository:
         raise RuntimeError("rules unavailable")
 
 
+class RecordingViolationReporter:
+    def __init__(self, *, error=None):
+        self.calls = []
+        self.error = error
+        self.closed = False
+        self.stats = ViolationReporterStats()
+
+    def report(self, violation, *, violation_id):
+        if self.error is not None:
+            raise self.error
+        self.calls.append((violation, violation_id))
+        self.stats.reported += 1
+        return True
+
+    def close(self):
+        self.closed = True
+
+
 class RecordingWebSocket:
     def __init__(self):
         self.messages = []
@@ -383,7 +405,13 @@ def make_rule(**overrides):
     return Rule(**data)
 
 
-def build_capturing_app(*, pool=None, rules_repository=None, settings=None):
+def build_capturing_app(
+    *,
+    pool=None,
+    rules_repository=None,
+    settings=None,
+    violation_reporter=None,
+):
     captured = {}
     database = pool if pool is not None else InsertPool()
 
@@ -401,6 +429,7 @@ def build_capturing_app(*, pool=None, rules_repository=None, settings=None):
         consumer_factory=CapturingConsumer,
         db_probe=_fake_probe,
         rules_repository=rules_repository,
+        violation_reporter=violation_reporter,
     )
     return app, captured, database
 
@@ -471,3 +500,63 @@ async def test_handler_ignores_non_violating_rules():
         body = client.get("/health").json()
     assert body["violations"] == 0
     assert body["rules_evaluated"] == 1
+
+
+async def test_handler_reports_violation_to_control_api():
+    repository = FixedRulesRepository([make_rule()])
+    reporter = RecordingViolationReporter()
+    app, captured, _ = build_capturing_app(
+        rules_repository=repository,
+        violation_reporter=reporter,
+    )
+    hot = {**ENVELOPE, "payload": {"temperature": 55.0}}
+
+    with TestClient(app) as client:
+        assert await captured["handler"](hot) is True
+        body = client.get("/health").json()
+
+    assert len(reporter.calls) == 1
+    violation, violation_id = reporter.calls[0]
+    assert violation.rule_id == "rule-1"
+    assert violation.dev_eui == "dev1"
+    assert violation.value == 55.0
+    assert violation_id == build_violation_id(
+        app_id="app-abc123",
+        rule_id="rule-1",
+        dev_eui="dev1",
+        timestamp=ENVELOPE["timestamp"],
+        event_type=ENVELOPE["event_type"],
+    )
+    assert body["alerts_reported"] == 1
+    assert body["alerts_report_failed"] == 0
+    assert reporter.closed is True
+
+
+async def test_handler_does_not_report_violation_on_duplicate():
+    repository = FixedRulesRepository([make_rule()])
+    reporter = RecordingViolationReporter()
+    app, captured, _ = build_capturing_app(
+        pool=InsertPool(status="INSERT 0 0"),
+        rules_repository=repository,
+        violation_reporter=reporter,
+    )
+
+    with TestClient(app):
+        assert await captured["handler"](ENVELOPE) is False
+
+    assert reporter.calls == []
+
+
+async def test_handler_survives_violation_report_failure():
+    repository = FixedRulesRepository([make_rule()])
+    reporter = RecordingViolationReporter(error=RuntimeError("gRPC down"))
+    app, captured, _ = build_capturing_app(
+        rules_repository=repository,
+        violation_reporter=reporter,
+    )
+    hot = {**ENVELOPE, "payload": {"temperature": 55.0}}
+
+    with TestClient(app):
+        assert await captured["handler"](hot) is True
+
+    assert reporter.calls == []

@@ -152,9 +152,30 @@ nunca é interpolado no código da expressão.
   cache anterior continua valendo e a próxima tentativa respeita
   `RULES_FAILURE_BACKOFF_SECONDS`.
 - Regras de outro `app_id` são descartadas (defesa em profundidade).
-- Violações aparecem hoje no `/health` (`rules_evaluated`, `violations`,
-  `rule_errors`) e no log. O envio via gRPC (`ReportViolation`) é a #95; o
+- Violações aparecem no `/health` (`rules_evaluated`, `violations`,
+  `rule_errors`, `alerts_reported`, `alerts_report_failed`) e no log. O
   recebimento de regras (`SyncRule`) é a #98.
+
+## ReportViolation (#419)
+
+Cada violação detectada é enviada ao `ReportViolation` do `control_api`, que
+persiste o `Alert` e dispara `email`/`telegram`. O caminho é:
+
+```
+telemetria (RabbitMQ) → insert_event → RulesEngine.evaluate_all
+  → ReportViolation (gRPC, AGENT_REPORT_TOKEN) → Alert no control_api
+```
+
+- O `violation_id` é um UUIDv5 determinístico da mesma chave de deduplicação
+  da telemetria (`app_id`, `dev_eui`, `timestamp`, `event_type`) mais a regra.
+  Retry/reentrega reenvia o mesmo id e o `control_api` não duplica o alerta.
+- O envio é **best-effort**: falha de gRPC ou `Ack(ok=False)` só incrementa
+  `alerts_report_failed` e é logado; a ingestão nunca vai para a DLQ por isso.
+- Sem `CONTROL_API_GRPC_TARGET` **e** `AGENT_REPORT_TOKEN` o reporter fica
+  desligado. Sem mTLS configurado, o token só trafega em plaintext quando
+  `CONTROL_API_GRPC_ALLOW_INSECURE=true` (fail closed por default).
+- Idempotência e notificação (`Alert.notified`) são responsabilidade do
+  `control_api`; ver `linx_core/services/control_api/README.md`.
 
 ## Configuração
 
@@ -172,6 +193,13 @@ nunca é interpolado no código da expressão.
 | `RULES_ENABLED` | `true` | Liga o motor de regras (#94). |
 | `RULES_REFRESH_SECONDS` | `30.0` | TTL do cache de regras; precisa ser > 0. |
 | `RULES_FAILURE_BACKOFF_SECONDS` | `5.0` | Espera antes de nova leitura após falha. |
+| `CONTROL_API_GRPC_TARGET` | vazio | `host:porta` do gRPC do `control_api`; vazio desliga o `ReportViolation`. |
+| `AGENT_REPORT_TOKEN` | vazio | Token do `ReportViolation` (>= 32 chars, igual ao do `control_api`). |
+| `CONTROL_API_GRPC_TIMEOUT_SECONDS` | `5.0` | Timeout de cada `ReportViolation`; precisa ser > 0. |
+| `CONTROL_API_GRPC_ALLOW_INSECURE` | `false` | Permite token em canal plaintext (só dev sem mTLS). |
+| `CONTROL_API_GRPC_CA_CERT_PATH` | vazio | CA do servidor para mTLS (os três caminhos juntos). |
+| `CONTROL_API_GRPC_CERT_CHAIN_PATH` | vazio | Certificado de cliente para mTLS. |
+| `CONTROL_API_GRPC_PRIVATE_KEY_PATH` | vazio | Chave privada do cliente para mTLS. |
 | `TELEMETRY_SERVICE_TOKEN` | **obrigatório** | Token do REST `/telemetry`; rejeita placeholders. |
 | `JWT_PUBLIC_KEY` | vazio | Chave pública RS256 dos tickets WS. Vazio → WS sempre `4401`. |
 | `DB_HOST` | `timescaledb` | Host do TimescaleDB. |

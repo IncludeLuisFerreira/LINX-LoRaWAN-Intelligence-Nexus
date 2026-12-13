@@ -64,7 +64,7 @@ exclude = [".venv/"]
 
 # asteval não publica py.typed; o uso fica restrito a rules_engine.py.
 [[tool.mypy.overrides]]
-module = ["asteval", "asteval.*"]
+module = ["asteval", "asteval.*", "grpc", "grpc.*"]
 ignore_missing_imports = true
 
 [tool.taskipy.tasks]
