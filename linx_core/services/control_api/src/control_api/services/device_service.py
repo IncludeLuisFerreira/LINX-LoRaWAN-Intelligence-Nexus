@@ -11,10 +11,11 @@ from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.crypto import encrypt_app_key
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
+from linx_shared.models.telemetry_field import TelemetryField
 from linx_shared.schemas.device import DeviceCreate
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from control_api.config import settings
 from control_api.providers.base import (
@@ -23,6 +24,7 @@ from control_api.providers.base import (
     ProviderValidationError,
 )
 from control_api.providers.factory import get_adapter
+from control_api.sensor_types import resolve_sensor_type
 from control_api.services.network_connection_service import (
     resolve_default_connection,
     resolve_device_connection,
@@ -40,6 +42,7 @@ class DeviceService:
         return list(
             db.scalars(
                 select(Device)
+                .options(selectinload(Device.telemetry_fields))
                 .filter(Device.app_id == app_id)
                 .order_by(Device.created_at, Device.id)
                 .offset(skip)
@@ -71,6 +74,31 @@ class DeviceService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Device already exists!",
             )
+
+        # Expande o preset em linhas de telemetry_field ANTES de provisionar no
+        # provedor: um sensor_type inválido falha rápido, sem efeito colateral
+        # no ChirpStack nem linhas parciais (#409).
+        fields: list[TelemetryField] = []
+        if payload.sensor_type:
+            template = resolve_sensor_type(payload.sensor_type)
+            if template is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Unknown sensor_type",
+                )
+            fields = [
+                TelemetryField(
+                    field_name=field.field_name,
+                    label=field.label,
+                    unit=field.unit,
+                    chart_type=field.chart_type,
+                    aggregation=field.aggregation,
+                    min_value=field.min,
+                    max_value=field.max,
+                    sort_order=field.sort_order,
+                )
+                for field in template.fields
+            ]
 
         try:
             adapter.provision_device(payload, payload.app_key, connection)
@@ -112,6 +140,8 @@ class DeviceService:
             app_key=encrypted_app_key,
             device_profile_id=payload.device_profile_id,
             nickname=payload.nickname,
+            sensor_type=payload.sensor_type,
+            telemetry_fields=fields,
             network_connection_id=connection.id,
             external_provider_device_id=payload.dev_eui,
         )
