@@ -13,9 +13,18 @@ interface TableProps<T> {
   rows: T[];
   rowKey: (row: T) => string;
   empty?: ReactNode;
+  rowClassName?: (row: T) => string;
+  onRowClick?: (row: T) => void;
 }
 
-export function Table<T>({ columns, rows, rowKey, empty }: TableProps<T>) {
+export function Table<T>({
+  columns,
+  rows,
+  rowKey,
+  empty,
+  rowClassName,
+  onRowClick,
+}: TableProps<T>) {
   if (rows.length === 0 && empty) {
     return <>{empty}</>;
   }
@@ -42,7 +51,13 @@ export function Table<T>({ columns, rows, rowKey, empty }: TableProps<T>) {
           {rows.map((row) => (
             <tr
               key={rowKey(row)}
-              className="border-b border-border last:border-0 hover:bg-slate-50"
+              className={cn(
+                'border-b border-border last:border-0',
+                onRowClick && 'cursor-pointer',
+                !rowClassName && 'hover:bg-slate-50',
+                rowClassName?.(row),
+              )}
+              onClick={onRowClick ? () => onRowClick(row) : undefined}
             >
               {columns.map((column) => (
                 <td

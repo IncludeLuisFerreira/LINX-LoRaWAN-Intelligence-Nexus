@@ -23,7 +23,10 @@ import Alerts from './Alerts';
 const server = setupServer(...handlers);
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
-beforeEach(() => vi.useFakeTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+});
 afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();
@@ -333,5 +336,34 @@ describe('Alerts', () => {
     await advance(ALERTS_POLL_INTERVAL_MS * 3);
 
     expect(requestedUrls).toHaveLength(1);
+  });
+
+  it('marca alerta como lido ao clicar na linha', async () => {
+    server.use(alertsHandler(() => [newAlert]));
+
+    renderPage();
+    await settle();
+
+    const row = screen.getAllByRole('row')[1];
+    expect(within(row).getByLabelText('Alerta não lido')).toBeInTheDocument();
+
+    fireEvent.click(row);
+
+    expect(within(row).getByLabelText('Alerta lido')).toBeInTheDocument();
+    expect(localStorage.getItem('linx:alerts:read')).toContain(newAlert.id);
+  });
+
+  it('marca todos como lidos pelo botão', async () => {
+    server.use(alertsHandler(() => [oldAlert, newAlert]));
+
+    renderPage();
+    await settle();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Marcar todos como lidos' }),
+    );
+
+    expect(screen.queryAllByLabelText('Alerta não lido')).toHaveLength(0);
+    expect(screen.getAllByLabelText('Alerta lido')).toHaveLength(2);
   });
 });
