@@ -67,7 +67,7 @@ control_api/
 | Jobs | `/api/v1/tenant/{id}/jobs/{job_id}` | Status do job de provisionamento. |
 | API keys | `/api/v1/tenant/{id}/applications/{id}/api-keys` | Cria/lista/rotaciona/remove credenciais da API externa. |
 | Webhooks (JWT) | `/api/v1/tenant/{id}/applications/{id}/webhooks` | Config e log de entregas. |
-| Network connections | `/api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections` (POST/GET; `POST .../{connection_id}/rotate-ingest-token`; DELETE) | Conexões southbound (#376). O espelho `/api/v1/ext/v1/apps/{app_id}/network-connections` existe no `control_api`, mas o gateway não o roteia. |
+| Network connections | `/api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections` (POST/GET; `DELETE .../{connection_id}`; `POST .../{connection_id}/rotate-ingest-token`) | Conexões southbound (#376). O espelho `/api/v1/ext/v1/apps/{app_id}/network-connections` (scopes `network:read`/`network:write`) existe no `control_api`, mas o gateway não o roteia. |
 | Internos | `/internal/v1/...` | Chamados pelo `integration_edge` via `X-Edge-Service-Token` (apps, devices, alerts, downlinks, webhooks, credenciais). |
 | Externos | `/api/v1/ext/v1/...` | API externa headless (OpenAPI público dedicado). |
 | Health | `/health` | Health check do banco. |

@@ -239,7 +239,7 @@ host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
 | `POST` | `.../api-keys/{credential_id}/rotate` | Rotaciona a chave da credencial. |
 | `DELETE` | `.../api-keys/{credential_id}` | Revoga a credencial. |
 | `POST`/`GET`/`PATCH`/`DELETE` | `/api/v1/tenant/{id}/applications/{app_id}/webhooks[/...]` | Config de webhooks e log de entregas (#367). |
-| `POST`/`GET`/`DELETE` | `/api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections` (+ `POST .../{connection_id}/rotate-ingest-token`) | Conexões southbound (#376). O espelho `/api/v1/ext/v1/apps/{app_id}/network-connections` existe no `control_api`, mas o gateway **não** o roteia (só acesso direto ao `control_api`). |
+| `POST`/`GET`/`DELETE` | `/api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections` (`DELETE .../{connection_id}`, `POST .../{connection_id}/rotate-ingest-token`) | Conexões southbound (#376). O espelho `/api/v1/ext/v1/apps/{app_id}/network-connections` (scopes `network:read`/`network:write`) existe no `control_api`, mas o gateway **não** o roteia (só acesso direto ao `control_api`). |
 | `*` | `/internal/v1/...` | Rotas internas chamadas pelo `integration_edge` via `X-Edge-Service-Token` (apps, devices, alerts, downlinks, webhooks, credenciais). |
 | `*` | `/api/v1/ext/v1/...` | API externa headless; OpenAPI público dedicado em `/api/v1/ext/v1/openapi.json`. |
 | `GET`  | `/health` | Health check do banco (público, interno). |
