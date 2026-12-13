@@ -280,7 +280,7 @@ def refresh(
         _refresh_unauthorized()
 
     try:
-        user_id = decode_refresh_token(refresh_token)
+        user_id, _ = decode_refresh_token(refresh_token)
     except ValueError:
         _refresh_unauthorized()
 

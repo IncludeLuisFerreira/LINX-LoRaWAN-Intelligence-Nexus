@@ -232,9 +232,33 @@ def test_decode_refresh_token_rejects_invalid_issuer_or_audience(
         decode_refresh_token(token)
 
 
-def test_decode_refresh_token_returns_subject_uuid():
+def _encode_refresh_without_jti(subject: str) -> str:
+    now = _now()
+    return jwt.encode(
+        {
+            "sub": subject,
+            "type": "refresh",
+            "iat": now,
+            "exp": now + 604800,
+            "iss": JWT_ISSUER,
+            "aud": REFRESH_TOKEN_AUDIENCE,
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+
+
+def test_decode_refresh_token_returns_subject_and_jti():
     user = _user()
-    assert decode_refresh_token(create_refresh_token(user)) == user.id
+    subject, jti = decode_refresh_token(create_refresh_token(user))
+    assert subject == user.id
+    assert UUID(jti).version == 4
+
+
+def test_decode_refresh_token_rejects_token_without_jti():
+    token = _encode_refresh_without_jti(str(uuid4()))
+    with pytest.raises(ValueError):
+        decode_refresh_token(token)
 
 
 def test_decode_refresh_token_rejects_access_token():
