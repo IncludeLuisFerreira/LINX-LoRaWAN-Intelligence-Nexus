@@ -1,7 +1,13 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, LargeBinary, String
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    LargeBinary,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -52,6 +58,19 @@ class Device(Base):
 
     nickname: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
+    # Vínculo southbound (#376): a conexão pode ser removida sem apagar o
+    # device; o par (conexão, id externo) é único.
+    network_connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("network_connections.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    external_provider_device_id: Mapped[str | None] = mapped_column(
+        String(128),
+        nullable=True,
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -63,4 +82,12 @@ class Device(Base):
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
         nullable=False,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "network_connection_id",
+            "external_provider_device_id",
+            name="uq_devices_network_connection_external_id",
+        ),
     )
