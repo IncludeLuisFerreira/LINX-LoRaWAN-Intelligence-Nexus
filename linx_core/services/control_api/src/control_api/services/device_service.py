@@ -8,6 +8,7 @@ import uuid
 from fastapi import HTTPException, status
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.crypto import encrypt_app_key
+from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.schemas.device import DeviceCreate
 from sqlalchemy import select
@@ -42,8 +43,17 @@ class DeviceService:
         chirpstack: ChirpStackClient,
         payload: DeviceCreate,
     ) -> Device:
+        application = db.get(Application, payload.app_id)
+        if application is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Application not found!",
+            )
+
         try:
-            profiles = chirpstack.list_device_profiles(str(payload.app_id))
+            profiles = chirpstack.list_device_profiles(
+                str(application.tenant_id)
+            )
         except ExternalServiceError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
