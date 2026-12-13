@@ -1,0 +1,11 @@
+[device]
+id = "6f1c9a3e-5b7e-4c1d-9f2a-1c4b8d0e7a51"
+name = "Sensor Genérico AU915"
+description = "Perfil LoRaWAN genérico AU915 (OTAA, Class A, 1.0.3) criado pelo fresh install do Linx."
+
+[device.metadata]
+documentation_url = "https://www.thethingsnetwork.org/docs/lorawan/regional-parameters/"
+
+[[device.firmware]]
+version = "1.0.3"
+profiles = ["AU915-1_0_3.toml"]

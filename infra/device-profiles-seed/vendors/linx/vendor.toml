@@ -1,0 +1,8 @@
+[vendor]
+name = "Linx"
+vendor_id = 0
+ouis = []
+devices = ["sensor-generico-au915.toml"]
+
+[vendor.metadata]
+homepage = "https://www.linx.com.br/"
