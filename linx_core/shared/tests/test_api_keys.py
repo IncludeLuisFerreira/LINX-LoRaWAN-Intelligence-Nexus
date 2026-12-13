@@ -87,6 +87,8 @@ def test_scope_allowlist_is_exact() -> None:
             "telemetry:read",
             "webhooks:read",
             "webhooks:write",
+            "network:read",
+            "network:write",
         }
     )
 

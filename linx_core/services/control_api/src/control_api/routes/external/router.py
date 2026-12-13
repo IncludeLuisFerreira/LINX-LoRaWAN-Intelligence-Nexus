@@ -10,7 +10,13 @@ from __future__ import annotations
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from control_api.routes.external import alerts, apps, devices, downlinks
+from control_api.routes.external import (
+    alerts,
+    apps,
+    devices,
+    downlinks,
+    network_connections,
+)
 
 EXTERNAL_PREFIX = "/api/v1/ext/v1"
 
@@ -19,12 +25,14 @@ router.include_router(apps.router)
 router.include_router(devices.router)
 router.include_router(alerts.router)
 router.include_router(downlinks.router)
+router.include_router(network_connections.router)
 
 _EXTERNAL_ROUTES = [
     *apps.router.routes,
     *devices.router.routes,
     *alerts.router.routes,
     *downlinks.router.routes,
+    *network_connections.router.routes,
 ]
 
 

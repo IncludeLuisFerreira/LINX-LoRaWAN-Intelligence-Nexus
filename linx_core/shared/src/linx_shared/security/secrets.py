@@ -41,6 +41,8 @@ SCOPE_ALLOWLIST: frozenset[str] = frozenset(
         "telemetry:read",
         "webhooks:read",
         "webhooks:write",
+        "network:read",
+        "network:write",
     }
 )
 
