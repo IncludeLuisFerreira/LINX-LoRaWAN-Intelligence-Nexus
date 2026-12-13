@@ -115,3 +115,9 @@ export const Send = (p: IconProps) => (
     <path d="M22 2 11 13" />
   </Base>
 );
+
+export const Activity = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M3 12h4l2 6 4-12 2 6h6" />
+  </Base>
+);

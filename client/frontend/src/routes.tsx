@@ -15,6 +15,7 @@ const Users = lazy(() => import('./pages/users/Users'));
 const Rules = lazy(() => import('./pages/rules/Rules'));
 const Alerts = lazy(() => import('./pages/alerts/Alerts'));
 const History = lazy(() => import('./pages/history/History'));
+const SystemStatus = lazy(() => import('./pages/status/SystemStatus'));
 const OnboardingWizard = lazy(
   () => import('./pages/onboarding/OnboardingWizard'),
 );
@@ -72,6 +73,7 @@ export function AppRoutes() {
           <Route path="/dashboard" element={<DashboardSelectPage />} />
           <Route path="/dashboard/:appId" element={<Dashboard />} />
           <Route path="/history" element={<History />} />
+          <Route path="/status" element={<SystemStatus />} />
           <Route path="/onboarding" element={<OnboardingWizard />} />
           <Route path="*" element={<NotFound />} />
         </Route>

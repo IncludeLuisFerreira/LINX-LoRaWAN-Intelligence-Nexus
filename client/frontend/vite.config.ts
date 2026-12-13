@@ -13,6 +13,11 @@ export default defineConfig(({ mode }) => {
           target: 'http://localhost:8000',
           changeOrigin: true,
         },
+        // Status do Sistema (#102): /health é servido pelo gateway/identity_api.
+        '/health': {
+          target: 'http://localhost:8000',
+          changeOrigin: true,
+        },
         // O /ws usa ticket efêmero (?ticket=) validado pelo telemetry_consumer.
         '/ws': {
           target: env.VITE_WS_PROXY_TARGET || 'http://localhost:8011',
