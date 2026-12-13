@@ -4,6 +4,7 @@ import {
   type InternalAxiosRequestConfig,
 } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { requestError, responseWith } from '../test/axiosHelpers';
 import {
   api,
   API_RETRY_BASE_DELAY_MS,
@@ -113,33 +114,6 @@ describe('api auth configuration', () => {
   });
 });
 
-function responseWith(
-  config: InternalAxiosRequestConfig,
-  status: number,
-  data: unknown = {},
-): AxiosResponse {
-  return {
-    data,
-    status,
-    statusText: String(status),
-    headers: {},
-    config,
-  };
-}
-
-function requestError(
-  config: InternalAxiosRequestConfig,
-  status?: number,
-): AxiosError {
-  return new AxiosError(
-    status ? `Request failed with status code ${status}` : 'Network Error',
-    status ? 'ERR_BAD_RESPONSE' : 'ERR_NETWORK',
-    config,
-    undefined,
-    status ? responseWith(config, status) : undefined,
-  );
-}
-
 describe('api connectivity interceptor', () => {
   beforeEach(() => {
     // Sem retry: o erro chega direto ao interceptor e o estado é observável.
@@ -223,6 +197,42 @@ describe('api connectivity interceptor', () => {
       response: { status: 404 },
     });
 
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('restores online on a 4xx response after a previous failure', async () => {
+    // Blip de rede marca offline; a próxima chamada volta 422 de validação.
+    // Como o backend respondeu, ele está acessível e o badge deve sumir.
+    setBackendOnline(false);
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 422);
+    });
+
+    await expect(api.get('/invalid', { adapter })).rejects.toMatchObject({
+      response: { status: 422 },
+    });
+
+    expect(getBackendOnlineSnapshot()).toBe(true);
+  });
+
+  it('does not flash offline for a 5xx that succeeds on retry', async () => {
+    configureApiRetry({ maxRetries: 1, baseDelayMs: 0, jitterRatio: 0 });
+    const listener = vi.fn();
+    const unsubscribe = subscribeBackendOnline(listener);
+
+    let calls = 0;
+    const adapter = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      calls += 1;
+      if (calls === 1) throw requestError(config, 503);
+      return responseWith(config, 200, { ok: true });
+    });
+
+    await expect(api.get('/flaky', { adapter })).resolves.toMatchObject({
+      data: { ok: true },
+    });
+
+    unsubscribe();
+    expect(listener).not.toHaveBeenCalled();
     expect(getBackendOnlineSnapshot()).toBe(true);
   });
 
@@ -1100,6 +1110,9 @@ describe('refresh session generation', () => {
     await rejection;
 
     expect(getAccessToken()).toBeNull();
+    // Backend pendurado no refresh: o timeout precisa sinalizar offline, pois
+    // o abort gerado em seguida vira ERR_CANCELED e não marcaria nada.
+    expect(getBackendOnlineSnapshot()).toBe(false);
 
     const token = await refreshAccessToken();
     expect(token).toBe('fresh-after-timeout');

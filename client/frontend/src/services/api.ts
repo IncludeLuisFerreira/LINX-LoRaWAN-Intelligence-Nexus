@@ -53,7 +53,12 @@ function notifyBackendOnlineChange(): void {
   }
 }
 
-/** Atualiza a conectividade e notifica o header apenas em transições. */
+/**
+ * Atualiza a conectividade e notifica o header apenas em transições.
+ *
+ * @internal Mutação de estado de módulo; a aplicação só lê via
+ * `useBackendOnline`. Exportada para testes e para o interceptor abaixo.
+ */
 export function setBackendOnline(next: boolean): void {
   if (backendOnline === next) return;
   backendOnline = next;
@@ -132,16 +137,22 @@ function isAbortError(error: unknown): boolean {
 }
 
 /**
- * Reflete no estado global de conectividade o resultado do interceptor:
- * 5xx e falhas sem resposta (rede/timeout) marcam offline; cancelamento do
- * cliente não é indisponibilidade e não altera o estado. Requisições em voo
- * seguem seu fluxo normal — aqui só lemos o erro, sem abortar nada.
+ * Reflete no estado global de conectividade o resultado do interceptor.
+ *
+ * Receber qualquer resposta HTTP prova que o backend está acessível; só um
+ * status 5xx (ou a ausência de resposta: rede/timeout) indica degradação. Um
+ * 4xx, portanto, também restaura `online` — do contrário o badge ficaria preso
+ * em "Offline" após uma recuperação em que a primeira chamada foi rejeitada por
+ * validação/autorização. Cancelamento do cliente não é indisponibilidade.
+ * Requisições em voo seguem seu fluxo normal — aqui só lemos o erro.
  */
 function updateBackendConnectivityFromError(error: AxiosError): void {
   if (isAbortError(error)) return;
-  if (!error.response || error.response.status >= 500) {
-    setBackendOnline(false);
+  if (error.response) {
+    setBackendOnline(error.response.status < 500);
+    return;
   }
+  setBackendOnline(false);
 }
 
 /**
@@ -391,6 +402,10 @@ export function refreshAccessToken(): Promise<string> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timeoutId = setTimeout(() => {
+      // Backend pendurado: o refresh não respondeu dentro do timeout. Sinaliza
+      // offline antes do abort, pois o `ERR_CANCELED` resultante é ignorado
+      // pelo interceptor (cancelamento não é tratado como indisponibilidade).
+      setBackendOnline(false);
       controller.abort();
       reject(new Error('refresh expirou'));
     }, REFRESH_TIMEOUT_MS);
@@ -450,9 +465,10 @@ api.interceptors.response.use(
     return response;
   },
   async (error: AxiosError) => {
-    updateBackendConnectivityFromError(error);
-
     if (error.response?.status === 401) {
+      // 401 é uma resposta: o backend está acessível mesmo antes do refresh.
+      updateBackendConnectivityFromError(error);
+
       const config = error.config as RetryableRequestConfig | undefined;
 
       if (!config) {
@@ -527,10 +543,14 @@ api.interceptors.response.use(
       }
     }
 
+    // Só decide a conectividade depois de saber se haverá retry: um 5xx
+    // transitório pode se recuperar no backoff (1s/2s/4s) e não deve piscar o
+    // badge. O sucesso do retry restaura `online` pelo handler acima.
     if (isRetryableError(error)) {
       return retryWithBackoff(error);
     }
 
+    updateBackendConnectivityFromError(error);
     return Promise.reject(error);
   },
 );

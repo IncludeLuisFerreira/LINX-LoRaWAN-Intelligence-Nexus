@@ -1,43 +1,13 @@
 import { act, render, screen } from '@testing-library/react';
-import {
-  AxiosError,
-  type AxiosResponse,
-  type InternalAxiosRequestConfig,
-} from 'axios';
+import type { InternalAxiosRequestConfig } from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Topbar } from './Topbar';
 import { api, setBackendOnline } from '../../services/api';
+import { requestError, responseWith } from '../../test/axiosHelpers';
 
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ signOut: vi.fn() }),
 }));
-
-function responseWith(
-  config: InternalAxiosRequestConfig,
-  status: number,
-  data: unknown = {},
-): AxiosResponse {
-  return {
-    data,
-    status,
-    statusText: String(status),
-    headers: {},
-    config,
-  };
-}
-
-function requestError(
-  config: InternalAxiosRequestConfig,
-  status: number,
-): AxiosError {
-  return new AxiosError(
-    `Request failed with status code ${status}`,
-    'ERR_BAD_RESPONSE',
-    config,
-    undefined,
-    responseWith(config, status),
-  );
-}
 
 describe('Topbar offline badge', () => {
   afterEach(() => {
@@ -45,11 +15,14 @@ describe('Topbar offline badge', () => {
     vi.clearAllMocks();
   });
 
-  it('does not render the badge while online', () => {
+  it('keeps an empty live region mounted while online', () => {
     setBackendOnline(true);
     render(<Topbar onMenuClick={vi.fn()} />);
 
     expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+    // A região viva existe desde o primeiro render para que o anúncio da
+    // transição para offline funcione em leitores de tela.
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('renders the badge when offline and hides it after recovery', () => {
@@ -72,7 +45,7 @@ describe('Topbar offline badge', () => {
     await act(async () => {
       await expect(
         api.get('/offline-5xx', { adapter: failing }),
-      ).rejects.toBeTruthy();
+      ).rejects.toMatchObject({ response: { status: 503 } });
     });
     expect(screen.getByRole('status')).toHaveTextContent('Offline');
 
@@ -89,12 +62,12 @@ describe('Topbar offline badge', () => {
     render(<Topbar onMenuClick={vi.fn()} />);
 
     const timingOut = vi.fn(async (config: InternalAxiosRequestConfig) => {
-      throw new AxiosError('timeout', 'ECONNABORTED', config);
+      throw requestError(config, undefined, 'ECONNABORTED');
     });
     await act(async () => {
       await expect(
         api.get('/offline-timeout', { adapter: timingOut }),
-      ).rejects.toBeTruthy();
+      ).rejects.toMatchObject({ code: 'ECONNABORTED' });
     });
     expect(screen.getByRole('status')).toHaveTextContent('Offline');
 
@@ -111,20 +84,40 @@ describe('Topbar offline badge', () => {
     render(<Topbar onMenuClick={vi.fn()} />);
 
     const canceled = vi.fn(async (config: InternalAxiosRequestConfig) => {
-      throw new AxiosError(
-        'canceled',
-        'ERR_CANCELED',
-        config,
-        undefined,
-        undefined,
-      );
+      throw requestError(config, undefined, 'ERR_CANCELED');
     });
     await act(async () => {
       await expect(
         api.get('/canceled', { adapter: canceled }),
-      ).rejects.toBeTruthy();
+      ).rejects.toMatchObject({ code: 'ERR_CANCELED' });
     });
 
     expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+  });
+
+  it('hides the badge when a 4xx response proves the backend is back', async () => {
+    render(<Topbar onMenuClick={vi.fn()} />);
+
+    const failing = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 503);
+    });
+    await act(async () => {
+      await expect(
+        api.get('/offline-5xx', { adapter: failing }),
+      ).rejects.toMatchObject({ response: { status: 503 } });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Offline');
+
+    const invalid = vi.fn(async (config: InternalAxiosRequestConfig) => {
+      throw requestError(config, 422);
+    });
+    await act(async () => {
+      await expect(
+        api.get('/invalid', { adapter: invalid }),
+      ).rejects.toMatchObject({ response: { status: 422 } });
+    });
+
+    expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 });

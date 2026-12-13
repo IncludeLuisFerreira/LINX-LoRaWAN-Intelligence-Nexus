@@ -23,11 +23,14 @@ export function Topbar({ onMenuClick }: TopbarProps) {
       </button>
       <span className="text-sm font-medium text-muted">Console de Gestão</span>
       <div className="ml-auto flex items-center gap-3">
-        {!online && (
-          <span role="status">
-            <Badge color="red">Offline</Badge>
-          </span>
-        )}
+        {/*
+          Região viva sempre montada: um `role="status"` inserido no DOM já
+          com conteúdo não é anunciado de forma confiável por leitores de
+          tela. Mantemos o contêiner vivo e só alternamos o badge dentro dele.
+        */}
+        <span role="status" aria-live="polite">
+          {!online && <Badge color="red">Offline</Badge>}
+        </span>
         <button
           type="button"
           onClick={signOut}
