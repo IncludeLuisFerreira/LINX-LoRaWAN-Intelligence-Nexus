@@ -198,8 +198,8 @@ o frontend monta o link de convite.
   `503`.
 - `POST /api/v1/auth/ws-ticket` emite um ticket efêmero para o browser abrir o
   WebSocket/SSE de telemetria.
-- `GET/POST/PATCH/DELETE /api/v1/user[/{user_id}]` é o CRUD admin-only de
-  usuários.
+- `GET/POST/PATCH/DELETE /api/v1/user[/{user_id}]` é o CRUD de usuários
+  (admin JWT ou `X-Service-Token` interno).
 
 ### `control_api` (REST — porta 8000 interna, atrás do gateway)
 
@@ -239,7 +239,7 @@ host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
 | `POST` | `.../api-keys/{credential_id}/rotate` | Rotaciona a chave da credencial. |
 | `DELETE` | `.../api-keys/{credential_id}` | Revoga a credencial. |
 | `POST`/`GET`/`PATCH`/`DELETE` | `/api/v1/tenant/{id}/applications/{app_id}/webhooks[/...]` | Config de webhooks e log de entregas (#367). |
-| `*` | `/internal/v1/...` | Rotas internas chamadas pelo `integration_edge` (apps, devices, alerts, downlinks, webhooks, credenciais). |
+| `*` | `/internal/v1/...` | Rotas internas chamadas pelo `integration_edge` via `X-Edge-Service-Token` (apps, devices, alerts, downlinks, webhooks, credenciais). |
 | `*` | `/api/v1/ext/v1/...` | API externa headless; OpenAPI público dedicado em `/api/v1/ext/v1/openapi.json`. |
 | `GET`  | `/health` | Health check do banco (público, interno). |
 
@@ -251,17 +251,15 @@ host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
   de retry reenvia com backoff; após `RULE_SYNC_MAX_ATTEMPTS`, marca `failed`.
 - O receptor `SyncRule` no tenant é a issue #98.
 
-### `control_api` (REST :8002 + gRPC :50051 interno)
+### `control_api` — gRPC (:50051 interno)
 
-Serviço do plano de controle (regras e alertas), criado pela #90 e expandido
-pela #336. REST em `:8002` no modo host (no Compose usa `:8000` interno, atrás
-do gateway) e servidor gRPC hospedado no mesmo processo:
+Servidor gRPC hospedado no mesmo processo do REST:
 
 | RPC               | Direção            | Uso                                        |
 | ----------------- | ------------------ | ------------------------------------------ |
 | `ReportViolation` | Client Agent → control_api | Persiste violação como `Alert` (#93); exige `AGENT_REPORT_TOKEN`. |
-| `GetAppConfig`    | —                  | **Depreciado em 2026-12-04** junto com o `agent_bridge`; substituído pelo `control_api`. Nenhum RPC devolve `db_password`. |
-| `SyncRule`        | control_api → tenant (cliente) | Emissão de regras para o tenant (#98). |
+| `GetAppConfig`, `IngestTelemetry` | — | **Depreciados**; respondem `UNIMPLEMENTED`. Nenhum RPC devolve `db_password`. |
+| `SyncRule`        | control_api → tenant (cliente) | Emissão de regras para o tenant (#98). É chamada **de saída**; o servidor responde `UNIMPLEMENTED` se receber `SyncRule`. |
 
 > A porta `50051` é `expose` no Compose — nunca `ports`. O `control_api`
 > consulta o Postgres via `linx_shared`.
@@ -321,8 +319,11 @@ Redis dedicado (`EXT_REDIS_URL`).
 | Grupo | Rotas (prefixo `/api/v1/ext/v1`) | Backend |
 | ----- | -------------------------------- | ------- |
 | Apps/Devices/Alerts/Downlinks/Webhooks | `/apps/{app_id}/...` | control_api (`/internal/v1`) |
-| Telemetry | `/apps/{app_id}/telemetry`, `/devices/{dev_eui}/telemetry`, `/stream` | telemetry_edge |
-| Metadados | `/health`, `/ready`, `/openapi.json` | público |
+| Telemetry | `/apps/{app_id}/telemetry`, `/apps/{app_id}/devices/{dev_eui}/telemetry`, `/apps/{app_id}/stream` | telemetry_edge |
+| Metadados | `/health`, `/ready` (root) e `/api/v1/ext/v1/openapi.json` | público |
+
+> Todas as rotas de recurso ficam sob `/api/v1/ext/v1/apps/{app_id}/...`.
+> `/health` e `/ready` são root-level; só o `openapi.json` fica sob o prefixo.
 
 - A API key só é aceita no header `Authorization`; nunca na query string.
 - `app_id` da URL precisa casar com a credencial, senão `404`.
@@ -550,9 +551,9 @@ poetry -C services/telemetry_edge install
 ```
 
 Antes de subir os workers em modo host, inicie um RabbitMQ acessível em
-`RABBITMQ_AMQP_URL` (por exemplo, `docker compose up -d rabbitmq`; a UI de
-gestão fica em `http://localhost:15672`). O `run.sh` também exige
-`control_api.env`:
+`RABBITMQ_AMQP_URL` (a stack de infra — não o `docker-compose.yml` do
+`linx_core` — sobe o broker; a UI de gestão fica em
+`http://localhost:15672`). O `run.sh` também exige `control_api.env`:
 
 ```bash
 cp control_api.env.example control_api.env
@@ -593,7 +594,11 @@ poetry -C services/telemetry_edge run uvicorn telemetry_edge.main:app --port 801
 | `down`       | `docker compose down`.                                        |
 | `migrate`    | Aplica as migrations do Alembic (`upgrade head`).             |
 | `migration`  | Gera nova migration (`revision --autogenerate -m "<msg>"`).   |
-| `test`       | Roda os testes dos pacotes de `shared` e dos serviços.        |
+| `test`       | Roda os testes de `shared` e dos serviços (não inclui `integration_edge`/`telemetry_edge`). |
+
+> `poetry run task test` cobre somente os pacotes listados no `pyproject.toml`
+> da raiz; `integration_edge` e `telemetry_edge` precisam ser rodados à mão
+> (comando abaixo).
 
 ### Testes
 
@@ -603,8 +608,7 @@ poetry run task test
 # ou por serviço
 poetry -C shared run pytest
 poetry -C services/identity_api run pytest   # exige Postgres em localhost:5432
-poetry -C services/control_api run pytest   # exige Postgres com as duas migrations
-poetry -C services/control_api run pytest   # exige Postgres em localhost:55432
+poetry -C services/control_api run pytest   # exige Postgres com as duas cadeias de migration
 poetry -C services/docker_provisioner run pytest  # não exige Docker real
 poetry -C services/jobs_worker run pytest    # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/jobs_status_worker run pytest  # exige Postgres; RabbitMQ é fake nos testes
@@ -620,7 +624,9 @@ O schema é versionado com **Alembic** em duas cadeias:
 `services/control_api/migrations/` (tabela `rule`, com
 `version_table=alembic_version_control_api`). Cada serviço roda sua cadeia no
 startup; o `control_api` tenta novamente até as tabelas de `tenant`/
-`application` existirem.
+`application` existirem. O `telemetry_edge` tem ainda uma migration SQL
+(`services/telemetry_edge/migrations/0001_telemetry.sql`) para o store de
+telemetria, que também é criado em runtime por `init_schema()`.
 
 | Comando                                              | Descrição                                  |
 | ---------------------------------------------------- | ------------------------------------------ |
@@ -682,8 +688,9 @@ O `docker-compose.yml` sobe onze serviços: `db` (Postgres), `redis`,
 `jobs_status_worker`. O RabbitMQ e o TimescaleDB central vivem na stack de
 infra (fora deste Compose). O `jobs_worker` depende do Postgres saudável e do
 provisioner iniciado; o `jobs_status_worker` depende do Postgres; o
-`identity_api` depende do Postgres e do Redis saudáveis; `integration_edge` e
-`telemetry_edge` dependem de `control_api` e Redis.
+`identity_api` depende do Postgres e do Redis saudáveis; o `integration_edge`
+depende de `control_api`, `telemetry_edge` e Redis; o `telemetry_edge` depende
+de `control_api`, do Postgres (webhooks) e Redis.
 
 ```bash
 # a partir da raiz: builda a imagem mínima usada no provisionamento
@@ -740,15 +747,15 @@ Resposta esperada (`200`):
 | `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | Credenciais e remetente do e-mail. | *(vazio)* |
 | `SMTP_USE_TLS` / `SMTP_USE_SSL` | STARTTLS (587) ou TLS implícito (465). | `true` / `false` |
 | `NOTIFICATION_APPS` | JSON por `application_id` com `channels`, `telegram_chat_id` e `email_to`. | `{}` |
-| `EDGE_SERVICE_TOKEN` | Token de serviço do `integration_edge` (distinto dos demais); vem de `control_api.env`. | *(obrigatório)* |
-| `EXT_REDIS_URL` | Redis de cache de credenciais + rate limit da API externa. | `redis://redis:6379/2` |
+| `EDGE_SERVICE_TOKEN` | Token de serviço compartilhado entre `integration_edge`, `control_api` (`X-Edge-Service-Token`) e `telemetry_edge`; vem de `control_api.env`. | *(obrigatório)* |
+| `EXT_REDIS_URL` | Redis da API externa: DB 2 (cache/rate limit do edge), DB 3 (fan-out do `telemetry_edge`). | `redis://redis:6379/2` (edge) / `.../3` (telemetria) |
 | `LINX_KEY_PEPPER` / `LINX_ENCRYPTION_KEY` | Pepper de hash e chave de criptografia das API keys externas (#375). | *(obrigatório)* |
 | `EXT_CACHE_TTL_SECONDS` / `EXT_API_RATE_LIMIT_DEFAULT` / `EXT_RATE_LIMIT_FAIL_OPEN` | Cache e limite por credencial da API externa. | `30` / `60/minute` / `false` |
 | `RABBIT_URL` | Broker central consumido pelo `telemetry_edge`. | *(obrigatório)* |
 | `RABBIT_EXCHANGE_PREFIX` / `CENTRAL_QUEUE_NAME` | Exchanges/fila central de telemetria. | `linx.telemetry` / `linx.telemetry.central` |
 | `TELEMETRY_STORE_URL` / `TELEMETRY_STORE_SCHEMA` | TimescaleDB central do store de telemetria. | *(obrigatório)* / `public` |
 | `WEBHOOK_DB_URL` | Postgres principal para endpoints/entregas de webhook. | *(obrigatório)* |
-| `STREAM_TICKET_SECRET` / `STREAM_TICKET_TTL_SECONDS` | Assinatura e TTL do ticket efêmero do SSE. | *(obrigatório)* / `60` |
+| `STREAM_TICKET_SECRET` / `STREAM_TICKET_TTL_SECONDS` | Assinatura e TTL do ticket efêmero do SSE (se `STREAM_TICKET_SECRET` vazio, cai em `EDGE_SERVICE_TOKEN`). | *(recomendado)* / `60` |
 | `GRPC_HOST`          | Endereço de bind do `control_api` (gRPC).                        | `0.0.0.0`                       |
 | `GRPC_PORT`          | Porta do `control_api` (gRPC).                                   | `50051`                         |
 | `CHIRPSTACK_HOST`    | Endereço gRPC do ChirpStack.                                     | `localhost:8080`                |

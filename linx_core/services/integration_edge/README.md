@@ -27,6 +27,7 @@ integration_edge/
 │   ├── rate_limit.py   # limite por credencial
 │   ├── audit.py        # auditoria best-effort em lote
 │   ├── clients.py      # httpx.AsyncClient compartilhado
+│   ├── redis_client.py # cliente Redis (cache/rate limit)
 │   ├── openapi.py      # OpenAPI só com rotas públicas
 │   └── config.py       # Settings
 └── tests/
@@ -41,10 +42,13 @@ integration_edge/
 | `GET` | `/apps/{app_id}/alerts` | `alerts:read` | control_api |
 | `POST` | `/apps/{app_id}/devices/{dev_eui}/downlinks` | `downlinks:write` | control_api |
 | `GET`/`POST`/`PATCH`/`DELETE` | `/apps/{app_id}/webhooks[...]` | `webhooks:read`/`webhooks:write` | control_api |
-| `GET` | `/apps/{app_id}/telemetry` e `/devices/{dev_eui}/telemetry` | `telemetry:read` | telemetry_edge |
+| `GET` | `/apps/{app_id}/telemetry` e `/apps/{app_id}/devices/{dev_eui}/telemetry` | `telemetry:read` | telemetry_edge |
 | `GET` | `/apps/{app_id}/stream` | `telemetry:read` (ou `?ticket=`) | telemetry_edge |
 | `POST` | `/apps/{app_id}/stream/tickets` | `telemetry:read` | telemetry_edge |
-| `GET` | `/health`, `/ready` | público | — |
+
+Todas as rotas acima vivem sob o prefixo `/api/v1/ext/v1`. Os probes
+`/health` e `/ready` e o `/api/v1/ext/v1/openapi.json` são as exceções fora
+do proxy.
 
 Regras de segurança:
 

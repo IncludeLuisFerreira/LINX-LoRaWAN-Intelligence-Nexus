@@ -50,7 +50,7 @@ identity_api/
 | `POST` | `/api/v1/auth/cognito/exchange` | Troca o código do Cognito por um access JWT. |
 | `GET`  | `/api/auth/login` / `/callback` / `/me` / `/logout` | Fluxo OIDC do site institucional via Cognito. |
 | `POST` | `/api/v1/tenant/{tenant_id}/invite` | Gera convite admin-only (token no Redis, TTL 48h). |
-| `POST` `GET` `PATCH` `DELETE` | `/api/v1/user[/{user_id}]` | CRUD de usuários (admin-only). |
+| `POST` `GET` `PATCH` `DELETE` | `/api/v1/user[/{user_id}]` | CRUD de usuários (admin JWT ou `X-Service-Token` interno). |
 
 O Swagger (`/docs`) só é exposto fora de produção (`ENVIRONMENT != production`).
 

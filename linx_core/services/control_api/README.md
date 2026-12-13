@@ -29,6 +29,7 @@ control_api/
 │   ├── rabbitmq_client.py      # provisionamento de credencial/vhost
 │   ├── mqtt_admin.py           # isolamento Mosquitto por tenant
 │   ├── notifications_client.py # dispara alertas no notifications_api
+│   ├── network_connections.py  # conexões southbound (#376)
 │   ├── sync.py                 # loop de sincronização de regras
 │   ├── services/               # regras de domínio (device, downlink, ...)
 │   └── routes/
@@ -47,6 +48,7 @@ control_api/
 │       ├── webhooks_jwt.py     # /api/v1/tenant/... (JWT)
 │       ├── internal.py         # /internal/v1/apps/...
 │       ├── internal_credentials.py
+│       ├── network_connections.py  # conexões southbound (#376)
 │       └── external/           # /api/v1/ext/v1 (API externa #367)
 └── tests/
 ```
@@ -66,23 +68,25 @@ control_api/
 | Jobs | `/api/v1/tenant/{id}/jobs/{job_id}` | Status do job de provisionamento. |
 | API keys | `/api/v1/tenant/{id}/applications/{id}/api-keys` | Cria/lista/rotaciona/remove credenciais da API externa. |
 | Webhooks (JWT) | `/api/v1/tenant/{id}/applications/{id}/webhooks` | Config e log de entregas. |
-| Internos | `/internal/v1/...` | Chamados pelo `integration_edge` (apps, devices, alerts, downlinks, webhooks, credenciais). |
+| Internos | `/internal/v1/...` | Chamados pelo `integration_edge` via `X-Edge-Service-Token` (apps, devices, alerts, downlinks, webhooks, credenciais). |
 | Externos | `/api/v1/ext/v1/...` | API externa headless (OpenAPI público dedicado). |
 | Health | `/health` | Health check do banco. |
 
-Autorização por tenant via claims `tenant:<id>:read`/`tenant:<id>:admin`;
-`X-Service-Token` aceito em chamadas internas; a API externa usa scopes
+Autorização por tenant via claims `tenant:<id>:read`/`tenant:<id>:admin`.
+As rotas `/internal/v1/...` exigem `X-Edge-Service-Token` (o par de
+`EDGE_SERVICE_TOKEN`, distinto do `X-Service-Token` legado); as rotas de
+serviço antigas seguem aceitando `X-Service-Token`. A API externa usa scopes
 (`apps:read`, `devices:write`, `telemetry:read`, ...).
 
 ## gRPC (porta 50051)
 
 Contrato `AgentBridge` (`proto/linx_agent.proto`):
 
-| RPC | Uso |
-| --- | --- |
-| `ReportViolation` | Client Agent → control_api; persiste `Alert` e dispara notificação. Exige `AGENT_REPORT_TOKEN` e (em produção) mTLS. |
-| `SyncRule` | Emitido a partir do loop de sync (mTLS/`TENANT_AGENT_*`). |
-| `GetAppConfig`, `IngestTelemetry` | Respondem `UNIMPLEMENTED` (depreciados). |
+| RPC | Direção | Uso |
+| --- | ------- | --- |
+| `ReportViolation` | Client Agent → control_api | Persiste `Alert` e dispara notificação. Exige `AGENT_REPORT_TOKEN` e (em produção) mTLS. |
+| `SyncRule` | control_api → tenant (cliente) | Emissão de regras; **não** é servida neste processo (responde `UNIMPLEMENTED`). |
+| `GetAppConfig`, `IngestTelemetry` | — | Respondem `UNIMPLEMENTED` (depreciados). |
 
 ## Configuração (principais variáveis)
 

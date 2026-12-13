@@ -30,7 +30,9 @@ docker_provisioner/
 | `DeprovisionApplication` | control_api → provisioner | Remove container e rede dedicada no delete da aplicação. |
 
 Toda chamada exige metadado `authorization: Bearer <PROVISIONER_SERVICE_TOKEN>`.
-O startup rejeita tokens placeholder, <32 chars ou iguais ao `SERVICE_TOKEN`.
+O startup rejeita tokens placeholder, <32 chars e exige que o
+`APP_SERVICE_TOKEN_PEPPER` difira de `PROVISIONER_SERVICE_TOKEN` e do
+`SERVICE_TOKEN` do plano de controle.
 
 ## Comportamento do provisionamento
 

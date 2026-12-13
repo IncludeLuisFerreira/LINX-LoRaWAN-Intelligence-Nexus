@@ -20,6 +20,7 @@ telemetry_edge/
 ├── pyproject.toml
 ├── src/telemetry_edge/
 │   ├── main.py             # FastAPI + lifespan (consumer, fanout, workers)
+│   ├── auth.py             # valida X-Edge-Service-Token / API key / ticket
 │   ├── consumer.py         # consome a fila central do RabbitMQ
 │   ├── store.py            # TelemetryStore (TimescaleDB)
 │   ├── fanout.py           # fan-out por app (Redis) para os streams SSE
@@ -41,7 +42,16 @@ telemetry_edge/
 | `POST` | `/apps/{app_id}/stream/tickets` | Emite ticket efêmero (browser). |
 | `GET` | `/apps/{app_id}/telemetry` | Consulta histórica da aplicação. |
 | `GET` | `/apps/{app_id}/devices/{dev_eui}/telemetry` | Histórico por device. |
-| `GET` | `/healthz` / `/readyz` | Liveness / readiness (store). |
+
+As rotas acima existem sob `/internal/v1` e `/api/v1/ext/v1`. `/healthz` e
+`/readyz` são **root-level** (fora desses prefixos), usados pelos probes.
+`/readyz` valida o store.
+
+## Schema
+
+`migrations/0001_telemetry.sql` documenta o schema do store, mas o
+`TelemetryStore.init_schema()` (no lifespan) já cria as tabelas em runtime;
+a migration é útil para provisionar o TimescaleDB fora do processo.
 
 ## Fluxo
 
@@ -62,9 +72,9 @@ telemetry_edge/
 | `TELEMETRY_STORE_URL` | — | TimescaleDB central (obrigatória). |
 | `TELEMETRY_STORE_SCHEMA` | `public` | Schema do store. |
 | `WEBHOOK_DB_URL` | — | Postgres principal para webhooks. |
-| `EXT_REDIS_URL` | — | Redis de fan-out/tickets. |
-| `EDGE_SERVICE_TOKEN` | — | Revalida a identidade vinda do edge. |
-| `STREAM_TICKET_SECRET` / `STREAM_TICKET_TTL_SECONDS` | — / `60` | Ticket do SSE. |
+| `EXT_REDIS_URL` | `redis://redis:6379/3` | Redis de fan-out/tickets (DB 3, separado do edge em DB 2). |
+| `EDGE_SERVICE_TOKEN` | — | Revalida a identidade vinda do edge (vem de `control_api.env`; o Compose o injeta aqui). |
+| `STREAM_TICKET_SECRET` / `STREAM_TICKET_TTL_SECONDS` | — / `60` | Ticket do SSE; se vazio, cai para `EDGE_SERVICE_TOKEN`. |
 | `HTTP_HOST` / `HTTP_PORT` | `0.0.0.0` / `8000` | Bind HTTP. |
 
 ## Execução
