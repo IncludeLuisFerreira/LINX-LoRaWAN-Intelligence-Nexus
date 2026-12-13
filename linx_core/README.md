@@ -40,10 +40,23 @@ linx_core/
 │   │   ├── Dockerfile
 │   │   ├── src/jobs_status_worker/  # main.py + status.py
 │   │   └── tests/
-│   └── notifications_api/     # serviço interno de alertas → :8000 (expose)
+│   ├── notifications_api/     # serviço interno de alertas → :8000 (expose)
+│   │   ├── pyproject.toml
+│   │   ├── Dockerfile
+│   │   ├── src/notifications_api/  # main.py + telegram.py + email.py + dispatch.py
+│   │   └── tests/
+│   ├── integration_edge/      # borda da API externa → :8000 (host 8012)
+│   │   ├── pyproject.toml
+│   │   ├── Dockerfile
+│   │   ├── docker-entrypoint.sh
+│   │   ├── src/integration_edge/  # main.py + auth.py + proxy.py + cache.py
+│   │   └── tests/
+│   └── telemetry_edge/        # stream/store/fan-out de telemetria → :8000 (host 8013)
 │       ├── pyproject.toml
 │       ├── Dockerfile
-│       ├── src/notifications_api/  # main.py + telegram.py + email.py + dispatch.py
+│       ├── docker-entrypoint.sh
+│       ├── migrations/        # 0001_telemetry.sql (TimescaleDB)
+│       ├── src/telemetry_edge/  # main.py + consumer.py + store.py + stream.py
 │       └── tests/
 │
 ├── gateway/                   # nginx da borda (/:8000 no host)
@@ -64,6 +77,9 @@ linx_core/
 ├── scripts/deploy.sh
 └── .env.example
 ```
+
+> Biblioteca comum `linx_shared` (models, sessão, schemas, stubs gRPC, jobs/outbox): detalhes em
+> [`shared/README.md`](shared/README.md).
 
 Arquitetura do fluxo assíncrono de provisionamento:
 
@@ -92,9 +108,11 @@ mínimo — nunca senhas ou tokens.
 
 ## Serviços
 
-### `identity_api` (REST — porta 8000)
+### [`identity_api`](services/identity_api/README.md) (REST — porta 8000 interna, host 8001)
 
-Serviço FastAPI com os recursos de identidade/catálogo:
+Serviço FastAPI com os recursos de identidade/catálogo. Detalhes de rotas,
+configuração e fluxo de autenticação em
+[`services/identity_api/README.md`](services/identity_api/README.md).
 
 | Método  | Rota                       | Descrição                                          |
 | :-----: | -------------------------- | -------------------------------------------------- |
@@ -146,13 +164,15 @@ done
 `{tenant_id, email, role}` e TTL de 48h. A resposta é `{"invite_token": "..."}`;
 o frontend monta o link de convite.
 
-### `control_api` (REST — porta 8000 interna, atrás do gateway)
+### [`control_api`](services/control_api/README.md) (REST — porta 8000 interna, host 8002)
 
-Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
-host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
-`/api/v1/tenant` (CRUD e members), `/api/v1/tenant/{id}/applications` e
-`/api/v1/tenant/{id}/jobs` para cá; `/api/v1/auth` e
-`/api/v1/tenant/{id}/invite` continuam no `identity_api`.
+Serviço de plano de controle (issue #90). Doc completo, com todas as rotas,
+gRPC e configuração, em
+[`services/control_api/README.md`](services/control_api/README.md). O gateway
+publica `8000` no host e roteia `/api/v1/rules`, `/api/v1/device-profile`,
+`/api/v1/devices`, `/api/v1/tenant` (CRUD e members),
+`/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` para cá;
+`/api/v1/auth` e `/api/v1/tenant/{id}/invite` continuam no `identity_api`.
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
@@ -188,24 +208,27 @@ host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
   de retry reenvia com backoff; após `RULE_SYNC_MAX_ATTEMPTS`, marca `failed`.
 - O receptor `SyncRule` no tenant é a issue #98.
 
-### `control_api` (REST :8002 + gRPC :50051 interno)
+### `control_api` — servidor gRPC (porta 50051 interna)
 
-Serviço do plano de controle (regras e alertas), criado pela #90 e expandido
-pela #336. REST em `:8002` no modo host (no Compose usa `:8000` interno, atrás
-do gateway) e servidor gRPC hospedado no mesmo processo:
+O gRPC roda no mesmo processo do `control_api` e implementa apenas
+`ReportViolation`; os demais RPCs do contrato `AgentBridge` respondem
+`UNIMPLEMENTED`:
 
-| RPC               | Direção            | Uso                                        |
-| ----------------- | ------------------ | ------------------------------------------ |
-| `ReportViolation` | Client Agent → control_api | Persiste violação como `Alert` (#93); exige `AGENT_REPORT_TOKEN`. |
-| `GetAppConfig`    | —                  | **Depreciado em 2026-12-04** junto com o `agent_bridge`; substituído pelo `control_api`. Nenhum RPC devolve `db_password`. |
-| `SyncRule`        | control_api → tenant (cliente) | Emissão de regras para o tenant (#98). |
+| RPC               | Implementação | Uso                                        |
+| ----------------- | ------------- | ------------------------------------------ |
+| `ReportViolation` | Implementado | Persiste a violação como `Alert` (#93), deduplica por `violation_id` e notifica; exige `AGENT_REPORT_TOKEN` e mTLS em produção. |
+| `GetAppConfig`    | `UNIMPLEMENTED` | RPC aposentado; nenhum RPC devolve `db_password`. |
+| `IngestTelemetry` | `UNIMPLEMENTED` | A ingestão ocorre por REST (`/api/v1/ingest/...`). |
+| `SyncRule`        | `UNIMPLEMENTED` no servidor | `SyncRule` é emitido pelo **cliente** `RuleSyncClient` do `control_api` para o agente do tenant (destino `TENANT_AGENT_GRPC_TARGET` ou `ApplicationInstance.host:50053`). |
 
 > A porta `50051` é `expose` no Compose — nunca `ports`. O `control_api`
 > consulta o Postgres via `linx_shared`.
 
-### `notifications_api` (REST interno — porta 8000, `expose`)
+### [`notifications_api`](services/notifications_api/README.md) (REST interno — porta 8000, `expose`)
 
-Serviço interno de alertas (issue #92). O `control_api` chama o endpoint
+Serviço interno de alertas (issue #92). Doc completo em
+[`services/notifications_api/README.md`](services/notifications_api/README.md).
+O `control_api` chama o endpoint
 autenticado depois de persistir um `Alert`; o serviço resolve o destino por
 aplicação e dispara Telegram e/ou e-mail.
 
@@ -246,10 +269,54 @@ ou `SMTP_*` e `NOTIFICATION_APPS` no `.env`, crie uma regra com
 confira `alert.notified=true` no Postgres. O endpoint retorna `delivered` e um
 resultado por canal; falha de um canal não impede o outro.
 
-### `docker_provisioner` (gRPC — porta 50052)
+### [`integration_edge`](services/integration_edge/README.md) (REST — porta 8000 interna, host 8012)
 
-Serviço interno que cria e reaproveita containers Docker por aplicação. É o
-único serviço do plano de controle com acesso ao `/var/run/docker.sock`.
+Borda pública da **API externa headless** (`/api/v1/ext/v1`). Valida
+`Authorization: Bearer linx_live_...` contra o `control_api`, cacheia a
+credencial no Redis, aplica escopo e rate limit por credencial, garante o
+isolamento de aplicação e faz proxy para o `control_api` e o `telemetry_edge`
+preservando SSE. Também envia o log de auditoria em lote para
+`/internal/v1/api-request-logs`. Não acessa banco nem broker.
+
+| Método | Rota | Uso |
+| :----: | ---- | --- |
+| `GET` | `/api/v1/ext/v1/apps/{app_id}` | Metadados da aplicação (`apps:read`). |
+| `GET`/`POST`/`DELETE` | `/api/v1/ext/v1/apps/{app_id}/devices...` | Devices (`devices:read`/`devices:write`). |
+| `GET` | `/api/v1/ext/v1/apps/{app_id}/alerts` | Alertas (`alerts:read`). |
+| `POST` | `/api/v1/ext/v1/apps/{app_id}/devices/{dev_eui}/downlinks` | Downlink (`downlinks:write`). |
+| `*` | `/api/v1/ext/v1/apps/{app_id}/webhooks...` | Webhooks e entregas. |
+| `GET` | `/api/v1/ext/v1/apps/{app_id}/telemetry` | Histórico (`telemetry:read`). |
+| `POST` | `/api/v1/ext/v1/apps/{app_id}/stream/tickets` | Ticket efêmero do SSE. |
+| `GET` | `/api/v1/ext/v1/apps/{app_id}/stream` | SSE (API key ou `?ticket=`). |
+
+Doc completo em
+[`services/integration_edge/README.md`](services/integration_edge/README.md).
+
+### [`telemetry_edge`](services/telemetry_edge/README.md) (REST/SSE — porta 8000 interna, host 8013)
+
+Caminho central de telemetria. Consome a fila agregada do RabbitMQ, grava no
+TimescaleDB central com deduplicação, faz fan-out por app no Redis e serve
+SSE, histórico paginado e tickets de stream. Entrega webhooks assinados
+(HMAC-SHA256) com retry exponencial, usando o Postgres principal para
+configuração e estado das entregas.
+
+| Método | Rota (`/internal/v1` e `/api/v1/ext/v1`) | Uso |
+| :----: | ---------------------------------------- | --- |
+| `GET` | `/apps/{app_id}/stream` | SSE ao vivo; `Last-Event-ID` faz backfill. |
+| `POST` | `/apps/{app_id}/stream/tickets` | Ticket JWT HS256 de curta duração. |
+| `GET` | `/apps/{app_id}/telemetry` | Histórico da aplicação. |
+| `GET` | `/apps/{app_id}/devices/{dev_eui}/telemetry` | Histórico do device. |
+
+Health em `/healthz`; readiness em `/readyz` (verifica o store). Doc completo
+em
+[`services/telemetry_edge/README.md`](services/telemetry_edge/README.md).
+
+### [`docker_provisioner`](services/docker_provisioner/README.md) (gRPC — porta 50052)
+
+Serviço interno que cria e reaproveita containers Docker por aplicação. Doc
+completo em
+[`services/docker_provisioner/README.md`](services/docker_provisioner/README.md).
+É o único serviço do plano de controle com acesso ao `/var/run/docker.sock`.
 
 | RPC | Direção | Uso |
 | --- | ------- | --- |
@@ -258,6 +325,15 @@ Serviço interno que cria e reaproveita containers Docker por aplicação. É o
 
 Contrato em `proto/linx_docker_provisioner.proto`. A chamada exige o metadado
 `authorization: Bearer <PROVISIONER_SERVICE_TOKEN>` e a porta não é publicada no host.
+
+### [`jobs_worker`](services/jobs_worker/README.md) e [`jobs_status_worker`](services/jobs_status_worker/README.md)
+
+Workers RabbitMQ sem porta HTTP. O `jobs_worker` consome a fila de comandos,
+executa o handler de provisionamento, mantém o outbox relay e o reaper de
+leases. O `jobs_status_worker` consome os eventos de status e aplica o estado
+final na tabela `jobs`. Detalhes em
+[`services/jobs_worker/README.md`](services/jobs_worker/README.md) e
+[`services/jobs_status_worker/README.md`](services/jobs_status_worker/README.md).
 
 ## Provisionamento assíncrono (issues #58 e #60)
 
@@ -442,6 +518,8 @@ poetry -C services/docker_provisioner install
 poetry -C services/jobs_worker install
 poetry -C services/jobs_status_worker install
 poetry -C services/notifications_api install
+poetry -C services/integration_edge install
+poetry -C services/telemetry_edge install
 ```
 
 Antes de subir os workers em modo host, inicie um RabbitMQ acessível em
@@ -470,6 +548,8 @@ poetry -C services/docker_provisioner run python -m docker_provisioner.server
 poetry -C services/jobs_worker run python -m jobs_worker.main
 poetry -C services/jobs_status_worker run python -m jobs_status_worker.main
 poetry -C services/notifications_api run uvicorn notifications_api.main:app --port 8001
+poetry -C services/integration_edge run uvicorn integration_edge.main:app --port 8012
+poetry -C services/telemetry_edge run uvicorn telemetry_edge.main:app --port 8013
 ```
 
 > `poetry -C <serviço>` executa o comando com o diretório de trabalho do
@@ -502,6 +582,8 @@ poetry -C services/docker_provisioner run pytest  # não exige Docker real
 poetry -C services/jobs_worker run pytest    # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/jobs_status_worker run pytest  # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/notifications_api run pytest  # sem Postgres; HTTP/SMTP são fakes
+poetry -C services/integration_edge run pytest  # Redis fake; backends HTTP são fakes
+poetry -C services/telemetry_edge run pytest    # usa fakes de broker/store/Redis/HTTP
 ```
 
 ## Banco de dados e migrações
@@ -567,12 +649,15 @@ bash scripts/gen_proto.sh
 
 ## Docker / Deploy
 
-O `docker-compose.yml` sobe nove serviços: `db` (Postgres), `redis`,
+O `docker-compose.yml` sobe doze serviços: `db` (Postgres), `redis`,
 `rabbitmq`, `identity_api`, `control_api`, `notifications_api`,
-`docker_provisioner`, `jobs_worker` e `jobs_status_worker`. O `jobs_worker`
-depende do Postgres saudável, do RabbitMQ saudável e do provisioner iniciado;
-o `jobs_status_worker` depende do Postgres e do RabbitMQ saudáveis; o
-`identity_api` depende do Postgres e do Redis saudáveis.
+`integration_edge`, `telemetry_edge`, `gateway`, `docker_provisioner`,
+`jobs_worker` e `jobs_status_worker`. O `jobs_worker` depende do Postgres
+saudável, do RabbitMQ saudável e do provisioner iniciado; o
+`jobs_status_worker` depende do Postgres e do RabbitMQ saudáveis; o
+`identity_api` depende do Postgres e do Redis saudáveis. O `telemetry_edge`
+usa o TimescaleDB central e o broker da stack de infra; o `integration_edge`
+depende do `control_api`, do `telemetry_edge` e do Redis.
 
 ```bash
 # a partir da raiz: builda a imagem mínima usada no provisionamento
@@ -662,6 +747,16 @@ Resposta esperada (`200`):
 | `PROVISION_BIND_HOST` | Interface de bind da porta publicada.                          | `0.0.0.0`                       |
 | `PROVISION_NETWORK_PREFIX` | Prefixo da rede Docker por aplicação.                      | `linx-app`                      |
 | `PROVISION_CONTAINER_PORT` | Porta interna do container do tenant.                      | `8000`                          |
+| `EDGE_SERVICE_TOKEN` | Token do `integration_edge` aceito pelo `control_api`/`telemetry_edge` (≥ 32 chars, distinto dos demais). | *(obrigatório na API externa)* |
+| `EXT_REDIS_URL` | Redis de cache/rate limit do edge e de fan-out/retries/tickets da telemetria (DBs 2 e 3 no Compose). | `redis://redis:6379/2` |
+| `EXT_CACHE_TTL_SECONDS` | TTL do cache de credencial do `integration_edge`. | `30` |
+| `EXT_API_RATE_LIMIT_DEFAULT` | Limite por credencial da API externa. | `60/minute` |
+| `EXT_RATE_LIMIT_FAIL_OPEN` | Se `true`, Redis fora do edge libera tráfego; padrão fail-closed. | `false` |
+| `RABBIT_URL` | Broker consumido pelo `telemetry_edge` (stack de infra). | *(obrigatório na telemetria)* |
+| `CENTRAL_QUEUE_NAME` | Fila central de telemetria. | `linx.telemetry.central` |
+| `TELEMETRY_STORE_URL` | DSN do TimescaleDB central. | *(obrigatório na telemetria)* |
+| `WEBHOOK_DB_URL` | Postgres principal para webhooks do `telemetry_edge`. | *(obrigatório na telemetria)* |
+| `STREAM_TICKET_SECRET` | Segredo HMAC do ticket SSE; fallback `EDGE_SERVICE_TOKEN`. | *(vazio)* |
 
 > **JWT (#74):** gere um par RSA por ambiente com
 > `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt_private.pem`
