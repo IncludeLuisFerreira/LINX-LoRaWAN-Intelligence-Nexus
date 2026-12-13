@@ -11,18 +11,35 @@ export type TelemetrySocketStatus = 'connecting' | 'online' | 'offline';
 /** Tempo máximo parado em `connecting` antes de cair para `offline`. */
 export const SOCKET_CONNECT_TIMEOUT_MS = 5000;
 
-/** Base do backoff de reconexão: 1s, 2s, 4s, 8s... */
-export const SOCKET_RECONNECT_BASE_MS = 1000;
+/**
+ * Sequência de backoff de reconexão da issue #100: 1s, 2s, 4s, 8s e 30s.
+ * Após o último item, toda tentativa continua esperando 30s.
+ */
+export const SOCKET_RECONNECT_DELAYS_MS = [
+  1000, 2000, 4000, 8000, 30000,
+] as const;
+
+/** Base do backoff de reconexão (primeiro item da sequência). */
+export const SOCKET_RECONNECT_BASE_MS = SOCKET_RECONNECT_DELAYS_MS[0];
 
 /** Teto do backoff de reconexão. */
-export const SOCKET_RECONNECT_MAX_MS = 30000;
+export const SOCKET_RECONNECT_MAX_MS =
+  SOCKET_RECONNECT_DELAYS_MS[SOCKET_RECONNECT_DELAYS_MS.length - 1];
 
-/** Backoff exponencial (1s, 2s, 4s, 8s...) limitado a 30s. */
+/**
+ * Tempo mínimo com o socket aberto para a conexão ser considerada estável.
+ * Só então o backoff é zerado: um socket que abre e cai em seguida (ex.: o
+ * servidor aceita e derruba) não reinicia o ciclo em 1s.
+ */
+export const SOCKET_STABLE_CONNECTION_MS = 5000;
+
+/** Delay de reconexão para a tentativa (0-based), limitado à sequência acima. */
 export function reconnectDelayMs(attempt: number): number {
-  return Math.min(
-    SOCKET_RECONNECT_BASE_MS * 2 ** attempt,
-    SOCKET_RECONNECT_MAX_MS,
+  const index = Math.min(
+    Math.max(0, Math.trunc(attempt)),
+    SOCKET_RECONNECT_DELAYS_MS.length - 1,
   );
+  return SOCKET_RECONNECT_DELAYS_MS[index];
 }
 
 interface SocketState {
@@ -54,6 +71,7 @@ export function useTelemetrySocket(
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let connectTimeout: ReturnType<typeof setTimeout> | null = null;
+    let stableTimer: ReturnType<typeof setTimeout> | null = null;
     let reconnectAttempt = 0;
     let connecting = false;
     let attemptCounter = 0;
@@ -76,8 +94,18 @@ export function useTelemetrySocket(
       }
     };
 
+    const clearStableTimer = () => {
+      if (stableTimer) {
+        clearTimeout(stableTimer);
+        stableTimer = null;
+      }
+    };
+
     const scheduleReconnect = () => {
       if (!active || reconnectTimer) return;
+      // A conexão caiu antes de completar a janela de estabilidade: mantém o
+      // backoff atual em vez de zerá-lo.
+      clearStableTimer();
       const delay = reconnectDelayMs(reconnectAttempt);
       reconnectAttempt += 1;
       update('offline');
@@ -148,7 +176,13 @@ export function useTelemetrySocket(
         opened = true;
         connecting = false;
         clearConnectTimeout();
-        reconnectAttempt = 0;
+        // Zera o backoff só depois da janela de estabilidade: abrir e cair em
+        // seguida não deve reiniciar o ciclo de reconexão em 1s.
+        clearStableTimer();
+        stableTimer = setTimeout(() => {
+          stableTimer = null;
+          if (active && attemptId === attemptCounter) reconnectAttempt = 0;
+        }, SOCKET_STABLE_CONNECTION_MS);
         update('online');
       };
       socket.onmessage = (event) => {
@@ -170,6 +204,7 @@ export function useTelemetrySocket(
       active = false;
       clearConnectTimeout();
       clearReconnectTimer();
+      clearStableTimer();
       ws?.close();
     };
   }, [appId]);

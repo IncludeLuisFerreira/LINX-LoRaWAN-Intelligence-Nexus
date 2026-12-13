@@ -72,6 +72,9 @@ services:
       # Só as redes bridge do Docker (containers nginx). Não confie em 10/8
       # ou 192.168/16 por default: a porta 8000 é publicada no host.
       - FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS:-172.16.0.0/12}
+    # Porta canônica do identity_api no host (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8001:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -132,6 +135,14 @@ services:
       # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
       # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
       # container falha rápido no startup (fail-closed).
+      # API externa (#375): pepper/criptografia obrigatórios e Redis externo.
+      - LINX_KEY_PEPPER=${LINX_KEY_PEPPER:?LINX_KEY_PEPPER must be set}
+      - LINX_ENCRYPTION_KEY=${LINX_ENCRYPTION_KEY:?LINX_ENCRYPTION_KEY must be set}
+      - EXT_REDIS_URL=${EXT_REDIS_URL:-redis://redis:6379/2}
+    # Porta canônica do control_api REST no host (loopback). Interno: 8000.
+    # gRPC (50051) permanece interno.
+    ports:
+      - "127.0.0.1:8002:8000"
     volumes:
       # CA do broker Mosquitto gerada por infra/scripts/gen-mosquitto-certs.sh.
       # Read-only; se ausente, MOSQUITTO_ADMIN_CA_CERT pode ser esvaziada para
@@ -183,6 +194,104 @@ services:
       retries: 3
       start_period: 10s
 
+  integration_edge:
+    build:
+      context: .
+      dockerfile: services/integration_edge/Dockerfile
+    restart: unless-stopped
+    # EDGE_SERVICE_TOKEN (e demais segredos da API externa) vêm do mesmo
+    # control_api.env usado pelo control_api, garantindo que os dois lados
+    # compartilhem exatamente o mesmo token.
+    env_file:
+      - .env
+      - path: control_api.env
+        required: false
+    environment:
+      - CONTROL_API_URL=http://control_api:8000
+      - TELEMETRY_EDGE_URL=http://telemetry_edge:8000
+      - EXT_REDIS_URL=redis://redis:6379/2
+      - EXT_CACHE_TTL_SECONDS=${EXT_CACHE_TTL_SECONDS:-30}
+      - EXT_API_RATE_LIMIT_DEFAULT=${EXT_API_RATE_LIMIT_DEFAULT:-60/minute}
+      - EXT_RATE_LIMIT_FAIL_OPEN=${EXT_RATE_LIMIT_FAIL_OPEN:-false}
+      - AUDIT_WORKER_ENABLED=${AUDIT_WORKER_ENABLED:-true}
+    # Porta canônica do integration_edge no host (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8012:8000"
+    depends_on:
+      control_api:
+        condition: service_started
+      telemetry_edge:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    networks:
+      - default
+      - linx-network
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  telemetry_edge:
+    build:
+      context: .
+      dockerfile: services/telemetry_edge/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - RABBIT_URL=amqp://${RABBITMQ_ADMIN_USER:-linx}:${RABBITMQ_ADMIN_PASSWORD:?RABBITMQ_ADMIN_PASSWORD must be set}@rabbitmq:5672/
+      - RABBIT_EXCHANGE_PREFIX=${RABBIT_EXCHANGE_PREFIX:-linx.telemetry}
+      - CENTRAL_QUEUE_NAME=${CENTRAL_QUEUE_NAME:-linx.telemetry.central}
+      - CENTRAL_EXCHANGES=${CENTRAL_EXCHANGES:-}
+      - RABBIT_PREFETCH_COUNT=${RABBIT_PREFETCH_COUNT:-50}
+      # Store central TimescaleDB. O serviço NÃO usa o Postgres por-app; o
+      # banco abaixo precisa existir na stack de infra (timescaledb-central).
+      - TELEMETRY_STORE_URL=postgresql://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@timescaledb-central:5432/${TELEMETRY_STORE_DB:-telemetry}
+      - TELEMETRY_STORE_SCHEMA=${TELEMETRY_STORE_SCHEMA:-public}
+      # Endpoints/entregas de webhook vivem no Postgres principal (não no
+      # TimescaleDB central). O worker conecta no startup, fail-closed.
+      - WEBHOOK_DB_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
+      - EXT_REDIS_URL=redis://redis:6379/3
+      - HTTP_HOST=0.0.0.0
+      - HTTP_PORT=8000
+    # Porta canônica do telemetry_edge no host (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8013:8000"
+    depends_on:
+      # RabbitMQ e TimescaleDB central vivem na stack de infra (fora deste
+      # Compose), tanto quanto o broker consumido pelo jobs_worker. O
+      # control_api é a dependência local usada para validar credenciais.
+      control_api:
+        condition: service_started
+      # WebhookRepository conecta no Postgres principal no lifespan.
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - default
+      - linx-network
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   gateway:
     image: nginx:1.27-alpine
     restart: unless-stopped
@@ -217,7 +326,7 @@ services:
     environment:
       - GRPC_HOST=0.0.0.0
       - GRPC_PORT=50052
-      - TENANT_SERVICE_TOKEN=${TENANT_SERVICE_TOKEN:?TENANT_SERVICE_TOKEN must be set}
+      - APP_SERVICE_TOKEN_PEPPER=${APP_SERVICE_TOKEN_PEPPER:?APP_SERVICE_TOKEN_PEPPER must be set}
       - PROVISIONER_SERVICE_TOKEN=${PROVISIONER_SERVICE_TOKEN:?PROVISIONER_SERVICE_TOKEN must be set}
       - PROVISION_IMAGE=${PROVISION_IMAGE:-linx-tenant-app:latest}
       - PROVISION_PORT_MIN=${PROVISION_PORT_MIN:-8100}

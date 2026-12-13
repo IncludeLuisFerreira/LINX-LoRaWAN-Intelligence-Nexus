@@ -350,4 +350,35 @@ describe('ApplicationDetailPage', () => {
       screen.getByRole('button', { name: 'Enviar Comando aabbccddeeff0810' }),
     ).toBeInTheDocument();
   });
+
+  it('mostra o card de credenciais na aba Integrações', async () => {
+    const { tenantId, appId } = await firstTenantAndApp();
+    server.use(
+      http.get(
+        '*/api/v1/tenant/:tenantId/applications/:appId/api-keys',
+        () => HttpResponse.json([]),
+      ),
+      http.get(
+        '*/api/v1/tenant/:tenantId/applications/:appId/webhooks',
+        () => HttpResponse.json([]),
+      ),
+      http.get(
+        '*/api/v1/tenant/:tenantId/applications/:appId/network-connections',
+        () => HttpResponse.json([]),
+      ),
+    );
+
+    renderDetail(tenantId, appId);
+    const tab = await screen.findByRole('tab', { name: 'Integrações' });
+
+    await userEvent.click(tab);
+
+    expect(
+      await screen.findByText('Nenhuma chave de API'),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText('Nenhuma conexão de rede'),
+    ).toBeInTheDocument();
+    expect(await screen.findByText('Nenhum webhook')).toBeInTheDocument();
+  });
 });

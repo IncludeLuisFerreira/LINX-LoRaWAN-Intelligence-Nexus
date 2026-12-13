@@ -1,6 +1,7 @@
 """Testes de configuração do servidor gRPC do control_api (#336)."""
 
 import pytest
+from linx_shared.app_service_token import derive_app_service_token
 from linx_shared.db.base import SessionLocal
 
 from control_api.config import ControleSettings
@@ -8,6 +9,7 @@ from control_api.grpc_server import (
     UNIMPLEMENTED_DETAILS,
     ControlAgentServicer,
     ensure_agent_report_token,
+    validate_app_service_token,
 )
 
 
@@ -90,13 +92,13 @@ def test_startup_fails_when_equal_to_tenant_agent_token():
         )
 
 
-def test_startup_fails_when_equal_to_tenant_service_token():
+def test_startup_fails_when_equal_to_app_service_token_pepper():
     shared = "a" * 32
     with pytest.raises(RuntimeError):
         ensure_agent_report_token(
             _settings(
                 agent_report_token=shared,
-                tenant_service_token=shared,
+                app_service_token_pepper=shared,
             )
         )
 
@@ -107,7 +109,7 @@ def test_startup_normalizes_whitespace_before_comparing_tokens():
         ensure_agent_report_token(
             _settings(
                 agent_report_token=f"  {shared}\n",
-                tenant_service_token=shared,
+                app_service_token_pepper=shared,
             )
         )
 
@@ -119,7 +121,7 @@ def test_startup_accepts_valid_distinct_token():
             service_token="b" * 32,
             provisioner_service_token="c" * 32,
             tenant_agent_service_token="d" * 32,
-            tenant_service_token="e" * 32,
+            app_service_token_pepper="e" * 32,
         )
     )
 
@@ -319,3 +321,35 @@ def test_servicer_accepts_token_with_surrounding_whitespace(monkeypatch):
     # Não foi UNAUTHENTICATED (falhou depois, no UUID inválido).
     assert not context.aborted
     assert ack.ok is False
+
+
+APP_A = "3d7f1a8e-3f4b-4f0a-9b7c-2e1d9a8b7c6d"
+APP_B = "8a2b4c6d-1e3f-4a5b-8c7d-9e0f1a2b3c4d"
+APP_PEPPER = "control-app-pepper-0123456789abcdef"
+
+
+def test_validate_app_service_token_accepts_own_app(monkeypatch):
+    from control_api.config import settings
+
+    monkeypatch.setattr(settings, "app_service_token_pepper", APP_PEPPER)
+    token_a = derive_app_service_token(APP_A, APP_PEPPER)
+
+    assert validate_app_service_token(APP_A, token_a) is True
+
+
+def test_validate_app_service_token_rejects_other_app(monkeypatch):
+    from control_api.config import settings
+
+    monkeypatch.setattr(settings, "app_service_token_pepper", APP_PEPPER)
+    token_b = derive_app_service_token(APP_B, APP_PEPPER)
+
+    assert validate_app_service_token(APP_A, token_b) is False
+
+
+def test_validate_app_service_token_rejects_when_pepper_missing(monkeypatch):
+    from control_api.config import settings
+
+    monkeypatch.setattr(settings, "app_service_token_pepper", "")
+    token_a = derive_app_service_token(APP_A, APP_PEPPER)
+
+    assert validate_app_service_token(APP_A, token_a) is False

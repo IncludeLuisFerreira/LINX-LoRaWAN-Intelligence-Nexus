@@ -223,6 +223,24 @@ def test_publish_binds_audit_queue_to_tenant_exchange(fake_rabbit):
     assert call.kwargs["routing_key"] == "#"
 
 
+def test_publish_binds_central_queue_to_tenant_exchange(fake_rabbit):
+    pub = RabbitPublisher(
+        "amqp://h",
+        "linx.telemetry",
+        central_queue="linx.telemetry.central",
+    )
+    pub.connect()
+
+    pub.publish("application.app1.device.devA.up", {"a": 1})
+
+    central = fake_rabbit.queues[0]
+    assert central.name == "linx.telemetry.central"
+    central.bind.assert_called_once()
+    call = central.bind.call_args
+    assert call.args[0] is fake_rabbit.exchanges[0]
+    assert call.kwargs["routing_key"] == "#"
+
+
 def test_publish_reuses_namespace_within_app(fake_rabbit):
     pub = RabbitPublisher(
         "amqp://h", "linx.telemetry", audit_queue="linx.telemetry.audit"

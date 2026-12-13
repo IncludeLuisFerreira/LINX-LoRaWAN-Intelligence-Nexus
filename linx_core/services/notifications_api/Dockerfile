@@ -20,14 +20,16 @@ RUN adduser --disabled-password --gecos "" appuser
 
 COPY --from=builder /app/shared ./shared
 COPY --from=builder /app/services/notifications_api ./services/notifications_api
+COPY services/notifications_api/docker-entrypoint.sh ./docker-entrypoint.sh
 
 ENV PATH="/app/services/notifications_api/.venv/bin:$PATH" \
     PYTHONPATH=/app/services/notifications_api/src:/app/shared/src
 
-RUN chown -R appuser:appuser /app
+RUN chmod +x ./docker-entrypoint.sh \
+    && chown -R appuser:appuser /app
 
 USER appuser
 
 EXPOSE 8000
 
-CMD ["uvicorn", "notifications_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT [ "./docker-entrypoint.sh" ]

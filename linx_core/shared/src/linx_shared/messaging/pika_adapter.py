@@ -15,6 +15,7 @@ from typing import Any
 import pika
 
 from linx_shared.messaging.connection_manager import PikaConnectionManager
+from linx_shared.messaging.topology import declare_canonical_topology
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +78,23 @@ class PikaPublisher:
             self._channel.confirm_delivery(self._on_confirm)
             self._channel.add_on_return_callback(self._on_return)
         return self._channel
+
+    def _declare_canonical(self, app_id: str) -> None:
+        declare_canonical_topology(self._connect(), app_id)
+
+    def declare_canonical_topology(self, app_id: str) -> None:
+        """Declara exchange/fila/binding canônicos antes de publicar.
+
+        É idempotente e repete uma vez se a conexão/canal cair no meio.
+        """
+        try:
+            self._declare_canonical(app_id)
+        except (
+            pika.exceptions.AMQPConnectionError,
+            pika.exceptions.AMQPChannelError,
+        ):
+            self._reset()
+            self._declare_canonical(app_id)
 
     def _on_publish(self, delivery_tag: int) -> None:
         with self._lock:

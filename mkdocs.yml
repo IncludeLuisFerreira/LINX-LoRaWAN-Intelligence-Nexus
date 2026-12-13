@@ -23,6 +23,9 @@ nav:
   - Arquitetura (PRD): PRD_PLATAFORMA_IOT.md
   - Comunicação entre Serviços: comunicacao_entre_servicos.md
   - Entrega 4 (Tolerância a Falhas e Segurança): entrega-4.md
+  - API Externa:
+      - Referência OpenAPI: api-externa/openapi.md
+      - Guia de integração: api-externa/integration-guide.md
   - Módulos do Sistema:
       - Linx Core: linx_core/README.md
       - Middleware: middleware/README.md
@@ -35,6 +38,7 @@ nav:
       - CI/CD do cluster K3s na AWS: devops/k3s-aws-ci-cd.md
       - CloudWatch (dashboards, logs e alarmes): devops/cloudwatch.md
       - Runbook de Mensageria: devops/messaging-runbook.md
+      - Backup e restore do PostgreSQL: devops/backup-restore.md
   - Manuais e Documentação:
       - Análise de Segurança ChirpStack: analise_seguranca_chirpstack/chirpstack_security_analysis.md
       - Estrutura de Pastas: estrutura_de_pastas/estrutura.md

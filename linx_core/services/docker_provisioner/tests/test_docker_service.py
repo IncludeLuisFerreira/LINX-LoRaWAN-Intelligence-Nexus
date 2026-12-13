@@ -7,6 +7,7 @@ from uuid import uuid4
 import docker
 import grpc
 import pytest
+from linx_shared.app_service_token import derive_app_service_token
 
 from docker_provisioner.docker_service import (
     ProvisioningError,
@@ -18,6 +19,7 @@ from tests.fakes import FakeContainer, FakeDockerClient, FakeNetwork
 
 APP_ID = "3d7f1a8e-3f4b-4f0a-9b7c-2e1d9a8b7c6d"
 OTHER_APP_ID = "8a2b4c6d-1e3f-4a5b-8c7d-9e0f1a2b3c4d"
+APP_PEPPER = "test-app-pepper-0123456789abcdef"
 
 
 class FakeSocket:
@@ -62,7 +64,7 @@ def _provision(client: FakeDockerClient, *, app_id: str = APP_ID, **overrides):
         "bind_host": "0.0.0.0",
         "network_prefix": "linx-app",
         "container_port": 8000,
-        "tenant_service_token": "test-tenant-token-0123456789abcdef",
+        "app_service_token_pepper": APP_PEPPER,
     }
     params.update(overrides)
     return provision_application(client, app_id, **params)
@@ -146,8 +148,8 @@ def test_provision_creates_network_and_container_with_env_and_labels():
     assert call["restart_policy"] == {"Name": "unless-stopped"}
     assert call["security_opt"] == ["no-new-privileges:true"]
     assert call["environment"]["APP_ID"] == APP_ID
-    assert call["environment"]["TENANT_SERVICE_TOKEN"] == (
-        "test-tenant-token-0123456789abcdef"
+    assert call["environment"]["APP_SERVICE_TOKEN"] == (
+        derive_app_service_token(APP_ID, APP_PEPPER)
     )
     assert call["environment"]["MQTT_TOPIC"] == (
         f"application/{APP_ID}/device/+/event/up"
@@ -157,11 +159,30 @@ def test_provision_creates_network_and_container_with_env_and_labels():
         "APP_ID",
         "DB_PASSWORD",
         "MQTT_TOPIC",
-        "TENANT_SERVICE_TOKEN",
+        "APP_SERVICE_TOKEN",
     }
     assert "SERVICE_TOKEN" not in call["environment"]
     assert "PROVISIONER_SERVICE_TOKEN" not in call["environment"]
     assert "db_password" not in result.__dict__
+
+
+def test_provision_derives_distinct_tokens_per_application():
+    client = FakeDockerClient()
+
+    with _patch_socket():
+        _provision(client)
+        _provision(client, app_id=OTHER_APP_ID)
+
+    token_a = client.containers.run_calls[0]["environment"][
+        "APP_SERVICE_TOKEN"
+    ]
+    token_b = client.containers.run_calls[1]["environment"][
+        "APP_SERVICE_TOKEN"
+    ]
+
+    assert token_a == derive_app_service_token(APP_ID, APP_PEPPER)
+    assert token_b == derive_app_service_token(OTHER_APP_ID, APP_PEPPER)
+    assert token_a != token_b
 
 
 def test_provision_reuses_existing_network():

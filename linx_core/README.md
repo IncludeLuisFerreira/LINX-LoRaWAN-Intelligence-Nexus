@@ -312,8 +312,9 @@ O provisioner:
   portas publicadas no Docker e re-tenta se o daemon rejeitar uma porta já
   alocada;
 - sobe a imagem `PROVISION_IMAGE` em `0.0.0.0:<porta>`;
-- injeta `APP_ID`, `DB_PASSWORD`, `MQTT_TOPIC` e `TENANT_SERVICE_TOKEN` (nunca
-  o `SERVICE_TOKEN` do plano de controle).
+- injeta `APP_ID`, `APP_SERVICE_TOKEN` (derivado do `app_id`),
+  `DB_PASSWORD` e `MQTT_TOPIC` (nunca o `SERVICE_TOKEN` do plano de
+  controle).
 
 ### Deprovisionamento e isolamento de rede
 
@@ -635,7 +636,7 @@ Resposta esperada (`200`):
 | `CHIRPSTACK_USE_TLS` | Exige TLS na conexão gRPC com o ChirpStack (falha em produção se `false`). | `true`             |
 | `CHIRPSTACK_CA_CERT` | CA usada para validar o certificado do ChirpStack.              | *(vazio)*                       |
 | `SERVICE_TOKEN`      | Token do plano de controle (REST interno do `identity_api`; mín. 32 chars). | *(obrigatório)*                 |
-| `TENANT_SERVICE_TOKEN` | Token injetado no container do tenant e validado em `/info` (mín. 32 chars). Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`; não abre o plano de controle. | *(obrigatório)* |
+| `APP_SERVICE_TOKEN_PEPPER` | Pepper HMAC que deriva o `APP_SERVICE_TOKEN` de cada aplicação (mín. 32 chars). Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`; o token derivado não abre o plano de controle. | *(obrigatório)* |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica a chamada gRPC ao `docker_provisioner` (mín. 32 chars). Nunca é injetado no container do tenant. | *(obrigatório)* |
 | `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
 | `APP_KEY_ENCRYPTION_KEY` | Chave mestra de 32 bytes (base64 ou 64 hex) para criptografar `devices.app_key` com AES-256-GCM. Obrigatória no `identity_api` (migration/backfill) e no `control_api` (create device); use o mesmo valor nos dois. Fica em `identity_api.env`/`control_api.env`/`linx-app-key-secret`, nunca no `.env` compartilhado. | *(obrigatório)* |

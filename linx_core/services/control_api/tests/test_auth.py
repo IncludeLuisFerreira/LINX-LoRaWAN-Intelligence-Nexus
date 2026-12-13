@@ -9,7 +9,7 @@ from control_api.auth import (
     ensure_service_token_configured,
     require_access_token,
 )
-from control_api.config import settings
+from control_api.config import ControleSettings, settings
 
 
 def _request(token: str):
@@ -68,6 +68,47 @@ def test_service_token_startup_rejects_short(monkeypatch):
 def test_service_token_startup_accepts_valid(monkeypatch):
     monkeypatch.setattr(settings, "service_token", "a" * 32)
     ensure_service_token_configured()
+
+
+def test_linx_key_pepper_required():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="LINX_KEY_PEPPER"):
+        ControleSettings(linx_key_pepper="")
+
+
+def test_linx_key_pepper_rejects_placeholder():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="LINX_KEY_PEPPER"):
+        ControleSettings(linx_key_pepper="change-me-in-production")
+
+
+def test_linx_encryption_key_required():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="LINX_ENCRYPTION_KEY"):
+        ControleSettings(linx_encryption_key="")
+
+
+def test_edge_service_token_retained():
+    assert "edge_service_token" in ControleSettings.model_fields
+    assert settings.edge_service_token
+
+
+def test_edge_service_token_required():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="EDGE_SERVICE_TOKEN"):
+        ControleSettings(edge_service_token="")
+
+
+def test_edge_service_token_must_differ_from_service_tokens():
+    from pydantic import ValidationError
+
+    shared = "a" * 32
+    with pytest.raises(ValidationError, match="EDGE_SERVICE_TOKEN"):
+        ControleSettings(edge_service_token=shared, service_token=shared)
 
 
 def test_require_admin_allows_service_token():

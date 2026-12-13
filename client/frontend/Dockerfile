@@ -18,6 +18,9 @@ ARG VITE_AUTH0_CLIENT_ID=
 ARG VITE_AUTH0_AUDIENCE=
 ARG VITE_AUTH0_SCOPE=openid profile email
 ARG VITE_AUTH_FAKE=false
+# Login local de desenvolvimento (sem Auth0/Cognito). Build-time; deve ser
+# false em qualquer build publicado. Não depende de mocks (MSW).
+ARG VITE_DEV_LOGIN=false
 # Em publish/release use true: falha o build se o bundle sair sem Auth0.
 ARG REQUIRE_AUTH0_CONFIG=false
 ENV VITE_API_URL=$VITE_API_URL
@@ -27,6 +30,7 @@ ENV VITE_AUTH0_CLIENT_ID=$VITE_AUTH0_CLIENT_ID
 ENV VITE_AUTH0_AUDIENCE=$VITE_AUTH0_AUDIENCE
 ENV VITE_AUTH0_SCOPE=$VITE_AUTH0_SCOPE
 ENV VITE_AUTH_FAKE=$VITE_AUTH_FAKE
+ENV VITE_DEV_LOGIN=$VITE_DEV_LOGIN
 ENV REQUIRE_AUTH0_CONFIG=$REQUIRE_AUTH0_CONFIG
 
 RUN npm run build && sh scripts/check-auth0-bundle.sh dist

@@ -21,7 +21,7 @@ make build-tenant-image
 | -------- | --- |
 | `APP_ID` | UUID da aplicação, retornado em `/health` e `/info`. |
 | `MQTT_TOPIC` | Tópico de uplink do tenant. |
-| `TENANT_SERVICE_TOKEN` | Token exclusivo do tenant validado em `/info`; não abre o plano de controle. |
+| `APP_SERVICE_TOKEN` | Token exclusivo da aplicação, derivado do `APP_ID`, validado em `/info`; não abre o plano de controle. |
 | `DB_PASSWORD` | Senha efêmera gerada pelo provisioner; nunca é exposta. |
 
 ## Execução local
@@ -31,7 +31,7 @@ docker run --rm -p 8000:8000 \
   -e APP_ID=check-app \
   -e MQTT_TOPIC='application/check-app/device/+/event/up' \
   -e DB_PASSWORD=check-db-password \
-  -e TENANT_SERVICE_TOKEN=check-tenant-token-0123456789abcdef \
+  -e APP_SERVICE_TOKEN=check-app-service-token-0123456789abcdef \
   linx-tenant-app:latest
 ```
 
