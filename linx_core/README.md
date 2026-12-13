@@ -15,7 +15,7 @@ linx_core/
 │   │   ├── Dockerfile
 │   │   ├── docker-entrypoint.sh
 │   │   ├── migrations/        # Alembic (dono: identity_api)
-│   │   ├── src/identity_api/  # main.py + routes/ + templates/ + static/
+│   │   ├── src/identity_api/  # main.py + routes/ + security.py + cognito/auth0
 │   │   └── tests/
 │   ├── control_api/          # plano de controle → :8002, gRPC :50051 (interno)
 │   │   ├── pyproject.toml
@@ -40,10 +40,21 @@ linx_core/
 │   │   ├── Dockerfile
 │   │   ├── src/jobs_status_worker/  # main.py + status.py
 │   │   └── tests/
-│   └── notifications_api/     # serviço interno de alertas → :8000 (expose)
+│   ├── notifications_api/     # serviço interno de alertas → :8000 (expose)
+│   │   ├── pyproject.toml
+│   │   ├── Dockerfile
+│   │   ├── src/notifications_api/  # main.py + telegram.py + email.py + dispatch.py
+│   │   └── tests/
+│   ├── integration_edge/      # borda da API externa headless → :8000 (expose)
+│   │   ├── pyproject.toml
+│   │   ├── Dockerfile
+│   │   ├── src/integration_edge/  # main.py + proxy.py + auth.py + audit.py
+│   │   └── tests/
+│   └── telemetry_edge/        # telemetria central + SSE + webhooks → :8000 (expose)
 │       ├── pyproject.toml
 │       ├── Dockerfile
-│       ├── src/notifications_api/  # main.py + telegram.py + email.py + dispatch.py
+│       ├── migrations/
+│       ├── src/telemetry_edge/  # main.py + consumer.py + store.py + stream.py
 │       └── tests/
 │
 ├── gateway/                   # nginx da borda (/:8000 no host)
@@ -53,17 +64,26 @@ linx_core/
 ├── shared/                    # biblioteca compartilhada (linx_shared)
 │   ├── pyproject.toml
 │   └── src/linx_shared/
-│       ├── core/config.py     # Settings (DATABASE_URL, DB_CONNECT_TIMEOUT)
-│       ├── db/                # engine, SessionLocal, get_db, Base
-│       ├── models/            # tenant, application, application_instances, user, devices, jobs
+│       ├── core/config.py     # Settings + require_secret/require_connection_string
+│       ├── db/                # engine, SessionLocal, get_db, Base, wait/migration lock
+│       ├── models/            # tenant, application(_instance), user, tenant_user, device,
+│       │                      # job, job_outbox, api_credential, webhook_*
 │       ├── schemas/           # schemas Pydantic da API
-│       └── grpc/              # stubs dos contratos AgentBridge/DockerProvisioner
+│       ├── grpc/              # stubs dos contratos AgentBridge/DockerProvisioner
+│       ├── jobs/              # envelope, outbox, repository, consumer, handlers
+│       ├── messaging/         # pika adapter, topology, connection manager
+│       ├── crypto.py          # AES-256-GCM de devices.app_key
+│       ├── api_keys.py        # hash/validação de API keys externas
+│       └── app_service_token.py  # deriva o APP_SERVICE_TOKEN por aplicação
 │
 ├── alembic.ini
-├── docker-compose.yml         # db + gateway + identity_api + control_api + docker_provisioner + workers
+├── docker-compose.yml         # db + redis + gateway + 6 serviços + workers (RabbitMQ/Timescale externos)
 ├── scripts/deploy.sh
 └── .env.example
 ```
+
+> Cada serviço e a biblioteca `shared/` têm seu próprio `README.md` na pasta
+> correspondente (escopo, rotas/RPCs, configuração, execução e testes).
 
 Arquitetura do fluxo assíncrono de provisionamento:
 
@@ -89,6 +109,22 @@ mínimo — nunca senhas ou tokens.
 > O código que antes ficava em `src/linx/` foi redistribuído: o que era comum
 > virou `linx_shared`, o REST virou `identity_api` e o plano de controle de
 > regras/alertas virou `control_api`. Nenhum serviço importa código do outro.
+
+Fluxo da **API externa headless** (#367):
+
+```
+cliente (API key) ──> gateway (:8000) ──> integration_edge
+                                              │  auth/escopo/rate limit/auditoria
+                                              ├──> control_api (/internal/v1)  REST
+                                              └──> telemetry_edge (/internal/v1) história + SSE
+                                                         │
+                                                         └──RabbitMQ central ──> TimescaleDB (store) ──> fan-out ──> webhooks
+```
+
+O `integration_edge` autentica a API key no `control_api`, isola o `app_id`,
+aplica escopo e rate limit por credencial e faz proxy para os backends. A
+telemetria é consumida pelo `telemetry_edge`, gravada no store central e
+entregue por SSE e webhooks (com retry).
 
 ## Serviços
 
@@ -146,6 +182,25 @@ done
 `{tenant_id, email, role}` e TTL de 48h. A resposta é `{"invite_token": "..."}`;
 o frontend monta o link de convite.
 
+### Login federado e sessões
+
+- **Local**: `POST /api/v1/auth/login` (`email`/`password`) emite access JWT
+  RS256 e seta o refresh em cookie httpOnly; `/token`, `/refresh` e `/logout`
+  completam o ciclo (rotas que usam cookie exigem o header anti-CSRF
+  `X-Requested-With`).
+- **Cognito** (#347): `/api/auth/login`, `/callback`, `/me` e `/logout` fazem o
+  OIDC do site institucional; o signup provisiona o tenant no `control_api`.
+  Sem `COGNITO_DOMAIN`/`COGNITO_CLIENT_ID`/`COGNITO_USER_POOL_ID` as rotas
+  respondem `503`.
+- **Auth0** (#370): a SPA faz Authorization Code + PKCE e troca o `code` em
+  `POST /api/v1/auth/auth0/exchange`; o `identity_api` valida o `id_token` e
+  devolve um access JWT da plataforma. Sem `AUTH0_*` completo a rota responde
+  `503`.
+- `POST /api/v1/auth/ws-ticket` emite um ticket efêmero para o browser abrir o
+  WebSocket/SSE de telemetria.
+- `GET/POST/PATCH/DELETE /api/v1/user[/{user_id}]` é o CRUD admin-only de
+  usuários.
+
 ### `control_api` (REST — porta 8000 interna, atrás do gateway)
 
 Serviço novo de plano de controle (issue #90). O gateway publica `8000` no
@@ -178,6 +233,14 @@ host e roteia `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`,
 | `POST` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/provision` | Enfileira/reaproveita o job de provisionamento. |
 | `GET` | `/api/v1/tenant/{tenant_id}/applications/{application_id}/status` | Consulta o status da instância. |
 | `GET` | `/api/v1/tenant/{tenant_id}/jobs/{job_id}` | Consulta o status do job de provisionamento (#334 Fase D). |
+| `GET` | `/api/v1/alerts` | Consulta os alertas persistidos. |
+| `POST` | `/api/v1/downlinks` | Enfileira um downlink para um device (#376). |
+| `POST`/`GET` | `/api/v1/tenant/{id}/applications/{app_id}/api-keys` | Cria/lista credenciais da API externa (#375). |
+| `POST` | `.../api-keys/{credential_id}/rotate` | Rotaciona a chave da credencial. |
+| `DELETE` | `.../api-keys/{credential_id}` | Revoga a credencial. |
+| `POST`/`GET`/`PATCH`/`DELETE` | `/api/v1/tenant/{id}/applications/{app_id}/webhooks[/...]` | Config de webhooks e log de entregas (#367). |
+| `*` | `/internal/v1/...` | Rotas internas chamadas pelo `integration_edge` (apps, devices, alerts, downlinks, webhooks, credenciais). |
+| `*` | `/api/v1/ext/v1/...` | API externa headless; OpenAPI público dedicado em `/api/v1/ext/v1/openapi.json`. |
 | `GET`  | `/health` | Health check do banco (público, interno). |
 
 - JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).
@@ -245,6 +308,46 @@ ou `SMTP_*` e `NOTIFICATION_APPS` no `.env`, crie uma regra com
 `action_type=telegram`/`email`, dispare um `ReportViolation` pelo tenant e
 confira `alert.notified=true` no Postgres. O endpoint retorna `delivered` e um
 resultado por canal; falha de um canal não impede o outro.
+
+### `integration_edge` (REST interno — porta 8000, `expose`, atrás do gateway)
+
+Borda da **API externa headless** (#367). O gateway encaminha `/api/v1/ext/`
+para cá; o serviço autentica a API key no `control_api`, isola o `app_id`,
+aplica escopo, rate limit por credencial e auditoria, e faz proxy das rotas
+`/api/v1/ext/v1/*` para o `control_api` (REST) ou o `telemetry_edge`
+(telemetria/SSE). Não fala com banco nem com o broker — só URLs internas e um
+Redis dedicado (`EXT_REDIS_URL`).
+
+| Grupo | Rotas (prefixo `/api/v1/ext/v1`) | Backend |
+| ----- | -------------------------------- | ------- |
+| Apps/Devices/Alerts/Downlinks/Webhooks | `/apps/{app_id}/...` | control_api (`/internal/v1`) |
+| Telemetry | `/apps/{app_id}/telemetry`, `/devices/{dev_eui}/telemetry`, `/stream` | telemetry_edge |
+| Metadados | `/health`, `/ready`, `/openapi.json` | público |
+
+- A API key só é aceita no header `Authorization`; nunca na query string.
+- `app_id` da URL precisa casar com a credencial, senão `404`.
+- O SSE aceita `?ticket=` (browser) ou Bearer (server-to-server).
+- A auditoria (método, path sem query, status, latência, IP/UA) é enviada em
+  lote ao `control_api`; falha de auditoria nunca derruba a resposta.
+
+### `telemetry_edge` (REST interno — porta 8000, `expose`)
+
+Caminho central de **telemetria** (#367). Consome o stream agregado do
+RabbitMQ central, grava no store central (TimescaleDB), faz fan-out por
+aplicação (SSE) e entrega webhooks com retry. Expõe o mesmo contrato em
+`/internal/v1` (via proxy do edge) e `/api/v1/ext/v1` (alias público).
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `GET` | `/apps/{app_id}/stream` | Stream SSE (ticket ou Bearer). |
+| `POST` | `/apps/{app_id}/stream/tickets` | Emite ticket efêmero (browser). |
+| `GET` | `/apps/{app_id}/telemetry` | Consulta histórica da aplicação. |
+| `GET` | `/apps/{app_id}/devices/{dev_eui}/telemetry` | Histórico por device. |
+| `GET` | `/healthz` / `/readyz` | Liveness / readiness (store). |
+
+- Usa o TimescaleDB central (`TELEMETRY_STORE_URL`) e um Postgres principal
+  (`WEBHOOK_DB_URL`) só para endpoints/entregas de webhook.
+- Os endpoints SSE e o worker de webhooks rodam no mesmo processo (lifespan).
 
 ### `docker_provisioner` (gRPC — porta 50052)
 
@@ -442,6 +545,8 @@ poetry -C services/docker_provisioner install
 poetry -C services/jobs_worker install
 poetry -C services/jobs_status_worker install
 poetry -C services/notifications_api install
+poetry -C services/integration_edge install
+poetry -C services/telemetry_edge install
 ```
 
 Antes de subir os workers em modo host, inicie um RabbitMQ acessível em
@@ -470,6 +575,8 @@ poetry -C services/docker_provisioner run python -m docker_provisioner.server
 poetry -C services/jobs_worker run python -m jobs_worker.main
 poetry -C services/jobs_status_worker run python -m jobs_status_worker.main
 poetry -C services/notifications_api run uvicorn notifications_api.main:app --port 8001
+poetry -C services/integration_edge run uvicorn integration_edge.main:app --port 8012
+poetry -C services/telemetry_edge run uvicorn telemetry_edge.main:app --port 8013
 ```
 
 > `poetry -C <serviço>` executa o comando com o diretório de trabalho do
@@ -502,6 +609,8 @@ poetry -C services/docker_provisioner run pytest  # não exige Docker real
 poetry -C services/jobs_worker run pytest    # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/jobs_status_worker run pytest  # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/notifications_api run pytest  # sem Postgres; HTTP/SMTP são fakes
+poetry -C services/integration_edge run pytest   # sem Postgres; backends são fakes
+poetry -C services/telemetry_edge run pytest     # sem Postgres; broker/store são fakes
 ```
 
 ## Banco de dados e migrações
@@ -567,12 +676,14 @@ bash scripts/gen_proto.sh
 
 ## Docker / Deploy
 
-O `docker-compose.yml` sobe nove serviços: `db` (Postgres), `redis`,
-`rabbitmq`, `identity_api`, `control_api`, `notifications_api`,
-`docker_provisioner`, `jobs_worker` e `jobs_status_worker`. O `jobs_worker`
-depende do Postgres saudável, do RabbitMQ saudável e do provisioner iniciado;
-o `jobs_status_worker` depende do Postgres e do RabbitMQ saudáveis; o
-`identity_api` depende do Postgres e do Redis saudáveis.
+O `docker-compose.yml` sobe onze serviços: `db` (Postgres), `redis`,
+`identity_api`, `control_api`, `notifications_api`, `integration_edge`,
+`telemetry_edge`, `gateway` (nginx), `docker_provisioner`, `jobs_worker` e
+`jobs_status_worker`. O RabbitMQ e o TimescaleDB central vivem na stack de
+infra (fora deste Compose). O `jobs_worker` depende do Postgres saudável e do
+provisioner iniciado; o `jobs_status_worker` depende do Postgres; o
+`identity_api` depende do Postgres e do Redis saudáveis; `integration_edge` e
+`telemetry_edge` dependem de `control_api` e Redis.
 
 ```bash
 # a partir da raiz: builda a imagem mínima usada no provisionamento
@@ -629,6 +740,15 @@ Resposta esperada (`200`):
 | `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | Credenciais e remetente do e-mail. | *(vazio)* |
 | `SMTP_USE_TLS` / `SMTP_USE_SSL` | STARTTLS (587) ou TLS implícito (465). | `true` / `false` |
 | `NOTIFICATION_APPS` | JSON por `application_id` com `channels`, `telegram_chat_id` e `email_to`. | `{}` |
+| `EDGE_SERVICE_TOKEN` | Token de serviço do `integration_edge` (distinto dos demais); vem de `control_api.env`. | *(obrigatório)* |
+| `EXT_REDIS_URL` | Redis de cache de credenciais + rate limit da API externa. | `redis://redis:6379/2` |
+| `LINX_KEY_PEPPER` / `LINX_ENCRYPTION_KEY` | Pepper de hash e chave de criptografia das API keys externas (#375). | *(obrigatório)* |
+| `EXT_CACHE_TTL_SECONDS` / `EXT_API_RATE_LIMIT_DEFAULT` / `EXT_RATE_LIMIT_FAIL_OPEN` | Cache e limite por credencial da API externa. | `30` / `60/minute` / `false` |
+| `RABBIT_URL` | Broker central consumido pelo `telemetry_edge`. | *(obrigatório)* |
+| `RABBIT_EXCHANGE_PREFIX` / `CENTRAL_QUEUE_NAME` | Exchanges/fila central de telemetria. | `linx.telemetry` / `linx.telemetry.central` |
+| `TELEMETRY_STORE_URL` / `TELEMETRY_STORE_SCHEMA` | TimescaleDB central do store de telemetria. | *(obrigatório)* / `public` |
+| `WEBHOOK_DB_URL` | Postgres principal para endpoints/entregas de webhook. | *(obrigatório)* |
+| `STREAM_TICKET_SECRET` / `STREAM_TICKET_TTL_SECONDS` | Assinatura e TTL do ticket efêmero do SSE. | *(obrigatório)* / `60` |
 | `GRPC_HOST`          | Endereço de bind do `control_api` (gRPC).                        | `0.0.0.0`                       |
 | `GRPC_PORT`          | Porta do `control_api` (gRPC).                                   | `50051`                         |
 | `CHIRPSTACK_HOST`    | Endereço gRPC do ChirpStack.                                     | `localhost:8080`                |
