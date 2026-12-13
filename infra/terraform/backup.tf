@@ -45,6 +45,10 @@ resource "aws_s3_bucket_public_access_block" "backups" {
 resource "aws_s3_bucket_lifecycle_configuration" "backups" {
   bucket = aws_s3_bucket.backups.id
 
+  # NoncurrentVersionExpiration exige versioning habilitado no primeiro apply;
+  # o provider cria os dois recursos em paralelo sem esta dependência.
+  depends_on = [aws_s3_bucket_versioning.backups]
+
   rule {
     id     = "expire-postgres-dumps"
     status = "Enabled"
@@ -59,6 +63,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "backups" {
 
     noncurrent_version_expiration {
       noncurrent_days = 1
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 1
     }
   }
 }

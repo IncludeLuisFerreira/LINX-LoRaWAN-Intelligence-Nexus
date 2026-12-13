@@ -63,6 +63,9 @@ BUCKET="$(terraform -chdir=infra/terraform output -raw backup_bucket_name)"
 aws s3 ls "s3://${BUCKET}/postgres/" --region us-east-2
 ```
 
+> O role do nó tem apenas escrita (`PutObject`/`AbortMultipartUpload`). Este
+> comando e o restore usam suas credenciais locais, fora do cluster.
+
 ## Testar a restauração
 
 `RESTORE_DATABASE_URL` aponta para um banco de manutenção (nunca o banco de
@@ -70,6 +73,7 @@ origem). O script cria um banco descartável, restaura, valida e o dropa:
 
 ```bash
 # rodando a partir da imagem de backup (tem psql, pg_restore e aws)
+BUCKET="$(terraform -chdir=infra/terraform output -raw backup_bucket_name)"
 docker run --rm \
   -v "$PWD/scripts:/scripts:ro" \
   -e RESTORE_DATABASE_URL="postgresql://<user>:<pass>@postgres-0.postgres.linx.svc.cluster.local:5432/postgres" \
@@ -96,6 +100,7 @@ script: ajustar a retenção é alterar o Terraform.
 | `ERROR: BACKUP_S3_BUCKET is required` | `BACKUP_S3_BUCKET` vazio no ConfigMap `linx-config`. |
 | `ERROR: aws CLI not found` | Imagem errada; use `includeluisferreira/linx-postgres-backup`. |
 | `AccessDenied` no `aws s3 cp` | Role do nó sem a policy `PostgresBackupS3` ou Terraform não aplicado. |
+| `AccessDenied` no `aws s3 ls`/restore dentro do cluster | Esperado: o role do nó só escreve. Rodar com credenciais locais (runbook). |
 | `Unable to locate credentials` | IMDSv2 bloqueado no pod; `automountServiceAccountToken` não substitui o instance profile. |
 | `pg_dump: error: connection ...` | `DATABASE_URL` inválido no Secret ou Postgres fora do ar. |
 | Restore: `database ... already exists` | Execução anterior deixou o banco; dropar manualmente o `linx_restore_test_*` e repetir. |

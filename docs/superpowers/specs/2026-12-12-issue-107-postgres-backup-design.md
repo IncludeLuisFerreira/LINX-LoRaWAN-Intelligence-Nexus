@@ -120,8 +120,10 @@ Novas chaves: `BACKUP_S3_BUCKET: ""` (preencher após `terraform apply`),
   `Expiration` 7 dias + `NoncurrentVersionExpiration` 1 dia, `force_destroy`
   false.
 - `infra/terraform/iam.tf`: novo statement `PostgresBackupS3` no role
-  `linx-k3s-node` com `s3:PutObject`, `s3:AbortMultipartUpload`,
-  `s3:GetObject` em `${bucket}/*` e `s3:ListBucket` no bucket.
+  `linx-k3s-node` com apenas `s3:PutObject` e `s3:AbortMultipartUpload` em
+  `${bucket}/postgres/*` (escrita mínima do CronJob). Leitura de dumps
+  (`GetObject`/`ListBucket`) fica fora do role do nó: o restore roda fora do
+  cluster, com credenciais locais.
 - `infra/terraform/outputs.tf`: output `backup_bucket_name`.
 - Atualizar `infra/terraform/README.md` (tabela "O que é provisionado" +
   seção de backup).
