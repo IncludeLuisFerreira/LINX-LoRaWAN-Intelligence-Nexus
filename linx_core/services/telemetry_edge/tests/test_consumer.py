@@ -133,10 +133,97 @@ def test_binds_central_queue():
     assert queue.auto_delete is False
     assert queue.declared is True
     assert sorted(exchange.name for exchange in FakeExchange.instances) == [
+        "linx.events",
         "linx.telemetry.app-1",
         "linx.telemetry.app-2",
     ]
     assert queue.bindings == [
         ("linx.telemetry.app-1", "#"),
         ("linx.telemetry.app-2", "#"),
+        ("linx.events", "tenant.*.canonical"),
     ]
+
+
+def test_binds_canonical_exchange_without_central_exchanges():
+    telemetry_consumer = consumer.TelemetryConsumer(
+        _settings(), handler=None, amqp=FakeAmqp
+    )
+
+    queue = telemetry_consumer.declare_topology(channel=object())
+
+    assert queue.bindings == [("linx.events", "tenant.*.canonical")]
+
+
+CANONICAL_BODY = {
+    "event": "uplink",
+    "event_id": "8f14e45f-ceea-467a-9575-4b0c2a8d1f11",
+    "provider": "ttn",
+    "app_id": "app-1",
+    "dev_eui": "aabbcc",
+    "timestamp": "2026-12-12T10:00:00Z",
+    "payload_raw": "AQID",
+    "decoded": {"temperature": 21.5},
+    "radio": {"rssi": -42, "snr": 9.5},
+    "network_connection_id": "0b9d1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+}
+
+
+def test_decodes_canonical_envelope():
+    body = json.dumps(CANONICAL_BODY).encode()
+
+    app_id, item = consumer.decode_envelope("tenant.app-1.canonical", body)
+
+    assert app_id == "app-1"
+    assert item.dev_eui == "aabbcc"
+    assert item.event_type == "uplink"
+    assert item.payload == {
+        "temperature": 21.5,
+        "payload_raw": "AQID",
+        "provider": "ttn",
+        "network_connection_id": "0b9d1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    }
+    assert item.rssi == -42
+    assert item.snr == 9.5
+    assert item.envelope_id == "8f14e45f-ceea-467a-9575-4b0c2a8d1f11"
+    assert item.timestamp == datetime(2026, 12, 12, 10, tzinfo=timezone.utc)
+
+
+def test_canonical_without_decoded_and_radio():
+    body = dict(CANONICAL_BODY)
+    body.pop("decoded")
+    body.pop("radio")
+
+    _, item = consumer.decode_envelope(
+        "tenant.app-1.canonical", json.dumps(body).encode()
+    )
+
+    assert item.payload == {
+        "payload_raw": "AQID",
+        "provider": "ttn",
+        "network_connection_id": "0b9d1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
+    }
+    assert item.rssi is None
+    assert item.snr is None
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda body: body.update(app_id="app-2"),
+        lambda body: body.update(event="telemetry"),
+        lambda body: body.pop("timestamp"),
+        lambda body: body.update(decoded=["x"]),
+        lambda body: body.update(dev_eui=""),
+        lambda body: body.update(payload_raw=42),
+        lambda body: body.update(radio="strong"),
+        lambda body: body.update(radio={"rssi": "forte"}),
+    ],
+)
+def test_canonical_rejects_invalid(mutate):
+    body = dict(CANONICAL_BODY)
+    mutate(body)
+
+    with pytest.raises(ValueError):
+        consumer.decode_envelope(
+            "tenant.app-1.canonical", json.dumps(body).encode()
+        )

@@ -17,6 +17,8 @@ import logging
 import threading
 from typing import Any, Awaitable, Callable
 
+from linx_shared.messaging.events import CANONICAL_EXCHANGE
+
 from telemetry_edge import models
 from telemetry_edge.config import Settings
 
@@ -25,6 +27,23 @@ logger = logging.getLogger(__name__)
 Handler = Callable[[str, models.TelemetryItem], Awaitable[None]]
 
 _ROUTING_KEY_PARTS = 5
+
+_CANONICAL_EVENTS = frozenset({"uplink", "join", "status"})
+
+
+def parse_canonical_routing_key(routing_key: str) -> str:
+    """Extrai o ``app_id`` de ``tenant.{app_id}.canonical``.
+
+    Formato único aceito; qualquer desvio é rejeitado para que a routing key
+    nunca seja usada como origem de um ``app_id`` ambíguo.
+    """
+    parts = (routing_key or "").split(".")
+    if len(parts) != 3 or parts[0] != "tenant" or parts[2] != "canonical":
+        raise ValueError(f"routing key canônica inválida: {routing_key!r}")
+    app_id = parts[1]
+    if not app_id:
+        raise ValueError(f"routing key canônica inválida: {routing_key!r}")
+    return app_id
 
 
 def parse_routing_key(routing_key: str) -> tuple[str, str, str]:
@@ -53,7 +72,13 @@ def decode_envelope(
     O ``app_id`` vem exclusivamente da routing key. Se o corpo trouxer um
     ``app_id`` divergente, a mensagem é rejeitada (defesa contra payload que
     tenta escrever telemetria em outro tenant).
+
+    Aceita dois contratos: o legado ``application.{app}.device.{eui}.{type}``
+    e o canônico ``tenant.{app}.canonical``.
     """
+    if (routing_key or "").split(".", 1)[0] == "tenant":
+        return _decode_canonical(routing_key, body)
+
     app_id, dev_eui, event_type = parse_routing_key(routing_key)
     try:
         envelope = json.loads(body) if not isinstance(body, dict) else body
@@ -85,6 +110,87 @@ def decode_envelope(
     return app_id, item
 
 
+def _decode_canonical(
+    routing_key: str, body: bytes | str | dict[str, Any]
+) -> tuple[str, models.TelemetryItem]:
+    """Decodifica ``CanonicalUplinkEvent`` publicado em ``linx.events``.
+
+    Campos de proveniência (``payload_raw``, ``provider``,
+    ``network_connection_id``) sobrescrevem ``decoded`` para nunca dependerem
+    do payload do provedor.
+    """
+    app_id = parse_canonical_routing_key(routing_key)
+    try:
+        envelope = json.loads(body) if not isinstance(body, dict) else body
+    except (ValueError, TypeError) as exc:
+        raise ValueError(f"envelope JSON inválido: {exc}") from exc
+    if not isinstance(envelope, dict):
+        raise ValueError("envelope deve ser um objeto JSON")
+
+    body_app_id = envelope.get("app_id")
+    if str(body_app_id) != app_id:
+        raise ValueError(
+            "app_id do envelope diverge da routing key: "
+            f"{body_app_id!r} != {app_id!r}"
+        )
+
+    event = envelope.get("event")
+    if event not in _CANONICAL_EVENTS:
+        raise ValueError(f"event canônico inválido: {event!r}")
+
+    dev_eui = envelope.get("dev_eui")
+    if not isinstance(dev_eui, str) or not dev_eui:
+        raise ValueError("dev_eui canônico ausente ou inválido")
+
+    payload_raw = envelope.get("payload_raw")
+    if not isinstance(payload_raw, str):
+        raise ValueError("payload_raw canônico ausente ou inválido")
+
+    decoded = envelope.get("decoded")
+    if decoded is not None and not isinstance(decoded, dict):
+        raise ValueError("decoded canônico deve ser objeto ou nulo")
+
+    radio = envelope.get("radio")
+    rssi: int | None = None
+    snr: float | None = None
+    if radio is not None:
+        if not isinstance(radio, dict):
+            raise ValueError("radio canônico deve ser objeto ou nulo")
+        rssi = radio.get("rssi")
+        snr = radio.get("snr")
+        if rssi is not None and not isinstance(rssi, int):
+            raise ValueError("radio.rssi canônico inválido")
+        if snr is not None and not isinstance(snr, (int, float)):
+            raise ValueError("radio.snr canônico inválido")
+
+    provider = envelope.get("provider")
+    if not isinstance(provider, str) or not provider:
+        raise ValueError("provider canônico ausente ou inválido")
+
+    network_connection_id = envelope.get("network_connection_id")
+    if not isinstance(network_connection_id, str) or not (
+        network_connection_id
+    ):
+        raise ValueError("network_connection_id canônico ausente ou inválido")
+
+    payload: dict[str, Any] = dict(decoded) if decoded else {}
+    payload["payload_raw"] = payload_raw
+    payload["provider"] = provider
+    payload["network_connection_id"] = network_connection_id
+
+    event_id = envelope.get("event_id")
+    item = models.TelemetryItem(
+        dev_eui=dev_eui,
+        event_type=event,
+        payload=payload,
+        timestamp=models.parse_timestamp(envelope.get("timestamp")),
+        rssi=rssi,
+        snr=snr,
+        envelope_id=str(event_id) if event_id is not None else None,
+    )
+    return app_id, item
+
+
 def declare_topology(
     amqp: Any,
     channel: Any,
@@ -92,11 +198,15 @@ def declare_topology(
     queue_name: str,
     exchanges: list[str],
     prefetch_count: int,
+    canonical_exchange: str = CANONICAL_EXCHANGE,
+    canonical_binding_key: str = "tenant.*.canonical",
 ) -> Any:
-    """Declara a fila central durável e a liga com ``#`` aos exchanges.
+    """Declara a fila central durável e liga os exchanges conhecidos.
 
     A fila é durável e não auto-deletável: mensagens de telemetria não podem
-    ser perdidas quando o consumidor reinicia. Retorna o objeto ``Queue``.
+    ser perdidas quando o consumidor reinicia. Os exchanges legados recebem
+    binding ``#``; o exchange canônico recebe apenas ``tenant.*.canonical``.
+    Retorna o objeto ``Queue``.
     """
     queue = amqp.Queue(channel, queue_name, durable=True, auto_delete=False)
     queue.declare()
@@ -109,6 +219,14 @@ def declare_topology(
         )
         exchange.declare()
         queue.bind(exchange, routing_key="#")
+    canonical = amqp.Exchange(
+        channel,
+        canonical_exchange,
+        exchange_type="topic",
+        durable=True,
+    )
+    canonical.declare()
+    queue.bind(canonical, routing_key=canonical_binding_key)
     return queue
 
 
@@ -147,6 +265,8 @@ class TelemetryConsumer:
             queue_name=self._settings.central_queue_name,
             exchanges=self._settings.exchange_list,
             prefetch_count=self._settings.rabbit_prefetch_count,
+            canonical_exchange=self._settings.canonical_exchange,
+            canonical_binding_key=self._settings.canonical_binding_key,
         )
         return self._queue
 
