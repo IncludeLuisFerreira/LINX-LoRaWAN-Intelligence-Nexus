@@ -23,6 +23,9 @@ import { Alert } from '../../components/ui/Alert';
 import { Spinner } from '../../components/ui/Spinner';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { TelemetryLineChart } from '../../components/charts/TelemetryLineChart';
+import { GaugeChart } from '../../components/charts/GaugeChart';
+import { NumberCard } from '../../components/charts/NumberCard';
+import { resolveGaugeRange } from '../../components/charts/gaugeScale';
 
 const ALL_DEVICES = '__all__';
 const EMPTY_HISTORY: TelemetryHistory = { items: [], next_cursor: null };
@@ -32,6 +35,30 @@ const EMPTY_LIVE_ITEMS: TelemetryItem[] = [];
 // evento. Mantemos so os itens mais recentes; o historico REST ja traz o
 // passado, entao o overlay ao vivo nao precisa ser sem teto.
 const MAX_LIVE_ITEMS = 500;
+
+// Heurística de fallback para campos numéricos sem linha em telemetry_field.
+// Só é aplicada a campos não mapeados (#409).
+const HEURISTIC_FIELDS: Record<
+  string,
+  { unit: string; chart_type: 'gauge' | 'number' }
+> = {
+  temperature: { unit: '°C', chart_type: 'gauge' },
+  humidity: { unit: '%', chart_type: 'gauge' },
+  battery: { unit: '%', chart_type: 'number' },
+  pressure: { unit: 'hPa', chart_type: 'number' },
+};
+
+/** Valor numérico mais recente do campo, ou `null` se ausente. */
+function latestValue(
+  items: TelemetryItem[],
+  fieldName: string,
+): number | null {
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const value = items[index].payload?.[fieldName];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
 
 interface DeviceHistory {
   devEui: string;
@@ -55,6 +82,49 @@ async function loadHistories(
         result.status === 'fulfilled' ? result.value : EMPTY_HISTORY,
     };
   });
+}
+
+function renderFieldWidget(
+  key: string,
+  label: string,
+  unit: string | null,
+  chartType: 'line' | 'gauge' | 'number',
+  minValue: number | null,
+  maxValue: number | null,
+  items: TelemetryItem[],
+) {
+  const series = buildSeries(items, key);
+  const value = latestValue(items, key);
+
+  if (chartType === 'gauge') {
+    const { min, max } = resolveGaugeRange({
+      minValue,
+      maxValue,
+      unit,
+      values: series.map((point) => point.value),
+    });
+    return (
+      <GaugeChart
+        key={key}
+        value={value}
+        min={min}
+        max={max}
+        unit={unit}
+        label={label}
+      />
+    );
+  }
+
+  if (chartType === 'number') {
+    return <NumberCard key={key} value={value} unit={unit} label={label} />;
+  }
+
+  return (
+    <div key={key}>
+      <div className="text-sm font-medium text-slate-700">{label}</div>
+      <TelemetryLineChart series={[{ key, label, data: series }]} />
+    </div>
+  );
 }
 
 export default function Dashboard() {
@@ -188,6 +258,14 @@ export default function Dashboard() {
         ];
   const hasData = chartSeries.some((entry) => entry.data.length > 0);
 
+  const selectedDevice = devices.find(
+    (device) => device.dev_eui === activeDevEui,
+  );
+  const fields = selectedDevice?.telemetry_fields ?? [];
+  const mappedNames = new Set(fields.map((field) => field.field_name));
+  const fallbackKeys = metrics.filter((key) => !mappedNames.has(key));
+  const hasWidgetData = fields.length > 0 || metrics.length > 0;
+
   return (
     <div>
       <PageHeader
@@ -238,49 +316,116 @@ export default function Dashboard() {
                 { value: ALL_DEVICES, label: 'Todos os devices' },
               ]}
             />
-            <Select
-              label="Métrica"
-              name="metric"
-              value={activeMetric}
-              disabled={metrics.length === 0}
-              onChange={(event) => setMetric(event.target.value)}
-              options={metrics.map((key) => ({ value: key, label: key }))}
-            />
-          </div>
-
-          <Card
-            title={`Telemetria — ${activeMetric || 'sem métricas'}`}
-            action={
-              lastReadingTime ? (
-                <span className="text-xs text-muted">
-                  Última leitura: {formatDate(lastReadingTime)}
-                </span>
-              ) : undefined
-            }
-          >
-            {historyLoading && (
-              <div className="flex justify-center py-16">
-                <Spinner size="lg" />
-              </div>
-            )}
-
-            {!historyLoading && historyError && (
-              <Alert variant="error" onRetry={reloadHistory}>
-                {historyError}
-              </Alert>
-            )}
-
-            {!historyLoading && !historyError && !hasData && (
-              <EmptyState
-                title="Sem telemetria"
-                description="Nenhuma leitura disponível para o device selecionado."
+            {activeDevEui === ALL_DEVICES && (
+              <Select
+                label="Métrica"
+                name="metric"
+                value={activeMetric}
+                disabled={metrics.length === 0}
+                onChange={(event) => setMetric(event.target.value)}
+                options={metrics.map((key) => ({ value: key, label: key }))}
               />
             )}
+          </div>
 
-            {!historyLoading && !historyError && hasData && (
-              <TelemetryLineChart series={chartSeries} />
-            )}
-          </Card>
+          {activeDevEui === ALL_DEVICES ? (
+            <Card
+              title={`Telemetria — ${activeMetric || 'sem métricas'}`}
+              action={
+                lastReadingTime ? (
+                  <span className="text-xs text-muted">
+                    Última leitura: {formatDate(lastReadingTime)}
+                  </span>
+                ) : undefined
+              }
+            >
+              {historyLoading && (
+                <div className="flex justify-center py-16">
+                  <Spinner size="lg" />
+                </div>
+              )}
+
+              {!historyLoading && historyError && (
+                <Alert variant="error" onRetry={reloadHistory}>
+                  {historyError}
+                </Alert>
+              )}
+
+              {!historyLoading && !historyError && !hasData && (
+                <EmptyState
+                  title="Sem telemetria"
+                  description="Nenhuma leitura disponível para o device selecionado."
+                />
+              )}
+
+              {!historyLoading && !historyError && hasData && (
+                <TelemetryLineChart series={chartSeries} />
+              )}
+            </Card>
+          ) : (
+            <Card
+              title="Telemetria"
+              action={
+                lastReadingTime ? (
+                  <span className="text-xs text-muted">
+                    Última leitura: {formatDate(lastReadingTime)}
+                  </span>
+                ) : undefined
+              }
+            >
+              {historyLoading && (
+                <div className="flex justify-center py-16">
+                  <Spinner size="lg" />
+                </div>
+              )}
+
+              {!historyLoading && historyError && (
+                <Alert variant="error" onRetry={reloadHistory}>
+                  {historyError}
+                </Alert>
+              )}
+
+              {!historyLoading && !historyError && !hasWidgetData && (
+                <EmptyState
+                  title="Sem telemetria"
+                  description="Nenhuma leitura disponível para o device selecionado."
+                />
+              )}
+
+              {!historyLoading && !historyError && hasWidgetData && (
+                <div
+                  data-testid="dashboard-widgets"
+                  className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  {[...fields]
+                    .sort((a, b) => a.sort_order - b.sort_order)
+                    .map((field) =>
+                      renderFieldWidget(
+                        field.field_name,
+                        field.label ?? field.field_name,
+                        field.unit,
+                        field.chart_type,
+                        field.min_value,
+                        field.max_value,
+                        items,
+                      ),
+                    )}
+                  {fallbackKeys.map((key) => {
+                    const heuristic = HEURISTIC_FIELDS[key];
+                    return renderFieldWidget(
+                      key,
+                      key,
+                      heuristic?.unit ?? null,
+                      heuristic?.chart_type ?? 'line',
+                      null,
+                      null,
+                      items,
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          )}
         </div>
       )}
     </div>

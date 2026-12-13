@@ -69,15 +69,15 @@ function renderDashboard(appId: string) {
 }
 
 describe('Dashboard', () => {
-  it('renders the telemetry chart for the selected device', async () => {
+  it('renders widgets for the selected device', async () => {
     const appId = await firstAppId();
     await createDevice(appId, 'aabbccddeeff0101');
 
     renderDashboard(appId);
 
-    expect(await screen.findByTestId('telemetry-chart')).toBeInTheDocument();
+    expect(await screen.findByTestId('dashboard-widgets')).toBeInTheDocument();
     expect(screen.getByLabelText('Device')).toHaveValue('aabbccddeeff0101');
-    expect(screen.getByLabelText('Métrica')).toHaveValue('temperature');
+    expect(screen.queryByLabelText('Métrica')).not.toBeInTheDocument();
   });
 
   it('refetches history when the selected device changes', async () => {
@@ -308,6 +308,102 @@ describe('Dashboard', () => {
     const expected = `Última leitura: ${formatDate('2026-01-03T00:00:00Z')}`;
     expect(await screen.findByText(expected)).toBeInTheDocument();
   });
+
+  it('renders a gauge per mapped field for a single device', async () => {
+    const appId = await firstAppId();
+    await fetch(`${base}/devices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dev_eui: 'aabbccddeeffaaaa',
+        app_id: appId,
+        join_eui: '1122334455667788',
+        app_key: '00112233445566778899aabbccddeeff',
+        device_profile_id: 'profile-test',
+        sensor_type: 'temperature',
+        telemetry_fields: [
+          {
+            field_name: 'temperature',
+            label: 'Temperatura',
+            unit: '°C',
+            chart_type: 'gauge',
+            aggregation: 'none',
+            min_value: -20,
+            max_value: 60,
+            sort_order: 0,
+          },
+        ],
+      }),
+    });
+
+    renderDashboard(appId);
+    await screen.findByLabelText('Device');
+    await userEvent.selectOptions(
+      screen.getByLabelText('Device'),
+      'aabbccddeeffaaaa',
+    );
+
+    expect(await screen.findByText('Temperatura')).toBeInTheDocument();
+    expect(screen.getAllByTestId('gauge-chart').length).toBeGreaterThan(0);
+    expect(screen.queryByLabelText('Métrica')).not.toBeInTheDocument();
+  });
+
+  it('renders fallback widgets for unmapped numeric fields', async () => {
+    const appId = await firstAppId();
+    await createDevice(appId, 'aabbccddeeffbbbb');
+
+    renderDashboard(appId);
+    await screen.findByLabelText('Device');
+    await userEvent.selectOptions(
+      screen.getByLabelText('Device'),
+      'aabbccddeeffbbbb',
+    );
+
+    expect(await screen.findByTestId('dashboard-widgets')).toBeInTheDocument();
+    expect(screen.getByText('temperature')).toBeInTheDocument();
+  });
+
+  it('ignores nested payload objects without crashing', async () => {
+    const appId = await firstAppId();
+    await createDevice(appId, 'aabbccddeeffcccc');
+
+    server.use(
+      http.get('*/api/v1/telemetry', () =>
+        HttpResponse.json({
+          items: [
+            {
+              time: '2026-01-01T00:00:00Z',
+              dev_eui: 'aabbccddeeffcccc',
+              payload: { env: { temperature: 21 } },
+              rssi: -70,
+              snr: 7,
+              app_id: 'mock-app',
+              event_type: 'up',
+            },
+          ],
+          next_cursor: null,
+        }),
+      ),
+    );
+
+    renderDashboard(appId);
+
+    expect(await screen.findByText('Sem telemetria')).toBeInTheDocument();
+  });
+
+  it('keeps the metric dropdown in all-devices mode', async () => {
+    const appId = await firstAppId();
+    await createDevice(appId, 'aabbccddeeffdddd');
+
+    renderDashboard(appId);
+    await screen.findByLabelText('Device');
+    await userEvent.selectOptions(
+      screen.getByLabelText('Device'),
+      'Todos os devices',
+    );
+
+    expect(await screen.findByLabelText('Métrica')).toBeInTheDocument();
+  });
 });
 
 describe('Dashboard real-time (WebSocket)', () => {
@@ -359,7 +455,7 @@ describe('Dashboard real-time (WebSocket)', () => {
     );
 
     renderDashboard(appId);
-    await screen.findByTestId('telemetry-chart');
+    await screen.findByTestId('dashboard-widgets');
     const callsAfterLoad = telemetryCalls;
 
     act(() => {
@@ -501,7 +597,7 @@ describe('Dashboard polling fallback', () => {
     vi.mocked(useTelemetrySocket).mockReturnValue('offline');
 
     renderDashboard(appId);
-    await screen.findByTestId('telemetry-chart');
+    await screen.findByTestId('dashboard-widgets');
 
     expect(vi.mocked(useTelemetryPolling)).toHaveBeenCalledWith(
       'aabbccddeeff2020',
@@ -516,7 +612,7 @@ describe('Dashboard polling fallback', () => {
     vi.mocked(useTelemetrySocket).mockReturnValue('online');
 
     renderDashboard(appId);
-    await screen.findByTestId('telemetry-chart');
+    await screen.findByTestId('dashboard-widgets');
 
     const lastCall = vi.mocked(useTelemetryPolling).mock.calls.at(-1);
     expect(lastCall?.[1]).toBe(false);
@@ -564,7 +660,7 @@ describe('Dashboard polling fallback', () => {
     );
 
     renderDashboard(appId);
-    await screen.findByTestId('telemetry-chart');
+    await screen.findByTestId('dashboard-widgets');
 
     act(() => {
       getPoll()({
