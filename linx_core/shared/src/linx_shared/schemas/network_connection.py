@@ -2,14 +2,74 @@
 
 from __future__ import annotations
 
+import ipaddress
+import socket
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from linx_shared.core.uuid4 import UUID4
 
 ProviderType = Literal["chirpstack", "ttn", "everynet", "generic_ingest"]
+
+# Hosts locais/metadata nunca podem ser alvo de requisição server-side feita
+# com um ``base_url`` controlado pelo tenant (proteção contra SSRF).
+BLOCKED_HOSTNAMES = frozenset(
+    {
+        "localhost",
+        "metadata",
+        "metadata.google.internal",
+    }
+)
+
+
+def validate_provider_base_url(value: str) -> str:
+    """Valida ``base_url`` de provedor contra SSRF e transporte inseguro.
+
+    Exige HTTPS e rejeita hosts locais, IPs não globais (privados, loopback,
+    link-local como ``169.254.169.254``) e formas numéricas/hexadecimais que
+    resolvem para endereços internos.
+    """
+    cleaned = (value or "").strip()
+    if not cleaned:
+        raise ValueError("base_url must not be empty")
+
+    parsed = urlsplit(cleaned)
+    if parsed.scheme.lower() != "https":
+        raise ValueError("base_url must use https")
+    if parsed.username or parsed.password:
+        raise ValueError("base_url must not include userinfo")
+    if not parsed.hostname:
+        raise ValueError("base_url must include a host")
+
+    hostname = parsed.hostname.rstrip(".").lower()
+    if not hostname:
+        raise ValueError("base_url must include a host")
+    if "%" in hostname:
+        raise ValueError("base_url host must not include a zone id")
+    if hostname in BLOCKED_HOSTNAMES or hostname.endswith(".localhost"):
+        raise ValueError("base_url host is not allowed")
+
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        # Formas curtas/inteiras de IPv4 (ex.: ``2130706433``, ``127.1``)
+        # também são aceitas por resolvedores e não são cobertas por
+        # ``ipaddress``.
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(hostname))
+        except OSError:
+            address = None
+    if address is not None and not address.is_global:
+        raise ValueError(
+            "base_url must not target private, loopback or link-local hosts"
+        )
+
+    return cleaned
+
 
 # Partes do nome de uma chave de config cujo valor nunca deve ser devolvido.
 SENSITIVE_KEY_PARTS = (
@@ -99,6 +159,11 @@ class TtnConnectionConfig(BaseModel):
     api_key: str = Field(min_length=1)
     application_id: str = Field(min_length=1)
 
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str) -> str:
+        return validate_provider_base_url(value)
+
 
 class EverynetConnectionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -106,6 +171,11 @@ class EverynetConnectionConfig(BaseModel):
     base_url: str = Field(min_length=1)
     api_key: str = Field(min_length=1)
     application_id: str = Field(min_length=1)
+
+    @field_validator("base_url")
+    @classmethod
+    def _validate_base_url(cls, value: str) -> str:
+        return validate_provider_base_url(value)
 
 
 class GenericIngestConfig(BaseModel):

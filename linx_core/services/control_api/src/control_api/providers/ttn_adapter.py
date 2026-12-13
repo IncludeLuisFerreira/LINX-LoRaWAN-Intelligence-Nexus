@@ -9,6 +9,7 @@ import httpx2
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.models.network_connection import NetworkConnection
 from linx_shared.schemas.device import DeviceCreate
+from linx_shared.schemas.network_connection import validate_provider_base_url
 
 from control_api.providers.base import (
     NetworkProviderAdapter,
@@ -57,8 +58,14 @@ class TtnAdapter(NetworkProviderAdapter):
                 "TTN connection config requires base_url, api_key and "
                 "application_id"
             )
+        try:
+            safe_base_url = validate_provider_base_url(base_url).rstrip("/")
+        except ValueError as exc:
+            raise ProviderValidationError(
+                f"TTN connection config has an invalid base_url: {exc}"
+            ) from exc
         return {
-            "base_url": base_url,
+            "base_url": safe_base_url,
             "api_key": api_key,
             "application_id": application_id,
         }

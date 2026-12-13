@@ -100,6 +100,21 @@ def test_validate_connection_transport_error_raises():
         )
 
 
+def test_validate_connection_rejects_private_base_url():
+    adapter = TtnAdapter(client=_client(lambda request: httpx2.Response(200)))
+
+    with pytest.raises(ProviderValidationError, match="invalid base_url"):
+        adapter.validate_connection(
+            connection(
+                {
+                    "base_url": "http://169.254.169.254/latest/meta-data",
+                    "api_key": API_KEY,
+                    "application_id": APP_ID,
+                }
+            )
+        )
+
+
 def test_validate_connection_requires_config():
     adapter = TtnAdapter(client=_client(lambda request: httpx2.Response(200)))
 

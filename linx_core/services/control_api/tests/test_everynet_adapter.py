@@ -100,6 +100,23 @@ def test_validate_connection_transport_error_raises():
         )
 
 
+def test_validate_connection_rejects_private_base_url():
+    adapter = EverynetAdapter(
+        client=_client(lambda request: httpx2.Response(200))
+    )
+
+    with pytest.raises(ProviderValidationError, match="invalid base_url"):
+        adapter.validate_connection(
+            connection(
+                {
+                    "base_url": "https://192.168.0.10",
+                    "api_key": API_KEY,
+                    "application_id": APP_ID,
+                }
+            )
+        )
+
+
 def test_validate_connection_requires_config():
     adapter = EverynetAdapter(
         client=_client(lambda request: httpx2.Response(200))
