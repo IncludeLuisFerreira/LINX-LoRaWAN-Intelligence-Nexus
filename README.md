@@ -90,16 +90,45 @@ Cada compose do repositório tem um target `up-<stack>` (e `down-<stack>` /
 
 ```
 LINX/
-├── linx_core/     # Plano de controle (REST FastAPI + gRPC AgentBridge/DockerProvisioner)
-├── middleware/    # Middleware: roteamento de uplinks (routing) + agente por tenant (client_agent)
-├── client/        # Ambiente isolado do cliente (frontend + telemetry_consumer + tenant_app + TimescaleDB)
-├── infra/         # Stack ChirpStack v4 (gateway bridge, MQTT, PostgreSQL) + broker base
+├── linx_core/     # Plano de controle (REST FastAPI + gRPC) e bordas de integração
+│   ├── shared/    #   biblioteca comum (linx_shared)
+│   └── services/  #   identity_api, control_api, docker_provisioner, jobs_worker,
+│                  #   jobs_status_worker, integration_edge, telemetry_edge, notifications_api
+├── middleware/    # Roteamento de uplinks (routing) + agente por tenant (client_agent)
+├── client/        # Ambiente do cliente (frontend + telemetry_consumer + tenant_app + TimescaleDB)
+├── infra/         # ChirpStack v4, broker base, Kubernetes (kustomize) e Terraform
 ├── proto/         # Contratos gRPC compartilhados (AgentBridge + DockerProvisioner)
+├── scripts/       # Bootstrap, geração de stubs/certs, guardas de CI e backup
+├── tests/         # Testes de integração ponta-a-ponta
 ├── docs/          # Documentação (MkDocs)
 └── website/       # Site institucional (Astro)
 ```
 
 > Documentação completa: [`PRD_PLATAFORMA_IOT.md`](PRD_PLATAFORMA_IOT.md) · [`docs/`](docs/)
+
+### Documentação por serviço
+
+Cada serviço mantém o README ao lado do código (portas, variáveis, testes e
+contratos):
+
+- Plano de controle — `linx_core/services/`:
+  [`identity_api`](linx_core/services/identity_api/README.md),
+  [`control_api`](linx_core/services/control_api/README.md),
+  [`docker_provisioner`](linx_core/services/docker_provisioner/README.md),
+  [`jobs_worker`](linx_core/services/jobs_worker/README.md),
+  [`jobs_status_worker`](linx_core/services/jobs_status_worker/README.md),
+  [`notifications_api`](linx_core/services/notifications_api/README.md),
+  [`integration_edge`](linx_core/services/integration_edge/README.md) e
+  [`telemetry_edge`](linx_core/services/telemetry_edge/README.md).
+- Middleware — [`routing`](middleware/services/routing/README.md) e
+  [`client_agent`](middleware/services/client_agent/README.md).
+- Ambiente do cliente — [`telemetry_consumer`](client/services/telemetry_consumer/README.md)
+  e [`frontend`](client/frontend/README.md).
+- Infraestrutura — [`infra/README.md`](infra/README.md),
+  [`infra/kubernetes/README.md`](infra/kubernetes/README.md) e
+  [`infra/terraform/README.md`](infra/terraform/README.md).
+- Ferramentas e testes — [`scripts/README.md`](scripts/README.md) e
+  [`tests/README.md`](tests/README.md).
 
 ## Contribuição
 
