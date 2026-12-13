@@ -7,6 +7,7 @@ configNode.h
 .env
 .env.local
 .env.*.local
+.env.bak
 infra/kubernetes/linx-secrets.env
 infra/kubernetes/linx-jwt-secret.env
 infra/kubernetes/linx-app-key-secret.env
