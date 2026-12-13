@@ -58,6 +58,50 @@ CREATE INDEX IF NOT EXISTS telemetry_app_id_time_idx
     ON telemetry (app_id, time DESC);
 ```
 
+## Motor de regras (#94)
+
+A partir do motor de regras, o `telemetry_consumer` lê a tabela `rules` do
+banco do tenant a cada telemetria inserida (com cache TTL). Bancos existentes
+precisam da tabela antes de subir a versão com o motor: sem ela o serviço
+**não falha** — a avaliação é best-effort e registra `warning` —, mas nenhuma
+regra é avaliada.
+
+```sql
+CREATE TABLE IF NOT EXISTS rules (
+    id UUID PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    sensor_field TEXT NOT NULL,
+    operator TEXT NOT NULL CHECK (
+        operator IN ('==', '!=', '>=', '<=', '>', '<')
+    ),
+    threshold DOUBLE PRECISION NOT NULL,
+    action_type TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS rules_app_id_idx ON rules (app_id);
+```
+
+Verificação:
+
+```sql
+SELECT column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_name = 'rules'
+ORDER BY ordinal_position;
+
+SELECT id, app_id, sensor_field, operator, threshold
+FROM rules
+WHERE app_id = '<APP_ID>';
+```
+
+Reversão: `DROP TABLE IF EXISTS rules;` — o motor volta a não avaliar nada e a
+ingestão continua funcionando.
+
+> A tabela `rules` pertence ao banco do tenant. A tabela `rule` do plano de
+> controle (Postgres do `control_api`) é outra e **não** é lida por este
+> serviço; o envio de violações via gRPC é a #95.
+
 ## Verificação
 
 ```sql

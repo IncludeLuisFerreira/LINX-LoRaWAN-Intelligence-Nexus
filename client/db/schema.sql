@@ -21,3 +21,20 @@ CREATE INDEX IF NOT EXISTS telemetry_app_id_time_idx
 
 CREATE UNIQUE INDEX IF NOT EXISTS telemetry_dedup_idx
     ON telemetry (app_id, dev_eui, time, event_type);
+
+-- Motor de regras (#94): regras avaliadas a cada telemetria inserida.
+-- O operador é restrito na origem; o motor ainda revalida contra a whitelist
+-- antes de montar a expressão avaliada pelo asteval.
+CREATE TABLE IF NOT EXISTS rules (
+    id UUID PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    sensor_field TEXT NOT NULL,
+    operator TEXT NOT NULL CHECK (
+        operator IN ('==', '!=', '>=', '<=', '>', '<')
+    ),
+    threshold DOUBLE PRECISION NOT NULL,
+    action_type TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS rules_app_id_idx ON rules (app_id);

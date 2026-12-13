@@ -71,6 +71,10 @@ class ConsumerSettings(BaseSettings):
     db_user: str = "tenant"
     db_password: str = ""
     db_name: str = "tenantdb"
+    # Motor de regras (#94): avaliação best-effort a cada telemetria inserida.
+    rules_enabled: bool = True
+    rules_refresh_seconds: float = 30.0
+    rules_failure_backoff_seconds: float = 5.0
     http_host: str = "0.0.0.0"
     http_port: int = 8000
 
@@ -97,6 +101,24 @@ class ConsumerSettings(BaseSettings):
     @classmethod
     def _validate_db_password(cls, value: str) -> str:
         return _require_secret("DB_PASSWORD", value)
+
+    @field_validator("rules_refresh_seconds")
+    @classmethod
+    def _validate_rules_refresh_seconds(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError(
+                "RULES_REFRESH_SECONDS must be greater than zero."
+            )
+        return value
+
+    @field_validator("rules_failure_backoff_seconds")
+    @classmethod
+    def _validate_rules_failure_backoff_seconds(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError(
+                "RULES_FAILURE_BACKOFF_SECONDS must not be negative."
+            )
+        return value
 
     @property
     def rabbit_exchange(self) -> str:

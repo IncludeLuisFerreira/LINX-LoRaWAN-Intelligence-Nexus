@@ -25,15 +25,18 @@ No `client/docker-compose.yml` a porta interna `8000` é publicada em
 ```
 Mosquitto → routing → RabbitMQ (exchange "linx.telemetry.<app_id>")
           → telemetry_consumer → TimescaleDB
-                               └→ WebSocket (fan-out em memória)
+                               ├→ WebSocket (fan-out em memória)
+                               └→ motor de regras (tabela `rules`, #94)
 ```
 
 1. `RabbitConsumer` declara exchange topic, fila e binding
    `application.<APP_ID>.#`, além de DLX/DLQ do tenant.
 2. Cada entrega é parseada e validada; envelopes válidos são processados com
-   retry e timeout.
+   retry e timeout. Envelope com `app_id` diferente do `APP_ID` do pod é
+   rejeitado antes de tocar o banco (retry → DLQ do tenant).
 3. O handler grava no TimescaleDB via `INSERT ... ON CONFLICT DO NOTHING`
-   (idempotente) e, se a linha for nova, difunde o evento aos WebSockets.
+   (idempotente) e, se a linha for nova, difunde o evento aos WebSockets e
+   avalia as regras da aplicação.
 4. Sucesso → `ack`. Payload inválido ou retries esgotados → publicação na DLQ
    confirmada e então `ack`. Sem confirm da DLQ, a mensagem original fica sem
    `ack` e é reentregue.
@@ -71,7 +74,10 @@ Resposta:
   "dead_lettered": 0,
   "reconnects": 0,
   "last_processed_at": null,
-  "ws_connections": 0
+  "ws_connections": 0,
+  "rules_evaluated": 0,
+  "violations": 0,
+  "rule_errors": 0
 }
 ```
 
@@ -119,10 +125,36 @@ Schema em [`client/db/schema.sql`](../../db/schema.sql), montado no
 - hypertable `telemetry` (`time`, `dev_eui`, `payload`, `rssi`, `snr`,
   `app_id`, `event_type`);
 - índice `(app_id, time DESC)` para a leitura dominante;
-- índice único `(app_id, dev_eui, time, event_type)` que desduplica eventos.
+- índice único `(app_id, dev_eui, time, event_type)` que desduplica eventos;
+- tabela `rules` (`id`, `app_id`, `sensor_field`, `operator`, `threshold`,
+  `action_type`, `created_at`) e índice `(app_id)` para o motor de regras.
 
 `insert_event` retorna `False` para duplicata e não difunde o evento. A leitura
 sempre filtra por `app_id`, isolando tenants que compartilhem o banco.
+
+## Motor de regras (#94)
+
+A cada telemetria **inserida** (duplicatas não são reavaliadas), o serviço
+avalia as regras da tabela `rules` do banco do tenant e registra cada violação
+em log estruturado (`event="rule_violated"`).
+
+Não há `eval` nativo: a expressão avaliada é sempre `value <op> threshold`, com
+o operador validado contra a whitelist (`==`, `!=`, `>=`, `<=`, `>`, `<`) e
+`value`/`threshold` entregues como símbolos do `asteval.Interpreter`. O payload
+nunca é interpolado no código da expressão.
+
+- `sensor_field` é uma **chave direta** do payload (sem caminho aninhado).
+- Valores ausentes, `bool`, texto não numérico, `NaN` e `inf` não disparam
+  regras; strings numéricas (`"41.5"`) são convertidas.
+- A avaliação é **best-effort**: falha de leitura ou de avaliação não derruba a
+  ingestão e não envia a mensagem para a DLQ.
+- As regras são cacheadas por `RULES_REFRESH_SECONDS`; em falha de banco o
+  cache anterior continua valendo e a próxima tentativa respeita
+  `RULES_FAILURE_BACKOFF_SECONDS`.
+- Regras de outro `app_id` são descartadas (defesa em profundidade).
+- Violações aparecem hoje no `/health` (`rules_evaluated`, `violations`,
+  `rule_errors`) e no log. O envio via gRPC (`ReportViolation`) é a #95; o
+  recebimento de regras (`SyncRule`) é a #98.
 
 ## Configuração
 
@@ -137,6 +169,9 @@ sempre filtra por `app_id`, isolando tenants que compartilhem o banco.
 | `CONSUMER_RETRY_BACKOFF_SECONDS` | `1.0` | Backoff inicial de processamento. |
 | `CONSUMER_RETRY_BACKOFF_MAX_SECONDS` | `30.0` | Teto do backoff de processamento. |
 | `CONSUMER_HANDLER_TIMEOUT_SECONDS` | `30.0` | Timeout do handler por tentativa. |
+| `RULES_ENABLED` | `true` | Liga o motor de regras (#94). |
+| `RULES_REFRESH_SECONDS` | `30.0` | TTL do cache de regras; precisa ser > 0. |
+| `RULES_FAILURE_BACKOFF_SECONDS` | `5.0` | Espera antes de nova leitura após falha. |
 | `TELEMETRY_SERVICE_TOKEN` | **obrigatório** | Token do REST `/telemetry`; rejeita placeholders. |
 | `JWT_PUBLIC_KEY` | vazio | Chave pública RS256 dos tickets WS. Vazio → WS sempre `4401`. |
 | `DB_HOST` | `timescaledb` | Host do TimescaleDB. |
@@ -173,9 +208,12 @@ task lint    # black + isort + mypy + flake8
 ```
 
 Cobrem app/lifespan/health, consumer (retry, DLQ, reconexão, timeout), db
-(insert idempotente, cursor, probe), broadcaster, rotas REST/WS e redação de
-ticket. O teste `test_isolation_integration.py` (marker `integration`) exige um
-RabbitMQ real e é pulado sem as variáveis de ambiente correspondentes.
+(insert idempotente, cursor, probe), broadcaster, rotas REST/WS, redação de
+ticket, motor de regras (operadores, tipos inválidos, payload hostil,
+isolamento por `app_id`, cache/refresh) e a integração do motor no handler
+(avalia só quando insere, falha não quebra o `ack`). O teste
+`test_isolation_integration.py` (marker `integration`) exige um RabbitMQ real e
+é pulado sem as variáveis de ambiente correspondentes.
 
 ## Docker
 
@@ -198,6 +236,8 @@ O compose local (`client/docker-compose.yml`) sobe `timescaledb` +
 | `src/telemetry_consumer/config.py` | `ConsumerSettings`, validação de segredos e nomes derivados do `APP_ID`. |
 | `src/telemetry_consumer/consumer.py` | `RabbitConsumer` com retry, DLQ e thread dedicada. |
 | `src/telemetry_consumer/db.py` | Pool `asyncpg`, `insert_event`, `fetch_telemetry`, cursor, ping/probe. |
+| `src/telemetry_consumer/rules_engine.py` | Motor `asteval` (`Rule`, `RuleViolation`, `RulesEngine`) sem `eval` nativo. |
+| `src/telemetry_consumer/rules_repository.py` | Leitura da tabela `rules` por `app_id`, cache TTL e backoff. |
 | `src/telemetry_consumer/broadcaster.py` | Fan-out WebSocket em memória. |
 | `src/telemetry_consumer/routers/telemetry.py` | Rotas REST `/telemetry` e WS `/ws/telemetry/{app_id}`. |
 | `src/telemetry_consumer/log_redaction.py` | Redação do ticket `?ticket=` nos logs. |

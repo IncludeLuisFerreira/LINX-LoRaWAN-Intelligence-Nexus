@@ -4,6 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from telemetry_consumer.app import create_app
+from telemetry_consumer.config import ConsumerSettings
+from telemetry_consumer.rules_engine import Rule
 
 
 class FakePool:
@@ -234,8 +236,11 @@ def test_lifespan_starts_and_stops_consumer():
 
 
 class InsertPool:
-    def __init__(self):
+    def __init__(self, *, status="INSERT 0 1", rows=()):
         self.executed = []
+        self.status = status
+        self.rows = list(rows)
+        self.rule_queries = []
 
     def acquire(self):
         pool = self
@@ -249,12 +254,38 @@ class InsertPool:
 
             async def execute(self, query, *args):
                 pool.executed.append(args)
-                return "INSERT 0 1"
+                return pool.status
+
+            async def fetch(self, query, *args):
+                pool.rule_queries.append((query, args))
+                return pool.rows
 
         return _Ctx()
 
+    async def fetchval(self, query):
+        return 1
+
     async def close(self):
         pass
+
+
+class FixedRulesRepository:
+    def __init__(self, rules):
+        self.rules = list(rules)
+        self.calls = []
+
+    async def rules_for(self, pool, app_id):
+        self.calls.append(app_id)
+        return list(self.rules)
+
+
+class BrokenRulesRepository:
+    def __init__(self):
+        self.calls = 0
+
+    async def rules_for(self, pool, app_id):
+        self.calls += 1
+        raise RuntimeError("rules unavailable")
 
 
 class RecordingWebSocket:
@@ -337,3 +368,106 @@ async def test_lazy_pool_recovery_recreates_pool():
         assert await captured["handler"](ENVELOPE) is True
         assert app.state.db_pool is not None
     assert state["calls"] == 3
+
+
+def make_rule(**overrides):
+    data = {
+        "id": "rule-1",
+        "app_id": "app-abc123",
+        "sensor_field": "temperature",
+        "operator": ">",
+        "threshold": 40.0,
+        "action_type": "notification",
+    }
+    data.update(overrides)
+    return Rule(**data)
+
+
+def build_capturing_app(*, pool=None, rules_repository=None, settings=None):
+    captured = {}
+    database = pool if pool is not None else InsertPool()
+
+    class CapturingConsumer(FakeConsumer):
+        def __init__(self, consumer_settings, loop, handler, *a, **kw):
+            super().__init__()
+            captured["handler"] = handler
+
+    async def pool_factory(**kwargs):
+        return database
+
+    app = create_app(
+        settings,
+        pool_factory=pool_factory,
+        consumer_factory=CapturingConsumer,
+        db_probe=_fake_probe,
+        rules_repository=rules_repository,
+    )
+    return app, captured, database
+
+
+async def test_handler_rejects_envelope_from_another_app():
+    repository = FixedRulesRepository([make_rule()])
+    app, captured, pool = build_capturing_app(rules_repository=repository)
+    with TestClient(app):
+        with pytest.raises(ValueError):
+            await captured["handler"]({**ENVELOPE, "app_id": "app-other"})
+    assert pool.executed == []
+    assert repository.calls == []
+
+
+async def test_handler_evaluates_rules_only_when_inserted():
+    repository = FixedRulesRepository([make_rule()])
+    app, captured, pool = build_capturing_app(rules_repository=repository)
+    hot = {**ENVELOPE, "payload": {"temperature": 55.0}}
+    with TestClient(app) as client:
+        assert await captured["handler"](hot) is True
+        response = client.get("/health")
+    assert len(pool.executed) == 1
+    assert repository.calls == ["app-abc123"]
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["violations"] == 1
+    assert body["rules_evaluated"] == 1
+    assert body["rule_errors"] == 0
+
+
+async def test_handler_does_not_evaluate_rules_on_duplicate():
+    repository = FixedRulesRepository([make_rule()])
+    app, captured, pool = build_capturing_app(
+        pool=InsertPool(status="INSERT 0 0"),
+        rules_repository=repository,
+    )
+    with TestClient(app):
+        assert await captured["handler"](ENVELOPE) is False
+    assert len(pool.executed) == 1
+    assert repository.calls == []
+
+
+async def test_handler_survives_rules_repository_failure():
+    repository = BrokenRulesRepository()
+    app, captured, _ = build_capturing_app(rules_repository=repository)
+    with TestClient(app):
+        assert await captured["handler"](ENVELOPE) is True
+    assert repository.calls == 1
+
+
+async def test_handler_skips_rules_when_disabled():
+    repository = FixedRulesRepository([make_rule()])
+    app, captured, pool = build_capturing_app(
+        rules_repository=repository,
+        settings=ConsumerSettings(rules_enabled=False),
+    )
+    with TestClient(app):
+        assert await captured["handler"](ENVELOPE) is True
+    assert len(pool.executed) == 1
+    assert repository.calls == []
+
+
+async def test_handler_ignores_non_violating_rules():
+    repository = FixedRulesRepository([make_rule(threshold=60.0)])
+    app, captured, _ = build_capturing_app(rules_repository=repository)
+    with TestClient(app) as client:
+        assert await captured["handler"](ENVELOPE) is True
+        body = client.get("/health").json()
+    assert body["violations"] == 0
+    assert body["rules_evaluated"] == 1
