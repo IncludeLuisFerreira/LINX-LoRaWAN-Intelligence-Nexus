@@ -107,9 +107,14 @@ async def test_rules_for_refreshes_after_ttl():
 
 
 async def test_rules_for_returns_empty_when_table_is_missing():
+    clock = FakeClock()
     pool = FakePool(error=RuntimeError('relation "rules" does not exist'))
-    repository = RulesRepository(clock=FakeClock())
+    repository = RulesRepository(failure_backoff_seconds=5, clock=clock)
     assert await repository.rules_for(pool, "app-abc123") == []
+    # Dentro da janela de backoff não há nova consulta ao banco.
+    clock.advance(1)
+    assert await repository.rules_for(pool, "app-abc123") == []
+    assert pool.calls == 1
 
 
 async def test_failure_keeps_cached_rules_and_backs_off():

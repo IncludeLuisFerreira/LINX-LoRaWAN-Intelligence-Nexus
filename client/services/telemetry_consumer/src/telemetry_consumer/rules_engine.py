@@ -58,10 +58,13 @@ def coerce_number(value: Any) -> float | None:
             return None
         try:
             number = float(text)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
     elif isinstance(value, (int, float)):
-        number = float(value)
+        try:
+            number = float(value)
+        except OverflowError:
+            return None
     else:
         return None
     if not math.isfinite(number):

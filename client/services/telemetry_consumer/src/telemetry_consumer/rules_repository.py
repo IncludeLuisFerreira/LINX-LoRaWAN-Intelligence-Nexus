@@ -78,6 +78,10 @@ class RulesRepository:
     não pode custar uma ida ao banco por evento. Em caso de falha, as regras
     em cache continuam valendo e a próxima tentativa é adiada por
     ``failure_backoff_seconds``.
+
+    O backoff vale também quando ainda não há cache: a aplicação tentada é
+    rastreada separadamente das regras em cache, então uma tabela ausente ou
+    banco fora do ar na primeira leitura não provoca uma consulta por evento.
     """
 
     def __init__(
@@ -93,6 +97,7 @@ class RulesRepository:
         self._lock = asyncio.Lock()
         self._rules: tuple[Rule, ...] = ()
         self._app_id: str | None = None
+        self._attempted_app_id: str | None = None
         self._next_refresh_at = 0.0
 
     @property
@@ -107,13 +112,13 @@ class RulesRepository:
     async def rules_for(self, pool: Any, app_id: str) -> list[Rule]:
         """Devolve as regras da aplicação, respeitando o TTL do cache."""
         now = self._clock()
-        if self._app_id == app_id and now < self._next_refresh_at:
-            return list(self._rules)
+        if self._backoff_active(app_id, now):
+            return self._cached_for(app_id)
 
         async with self._lock:
             now = self._clock()
-            if self._app_id == app_id and now < self._next_refresh_at:
-                return list(self._rules)
+            if self._backoff_active(app_id, now):
+                return self._cached_for(app_id)
             try:
                 rules = await load_rules(pool, app_id)
             except Exception as exc:  # noqa: BLE001
@@ -122,12 +127,12 @@ class RulesRepository:
                     app_id,
                     exc,
                 )
+                self._attempted_app_id = app_id
                 self._next_refresh_at = now + self._failure_backoff_seconds
-                if self._app_id == app_id:
-                    return list(self._rules)
-                return []
+                return self._cached_for(app_id)
             self._rules = tuple(rules)
             self._app_id = app_id
+            self._attempted_app_id = app_id
             self._next_refresh_at = now + self._refresh_seconds
             logger.debug(
                 "%d regra(s) carregada(s) para o tenant %s",
@@ -135,3 +140,13 @@ class RulesRepository:
                 app_id,
             )
             return list(self._rules)
+
+    def _backoff_active(self, app_id: str, now: float) -> bool:
+        """Indica se a tentativa para ``app_id`` ainda está adiada."""
+        return self._attempted_app_id == app_id and now < self._next_refresh_at
+
+    def _cached_for(self, app_id: str) -> list[Rule]:
+        """Regras em cache para ``app_id`` (vazio se o cache é de outro)."""
+        if self._app_id == app_id:
+            return list(self._rules)
+        return []

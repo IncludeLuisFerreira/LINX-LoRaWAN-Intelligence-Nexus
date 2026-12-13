@@ -135,6 +135,8 @@ def test_normalize_operator_rejects_unknown_operators(operator):
         (None, None),
         (math.nan, None),
         (math.inf, None),
+        (10**400, None),
+        ("1e400", None),
         ([], None),
     ],
 )
