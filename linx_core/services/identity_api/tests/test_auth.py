@@ -809,7 +809,7 @@ def test_logout_clears_refresh_cookie():
     assert login.status_code == 200
     assert client.cookies.get("refresh_token")
 
-    response = client.post(LOGOUT_URL)
+    response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
 
     assert response.status_code == 204
     assert response.content == b""
@@ -826,7 +826,7 @@ def test_logout_revokes_refresh_token(fake_redis):
     jti = _claims(refresh_token)["jti"]
     client.cookies.set("refresh_token", refresh_token)
 
-    response = client.post(LOGOUT_URL)
+    response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
 
     assert response.status_code == 204
     assert fake_redis.get(f"refresh:revoked:{jti}") == "1"
@@ -837,7 +837,7 @@ def test_refresh_rejects_revoked_token(fake_redis):
     _create_user()
     refresh_token, _ = _login()
     client.cookies.set("refresh_token", refresh_token)
-    client.post(LOGOUT_URL)
+    client.post(LOGOUT_URL, headers=CSRF_HEADERS)
 
     _assert_refresh_unauthorized(_post_refresh(refresh_token))
 
@@ -852,7 +852,7 @@ def test_refresh_accepts_non_revoked_token(fake_redis):
 def test_logout_without_cookie_is_idempotent(fake_redis):
     client.cookies.clear()
 
-    response = client.post(LOGOUT_URL)
+    response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
 
     assert response.status_code == 204
     assert fake_redis.keys("refresh:revoked:*") == []
@@ -861,8 +861,24 @@ def test_logout_without_cookie_is_idempotent(fake_redis):
 def test_logout_with_invalid_cookie_still_clears(fake_redis):
     client.cookies.set("refresh_token", "not-a-jwt")
 
-    response = client.post(LOGOUT_URL)
+    response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
 
     assert response.status_code == 204
     assert 'refresh_token=""' in response.headers["set-cookie"]
     assert fake_redis.keys("refresh:revoked:*") == []
+
+
+def test_logout_without_csrf_header_returns_403():
+    response = client.post(LOGOUT_URL)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Missing or invalid anti-CSRF header"}
+
+
+def test_logout_with_csrf_header_returns_204():
+    _create_user()
+    _login()
+
+    response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
+
+    assert response.status_code == 204

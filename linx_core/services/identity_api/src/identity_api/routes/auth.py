@@ -312,10 +312,17 @@ def refresh(
 @router.post(
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={204: {"description": "Refresh cookie cleared"}},
+    responses={
+        204: {"description": "Refresh cookie cleared"},
+        403: {"description": "Missing or invalid anti-CSRF header"},
+    },
+    openapi_extra={"parameters": [CSRF_OPENAPI_PARAMETER]},
 )
 def logout(
     response: Response,
+    x_requested_with: Annotated[
+        str | None, Header(alias=CSRF_HEADER, include_in_schema=False)
+    ] = None,
     refresh_token: Annotated[str | None, Cookie()] = None,
     redis: Redis = Depends(get_redis),
 ) -> None:
@@ -323,8 +330,11 @@ def logout(
 
     A revogação é best-effort: a limpeza do cookie continua sendo o controle
     primário e o logout é idempotente (`204` mesmo sem cookie ou com token
-    inválido/expirado).
+    inválido/expirado). O header anti-CSRF impede que um formulário cross-site
+    force o logout.
     """
+    _require_csrf_header(x_requested_with)
+
     if refresh_token:
         try:
             _, jti = decode_refresh_token(refresh_token)
