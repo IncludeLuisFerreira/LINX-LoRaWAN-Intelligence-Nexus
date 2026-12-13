@@ -40,5 +40,14 @@ def normalize(
         return normalizer(raw, app_id, network_connection_id)
     except NormalizationError:
         raise
-    except (ValidationError, ValueError, TypeError) as exc:
+    except (
+        ValidationError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        IndexError,
+    ) as exc:
+        # Payload externo malformado (ex.: ``uplink_message`` como lista)
+        # vira 422 na rota, nunca 500.
         raise NormalizationError(str(exc)) from exc

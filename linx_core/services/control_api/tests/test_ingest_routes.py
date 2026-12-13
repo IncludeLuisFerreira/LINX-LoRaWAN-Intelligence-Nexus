@@ -124,7 +124,21 @@ def test_valid_token_returns_connection(context):
     assert connection.id == context.connection.id
 
 
+def _linked_device(context, connection, dev_eui: str = DEV_EUI) -> Device:
+    return Device(
+        dev_eui=dev_eui,
+        app_id=context.application.id,
+        device_profile_id=uuid.uuid4(),
+        join_eui="0011223344556677",
+        app_key=b"encrypted",
+        network_connection_id=connection.id,
+    )
+
+
 def test_valid_ingest_publishes_one_event(context, publisher):
+    context.db.add(_linked_device(context, context.connection))
+    context.db.commit()
+
     response = client.post(
         _url(context.connection),
         json=_ttn_payload(),
@@ -236,6 +250,64 @@ def test_cross_app_rejected(context, publisher):
         headers=_auth(context.token),
     )
     assert response.status_code == 404
+    assert publisher.events == []
+
+
+def test_unknown_device_is_rejected(context, publisher):
+    response = client.post(
+        _url(context.connection),
+        json=_ttn_payload(),
+        headers=_auth(context.token),
+    )
+
+    assert response.status_code == 404
+    assert publisher.events == []
+
+
+def test_device_from_another_connection_is_rejected(context, publisher):
+    other_token = generate_ingest_token()
+    other_connection = NetworkConnection(
+        id=uuid.uuid4(),
+        tenant_id=context.tenant.id,
+        app_id=context.application.id,
+        name="TTN secundária",
+        provider_type="ttn",
+        config_encrypted=None,
+        ingest_token_hash=hash_ingest_token(
+            other_token, settings.linx_key_pepper
+        ),
+        is_default=False,
+        status="active",
+    )
+    context.db.add(other_connection)
+    context.db.commit()
+    context.db.add(_linked_device(context, other_connection))
+    context.db.commit()
+
+    response = client.post(
+        _url(context.connection),
+        json=_ttn_payload(),
+        headers=_auth(context.token),
+    )
+
+    assert response.status_code == 404
+    assert publisher.events == []
+
+
+def test_malformed_nested_payload_returns_422(context, publisher):
+    context.db.add(_linked_device(context, context.connection))
+    context.db.commit()
+
+    response = client.post(
+        _url(context.connection),
+        json={
+            "end_device_ids": {"dev_eui": DEV_EUI},
+            "uplink_message": ["not", "an", "object"],
+        },
+        headers=_auth(context.token),
+    )
+
+    assert response.status_code == 422
     assert publisher.events == []
 
 

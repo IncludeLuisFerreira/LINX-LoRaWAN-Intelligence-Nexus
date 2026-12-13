@@ -83,9 +83,15 @@ def ingest_uplink(
             detail=str(exc),
         ) from exc
 
-    # Cross-app: um dev_eui já vinculado a outra aplicação nunca é aceito.
+    # Exige vínculo real: o device precisa existir na app da conexão e estar
+    # associado exatamente a esta conexão southbound. Um dev_eui de outra app
+    # (ou de outra conexão) nunca é aceito.
     device = db.scalar(select(Device).where(Device.dev_eui == event.dev_eui))
-    if device is not None and device.app_id != connection.app_id:
+    if (
+        device is None
+        or device.app_id != connection.app_id
+        or device.network_connection_id != connection.id
+    ):
         raise _not_found()
 
     if publisher is None:

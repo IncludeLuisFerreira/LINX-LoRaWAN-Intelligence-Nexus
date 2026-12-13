@@ -158,6 +158,32 @@ def test_missing_dev_eui_rejected(provider, raw):
         _normalize(provider, raw)
 
 
+@pytest.mark.parametrize(
+    ("provider", "raw"),
+    [
+        (
+            "chirpstack",
+            {"deviceInfo": {"devEui": DEV_EUI}, "rxInfo": "not-a-list"},
+        ),
+        (
+            "ttn",
+            {
+                "end_device_ids": {"dev_eui": DEV_EUI},
+                "uplink_message": ["not", "an", "object"],
+            },
+        ),
+        (
+            "everynet",
+            {"meta": {"device": DEV_EUI}, "params": ["not", "an", "object"]},
+        ),
+        ("generic_ingest", {"dev_eui": DEV_EUI, "decoded": "invalid"}),
+    ],
+)
+def test_malformed_payload_rejected_without_crashing(provider, raw):
+    with pytest.raises(NormalizationError):
+        _normalize(provider, raw)
+
+
 def test_unknown_provider_rejected():
     with pytest.raises(NormalizationError, match="unsupported"):
         _normalize("bogus", {"dev_eui": DEV_EUI})
