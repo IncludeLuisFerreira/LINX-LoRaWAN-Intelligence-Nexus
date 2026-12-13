@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
 import httpx2
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
@@ -221,4 +221,3 @@ def get_telemetry_history(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Telemetry backend invalid response",
         ) from exc
-

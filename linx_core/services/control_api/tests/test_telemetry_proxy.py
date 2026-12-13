@@ -34,8 +34,8 @@ class FakeConsumerClient:
     def __enter__(self) -> "FakeConsumerClient":
         return self
 
-    def __exit__(self, *exc_info: object) -> bool:
-        return False
+    def __exit__(self, *exc_info: object) -> None:
+        return None
 
     def get(self, url: str, params=None, headers=None) -> httpx2.Response:
         self.requests.append(
@@ -49,9 +49,7 @@ class FakeConsumerClient:
 @pytest.fixture(autouse=True)
 def consumer(monkeypatch) -> Generator[FakeConsumerClient, None, None]:
     fake = FakeConsumerClient()
-    monkeypatch.setattr(
-        devices_module, "_get_telemetry_client", lambda: fake
-    )
+    monkeypatch.setattr(devices_module, "_get_telemetry_client", lambda: fake)
     monkeypatch.setattr(
         devices_module.settings, "telemetry_consumer_url", CONSUMER_URL
     )
@@ -67,9 +65,7 @@ def consumer(monkeypatch) -> Generator[FakeConsumerClient, None, None]:
 def registered_device(db_session):
     """Tenant + aplicação + device persistidos na transação do teste."""
     tenant = Tenant(id=uuid4(), name="ACME")
-    application = Application(
-        id=uuid4(), tenant_id=tenant.id, name="Fábrica"
-    )
+    application = Application(id=uuid4(), tenant_id=tenant.id, name="Fábrica")
     device = Device(
         id=uuid4(),
         dev_eui=DEV_EUI,
@@ -179,18 +175,14 @@ def test_telemetry_forwards_consumer_token_and_params(
         "limit": 50,
         "before": "cur-0",
     }
-    assert request["headers"] == {
-        "X-Service-Token": TELEMETRY_SERVICE_TOKEN
-    }
+    assert request["headers"] == {"X-Service-Token": TELEMETRY_SERVICE_TOKEN}
 
 
 def test_telemetry_without_consumer_config_returns_503(
     registered_device, jwt_private_key, monkeypatch
 ):
     tenant, _, _ = registered_device
-    monkeypatch.setattr(
-        devices_module.settings, "telemetry_service_token", ""
-    )
+    monkeypatch.setattr(devices_module.settings, "telemetry_service_token", "")
 
     response = client.get(
         "/api/v1/telemetry",
@@ -199,9 +191,7 @@ def test_telemetry_without_consumer_config_returns_503(
     )
 
     assert response.status_code == 503
-    assert response.json() == {
-        "detail": "Telemetry backend not configured"
-    }
+    assert response.json() == {"detail": "Telemetry backend not configured"}
 
 
 def test_telemetry_consumer_network_error_returns_502(
@@ -217,9 +207,7 @@ def test_telemetry_consumer_network_error_returns_502(
     )
 
     assert response.status_code == 502
-    assert response.json() == {
-        "detail": "Telemetry backend unavailable"
-    }
+    assert response.json() == {"detail": "Telemetry backend unavailable"}
 
 
 def test_telemetry_consumer_error_status_returns_502(
@@ -236,6 +224,38 @@ def test_telemetry_consumer_error_status_returns_502(
 
     assert response.status_code == 502
     assert response.json() == {"detail": "Telemetry backend error"}
+
+
+def test_telemetry_consumer_422_is_mirrored(
+    registered_device, jwt_private_key, consumer
+):
+    tenant, _, _ = registered_device
+    consumer.response = httpx2.Response(422, json={"detail": "bad cursor"})
+
+    response = client.get(
+        "/api/v1/telemetry",
+        params={"dev_eui": DEV_EUI, "before": "invalid"},
+        headers=_jwt_headers(jwt_private_key, str(tenant.id)),
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {"detail": "Invalid telemetry cursor"}
+
+
+def test_telemetry_consumer_non_json_body_returns_502(
+    registered_device, jwt_private_key, consumer
+):
+    tenant, _, _ = registered_device
+    consumer.response = httpx2.Response(200, text="not-json")
+
+    response = client.get(
+        "/api/v1/telemetry",
+        params={"dev_eui": DEV_EUI},
+        headers=_jwt_headers(jwt_private_key, str(tenant.id)),
+    )
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Telemetry backend invalid response"}
 
 
 def test_telemetry_rejects_invalid_limit(registered_device, jwt_private_key):
