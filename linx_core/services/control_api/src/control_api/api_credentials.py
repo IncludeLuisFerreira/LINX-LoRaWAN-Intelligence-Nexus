@@ -196,7 +196,7 @@ class ApiCredentialService:
             if not verify_api_key(
                 key,
                 credential.key_hash,
-                settings.api_key_pepper,
+                settings.linx_key_pepper,
                 credential.hash_version,
             ):
                 raise InvalidApiKeyError("invalid API key")
@@ -256,7 +256,7 @@ class ApiCredentialService:
             name=name,
             key_prefix=key_prefix_from_key(full_key),
             key_hash=hash_api_key(
-                full_key, settings.api_key_pepper, HASH_VERSION
+                full_key, settings.linx_key_pepper, HASH_VERSION
             ),
             hash_version=HASH_VERSION,
             scopes=scopes,

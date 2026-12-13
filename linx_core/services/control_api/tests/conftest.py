@@ -43,7 +43,10 @@ os.environ.setdefault("RABBITMQ_TENANT_SECRET", "ci-rabbit-tenant-secret")
 os.environ.setdefault(
     "PROVISIONER_SERVICE_TOKEN", "test-provisioner-token-0123456789abcdef"
 )
-os.environ.setdefault("API_KEY_PEPPER", "test-api-key-pepper-0123456789abcdef")
+os.environ.setdefault("LINX_KEY_PEPPER", "test-api-key-pepper-0123456789abcdef")
+os.environ.setdefault(
+    "LINX_ENCRYPTION_KEY", "test-linx-encryption-key-0123456789abcdef"
+)
 os.environ.setdefault(
     "EDGE_SERVICE_TOKEN", "test-edge-service-token-0123456789abcdef"
 )

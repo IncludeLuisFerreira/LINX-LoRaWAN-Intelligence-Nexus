@@ -75,8 +75,8 @@ def test_create_persists_only_prefix_hash(
     row = _row(db_session, credential.id)
     assert row is not None
     assert row.key_prefix == key_prefix_from_key(full_key)
-    assert row.key_hash == hash_api_key(full_key, settings.api_key_pepper)
-    assert verify_api_key(full_key, row.key_hash, settings.api_key_pepper)
+    assert row.key_hash == hash_api_key(full_key, settings.linx_key_pepper)
+    assert verify_api_key(full_key, row.key_hash, settings.linx_key_pepper)
     assert row.hash_version == 1
     assert row.scopes == ["devices:read", "telemetry:read"]
 
