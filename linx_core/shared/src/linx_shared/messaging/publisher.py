@@ -8,6 +8,7 @@ apenas o ``CanonicalUplinkEvent`` é serializado.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
 from linx_shared.messaging.events import (
     CANONICAL_EXCHANGE,
@@ -20,10 +21,24 @@ from linx_shared.schemas.canonical_event import CanonicalUplinkEvent
 class CanonicalEventPublisher:
     """Publica ``CanonicalUplinkEvent`` em ``tenant.{app_id}.canonical``."""
 
-    def __init__(self, publisher: Publisher) -> None:
+    def __init__(
+        self,
+        publisher: Publisher,
+        *,
+        topology_declarer: Callable[[str], None] | None = None,
+    ) -> None:
         self._publisher = publisher
+        if topology_declarer is None:
+            candidate = getattr(publisher, "declare_canonical_topology", None)
+            if callable(candidate):
+                topology_declarer = candidate
+        self._topology_declarer = topology_declarer
 
     def publish(self, event: CanonicalUplinkEvent) -> None:
+        # Garante exchange/fila/binding idempotentes antes de publicar, para
+        # que um broker limpo não devolva 404/UnroutableError.
+        if self._topology_declarer is not None:
+            self._topology_declarer(str(event.app_id))
         payload = json.loads(event.model_dump_json())
         self._publisher.publish(
             CANONICAL_EXCHANGE,

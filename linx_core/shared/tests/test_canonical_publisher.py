@@ -2,14 +2,19 @@
 
 import uuid
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from linx_shared.messaging.events import (
     CANONICAL_EXCHANGE,
     canonical_queue,
     canonical_routing_key,
 )
+from linx_shared.messaging.pika_adapter import PikaPublisher
 from linx_shared.messaging.publisher import CanonicalEventPublisher
-from linx_shared.messaging.topology import canonical_topology
+from linx_shared.messaging.topology import (
+    canonical_topology,
+    declare_canonical_topology,
+)
 from linx_shared.schemas.canonical_event import (
     CanonicalUplinkEvent,
     RadioInfo,
@@ -21,7 +26,13 @@ APP_ID = "3a4b5c6d-1e2f-4a5b-8c7d-9e0f1a2b3c4d"
 class FakePublisher:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
+        self.declarations: list[str] = []
+        self.order: list[str] = []
         self.closed = False
+
+    def declare_canonical_topology(self, app_id: str) -> None:
+        self.declarations.append(app_id)
+        self.order.append("declare")
 
     def publish(
         self,
@@ -32,6 +43,7 @@ class FakePublisher:
         message_id: str | None = None,
     ) -> None:
         self.calls.append((exchange, routing_key, payload, message_id))
+        self.order.append("publish")
 
     def publish_raw(
         self,
@@ -115,6 +127,100 @@ def test_publish_body_is_canonical_only() -> None:
     }
     assert "uplink_message" not in payload
     assert "rxInfo" not in payload
+
+
+def test_publish_declares_topology_before_publishing() -> None:
+    fake = FakePublisher()
+    event = _event()
+
+    CanonicalEventPublisher(fake).publish(event)
+
+    assert fake.declarations == [APP_ID]
+    assert fake.order == ["declare", "publish"]
+
+
+def test_publish_accepts_explicit_topology_declarer() -> None:
+    fake = FakePublisher()
+    declared: list[str] = []
+
+    CanonicalEventPublisher(fake, topology_declarer=declared.append).publish(
+        _event()
+    )
+
+    assert declared == [APP_ID]
+    assert len(fake.calls) == 1
+
+
+class _FakeChannel:
+    is_open = True
+
+    def __init__(self) -> None:
+        self.exchanges: list[dict] = []
+        self.queues: list[dict] = []
+        self.bindings: list[dict] = []
+
+    def confirm_delivery(self, callback) -> None:
+        self.confirm_callback = callback
+
+    def add_on_return_callback(self, callback) -> None:
+        self.return_callback = callback
+
+    def exchange_declare(self, **kwargs) -> None:
+        self.exchanges.append(kwargs)
+
+    def queue_declare(self, **kwargs) -> None:
+        self.queues.append(kwargs)
+
+    def queue_bind(self, **kwargs) -> None:
+        self.bindings.append(kwargs)
+
+
+def test_pika_publisher_declares_canonical_topology() -> None:
+    channel = _FakeChannel()
+    publisher = PikaPublisher("amqp://guest:guest@localhost:5672/")
+    publisher._channel = channel
+    setattr(
+        publisher,
+        "_manager",
+        SimpleNamespace(
+            is_open=True,
+            connect=lambda: SimpleNamespace(channel=lambda: channel),
+            close=lambda: None,
+        ),
+    )
+
+    publisher.declare_canonical_topology(APP_ID)
+
+    assert channel.exchanges == [
+        {
+            "exchange": "linx.events",
+            "exchange_type": "topic",
+            "durable": True,
+        }
+    ]
+    assert channel.queues == [
+        {"queue": f"linx.telemetry.{APP_ID}.canonical", "durable": True}
+    ]
+    assert channel.bindings == [
+        {
+            "queue": f"linx.telemetry.{APP_ID}.canonical",
+            "exchange": "linx.events",
+            "routing_key": f"tenant.{APP_ID}.canonical",
+        }
+    ]
+
+
+def test_declare_canonical_topology_derives_names() -> None:
+    channel = _FakeChannel()
+
+    topology = declare_canonical_topology(channel, APP_ID)
+
+    assert topology.exchange == "linx.events"
+    assert topology.queue == f"linx.telemetry.{APP_ID}.canonical"
+    assert topology.binding_key == f"tenant.{APP_ID}.canonical"
+    assert len(channel.exchanges) == 1
+    assert len(channel.queues) == 1
+    assert len(channel.bindings) == 1
 
 
 def test_close_closes_underlying_publisher() -> None:
