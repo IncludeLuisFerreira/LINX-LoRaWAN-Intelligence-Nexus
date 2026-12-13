@@ -363,6 +363,22 @@ describe('Dashboard', () => {
     expect(screen.getByText('temperature')).toBeInTheDocument();
   });
 
+  it('shows the newest reading in the gauge, not the oldest', async () => {
+    const appId = await firstAppId();
+    await createDevice(appId, 'aabbccddeeffee01');
+
+    renderDashboard(appId);
+    await screen.findByLabelText('Device');
+    await userEvent.selectOptions(
+      screen.getByLabelText('Device'),
+      'aabbccddeeffee01',
+    );
+
+    // Mock de telemetria: item mais novo (index 0) tem temperature 20; o mais
+    // antigo tem outro valor. O gauge deve refletir o mais novo.
+    expect(await screen.findByText('20 °C')).toBeInTheDocument();
+  });
+
   it('ignores nested payload objects without crashing', async () => {
     const appId = await firstAppId();
     await createDevice(appId, 'aabbccddeeffcccc');

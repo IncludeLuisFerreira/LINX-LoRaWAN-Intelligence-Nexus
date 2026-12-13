@@ -48,16 +48,27 @@ const HEURISTIC_FIELDS: Record<
   pressure: { unit: 'hPa', chart_type: 'number' },
 };
 
-/** Valor numérico mais recente do campo, ou `null` se ausente. */
+/** Valor numérico mais recente do campo (por timestamp), ou `null`. */
 function latestValue(
   items: TelemetryItem[],
   fieldName: string,
 ): number | null {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const value = items[index].payload?.[fieldName];
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  let latestMs = Number.NEGATIVE_INFINITY;
+  let latest: number | null = null;
+  for (const item of items) {
+    const value = item.payload?.[fieldName];
+    const ms = Date.parse(item.time);
+    if (
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      !Number.isNaN(ms) &&
+      ms >= latestMs
+    ) {
+      latestMs = ms;
+      latest = value;
+    }
   }
-  return null;
+  return latest;
 }
 
 interface DeviceHistory {
