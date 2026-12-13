@@ -408,7 +408,12 @@ def test_create_device_commit_integrity_error_returns_409_without_delete():
             self.rolled_back = False
 
         def get(self, model, pk):
-            return application
+            if model is Application:
+                return application
+            return None
+
+        def scalar(self, *args, **kwargs):
+            return None
 
         def query(self, model):
             return _StubQuery()

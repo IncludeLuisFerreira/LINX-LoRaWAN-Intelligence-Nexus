@@ -1,4 +1,4 @@
-"""Testes do DownlinkService (#375)."""
+"""Testes do DownlinkService (#375/#376)."""
 
 import uuid
 
@@ -7,8 +7,10 @@ from fastapi import HTTPException
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
+from linx_shared.models.network_connection import NetworkConnection
 from linx_shared.models.tenant import Tenant
 
+from control_api.services import downlink_service as downlink_service_module
 from control_api.services.downlink_service import DownlinkService
 from tests.fakes import FakeChirpStackClient
 
@@ -98,6 +100,57 @@ def test_device_wrong_app_404(db_session, application, chirpstack):
 
     assert exc.value.status_code == 404
     assert chirpstack.enqueued == []
+
+
+class RecordingAdapter:
+    def __init__(self) -> None:
+        self.connection = None
+        self.calls = []
+
+    def send_downlink(self, dev_eui, data, f_port, confirmed, connection):
+        self.connection = connection
+        self.calls.append((dev_eui, data, f_port, confirmed))
+
+
+def test_downlink_uses_default_adapter(db_session, application, monkeypatch):
+    connection = NetworkConnection(
+        id=uuid.uuid4(),
+        tenant_id=application.tenant_id,
+        app_id=application.id,
+        name="TTN",
+        provider_type="ttn",
+        config_encrypted=None,
+        ingest_token_hash=uuid.uuid4().bytes * 2,
+        is_default=True,
+    )
+    db_session.add(connection)
+    db_session.commit()
+    device = _device(application.id)
+    device.network_connection_id = connection.id
+    db_session.add(device)
+    db_session.commit()
+
+    adapter = RecordingAdapter()
+
+    def factory(connection, **_kwargs):
+        adapter.connection = connection
+        return adapter
+
+    monkeypatch.setattr(downlink_service_module, "get_adapter", factory)
+
+    response = DownlinkService().enqueue(
+        db_session,
+        None,
+        application.id,
+        DEV_EUI,
+        DATA,
+        f_port=10,
+        confirmed=True,
+    )
+
+    assert response.status == "queued"
+    assert adapter.connection.provider_type == "ttn"
+    assert adapter.calls == [(DEV_EUI, DATA, 10, True)]
 
 
 def test_chirpstack_failure_502(db_session, application, chirpstack):
