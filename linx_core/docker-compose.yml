@@ -245,7 +245,13 @@ services:
       context: .
       dockerfile: services/telemetry_edge/Dockerfile
     restart: unless-stopped
-    env_file: .env
+    env_file:
+      - .env
+      # EDGE_SERVICE_TOKEN (e demais segredos da API externa) vêm do mesmo
+      # control_api.env usado pelo control_api, para o token bater com o do
+      # integration_edge. Sem ele, o telemetry_edge responde 503 no SSE/histórico.
+      - path: control_api.env
+        required: false
     environment:
       - RABBIT_URL=amqp://${RABBITMQ_ADMIN_USER:-linx}:${RABBITMQ_ADMIN_PASSWORD:?RABBITMQ_ADMIN_PASSWORD must be set}@rabbitmq:5672/
       - RABBIT_EXCHANGE_PREFIX=${RABBIT_EXCHANGE_PREFIX:-linx.telemetry}
