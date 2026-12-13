@@ -15,6 +15,7 @@ class DeviceCreate(BaseModel):
     app_key: str = Field(pattern=_HEX32)
     device_profile_id: UUID4
     nickname: str | None = Field(default=None, max_length=50)
+    sensor_type: str | None = Field(default=None, max_length=50)
 
     @field_validator("dev_eui", "join_eui", "app_key")
     @classmethod
@@ -32,6 +33,19 @@ class DeviceCreate(BaseModel):
         return value
 
 
+class TelemetryFieldResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    field_name: str
+    label: str | None
+    unit: str | None
+    chart_type: str
+    aggregation: str
+    min_value: float | None
+    max_value: float | None
+    sort_order: int
+
+
 class DeviceResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -41,6 +55,8 @@ class DeviceResponse(BaseModel):
     join_eui: str
     device_profile_id: UUID4
     nickname: str | None
+    sensor_type: str | None
+    telemetry_fields: list[TelemetryFieldResponse]
     created_at: datetime
     updated_at: datetime
 
