@@ -204,6 +204,17 @@ Sucesso: `204 No Content`. Dispositivo inexistente: `404`.
 A consulta histórica é servida pelo store central (TimescaleDB). Use-a para
 backfill, relatórios e replay; para tempo real use o stream SSE (§4).
 
+Telemetria ingerida pela API externa (providers TTN, Everynet e generic via
+`POST /api/v1/ingest/v1/{provider_type}/{connection_id}`) e pelo caminho
+ChirpStack chega ao mesmo store,
+stream e webhooks: o `telemetry-edge` assina tanto os exchanges por aplicação
+quanto o exchange canônico `linx.events` (`tenant.{app_id}.canonical`). O
+`payload` dos eventos canônicos traz o `decoded` do provider mais as chaves de
+proveniência `payload_raw`, `provider` e `network_connection_id`; `event_type`
+segue o mesmo vocabulário do caminho ChirpStack (`up`, `join`, `status`).
+Eventos repetidos nos dois caminhos são deduplicados quando `(app_id, dev_eui,
+timestamp, event_type)` coincidem.
+
 ### 3.1 Endpoints e parâmetros
 
 | Endpoint | Retorna |

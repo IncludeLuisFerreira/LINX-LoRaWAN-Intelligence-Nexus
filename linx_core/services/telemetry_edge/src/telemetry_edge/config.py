@@ -11,6 +11,7 @@ from pathlib import Path
 
 from linx_shared.core.config import Settings as SharedSettings
 from linx_shared.core.config import require_connection_string
+from linx_shared.messaging.events import CANONICAL_EXCHANGE
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import SettingsConfigDict
 
@@ -33,6 +34,11 @@ class Settings(SharedSettings):
     # Vazia = confiar nas declarações do middleware, que liga a fila central
     # a cada exchange de app no momento em que o exchange é criado.
     central_exchanges: str = ""
+    # Ingestão canônica (#376/#401): exchange único com eventos normalizados
+    # em ``tenant.{app_id}.canonical``. O binding é fixo e não depende de
+    # ``CENTRAL_EXCHANGES``.
+    canonical_exchange: str = CANONICAL_EXCHANGE
+    canonical_binding_key: str = "tenant.*.canonical"
     rabbit_prefetch_count: int = 50
     rabbit_connect_max_attempts: int = 5
     rabbit_connect_backoff_seconds: float = 1.0
