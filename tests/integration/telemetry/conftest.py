@@ -103,8 +103,8 @@ SERVICE_TOKEN = (
 )
 
 APP_ID = _ENV.get("APP_ID", "integration-app")
-AMQP_PORT = _ENV.get("RABBITMQ_AMQP_PORT", "5673")
-MGMT_PORT = _ENV.get("RABBITMQ_MGMT_PORT", "15673")
+AMQP_PORT = _ENV.get("RABBITMQ_AMQP_PORT", "5672")
+MGMT_PORT = _ENV.get("RABBITMQ_MGMT_PORT", "15672")
 AMQP_URL = os.environ.get("IT_AMQP_URL") or (
     f"amqp://{_ENV.get('RABBITMQ_ADMIN_USER', 'linx')}:"
     f"{_ENV.get('RABBITMQ_ADMIN_PASSWORD', 'changeme')}@127.0.0.1:{AMQP_PORT}/%2f"
@@ -125,6 +125,7 @@ DLQ_NAME = f"linx.telemetry.{APP_ID}.dlq"
 # dentro do proprio container mosquitto, entao -h localhost; usa a identidade
 # `chirpstack` (ACL readwrite application/#), que e quem publica no fluxo real.
 # TLS (#81): unico listener e 8883; o CA esta montado no container do broker.
+# Portas canonicas do host (mapa unico): 5672/15672/8883.
 MQTT_PUB_USER = _ENV.get("MQTT_CHIRPSTACK_USER", "chirpstack")
 MQTT_PUB_PASS = _ENV.get("MQTT_CHIRPSTACK_PASSWORD", "")
 MQTT_TLS_ARGS = [

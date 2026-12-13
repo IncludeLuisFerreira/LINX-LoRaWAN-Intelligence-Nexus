@@ -31,6 +31,12 @@ def test_openapi_lists_control_plane_routes(db_session):
     assert {"get", "post"} <= set(paths["/api/v1/tenant/{tenant_id}/members"])
     assert "delete" in paths["/api/v1/tenant/{tenant_id}/members/{user_id}"]
 
+    # Rotas externas (#375) e contrato interno do edge coexistem.
+    assert "get" in paths["/api/v1/ext/v1/apps/{app_id}"]
+    assert "get" in paths["/api/v1/ext/v1/apps/{app_id}/devices"]
+    assert "post" in paths["/api/v1/ext/v1/apps/{app_id}/devices"]
+    assert "get" in paths["/internal/v1/apps/{app_id}"]
+
 
 def test_lifespan_closes_cached_chirpstack_client(monkeypatch):
     from control_api import dependencies as deps

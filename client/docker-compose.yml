@@ -14,6 +14,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    # Porta canônica do TimescaleDB por-app (loopback). Interno: 5432.
+    ports:
+      - "127.0.0.1:5433:5432"
   telemetry_consumer:
     build:
       context: ..
@@ -33,6 +36,9 @@ services:
       # Chave pública RS256 para validar tickets type=ws emitidos pelo
       # identity_api. Sem ela o WebSocket falha fechado (4401).
       - JWT_PUBLIC_KEY=${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set}
+    # Porta canônica do telemetry_consumer (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8011:8000"
     depends_on:
       timescaledb:
         condition: service_healthy
@@ -49,6 +55,7 @@ services:
         VITE_AUTH0_AUDIENCE: ${VITE_AUTH0_AUDIENCE:-}
         VITE_AUTH0_SCOPE: ${VITE_AUTH0_SCOPE:-openid profile email}
         VITE_AUTH_FAKE: ${VITE_AUTH_FAKE:-false}
+        VITE_DEV_LOGIN: ${VITE_DEV_LOGIN:-false}
         REQUIRE_AUTH0_CONFIG: ${REQUIRE_AUTH0_CONFIG:-false}
     restart: unless-stopped
     environment:

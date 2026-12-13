@@ -65,7 +65,8 @@ class ControleSettings(Settings):
     mosquitto_admin_ca_cert: str | None = None
     mosquitto_admin_timeout_seconds: float = 5.0
     mosquitto_tenant_secret: str = Field(default="", repr=False)
-    api_key_pepper: str = Field(repr=False)
+    linx_key_pepper: str = Field(repr=False)
+    linx_encryption_key: str = Field(repr=False)
     edge_service_token: str = Field(repr=False)
     ext_redis_url: str = "redis://redis:6379/2"
     ext_cache_ttl_seconds: int = 30
@@ -109,10 +110,15 @@ class ControleSettings(Settings):
     def _validate_chirpstack_api_token(cls, value: str) -> str:
         return require_secret("CHIRPSTACK_API_TOKEN", value)
 
-    @field_validator("api_key_pepper")
+    @field_validator("linx_key_pepper")
     @classmethod
-    def _validate_api_key_pepper(cls, value: str) -> str:
-        return require_secret("API_KEY_PEPPER", value)
+    def _validate_linx_key_pepper(cls, value: str) -> str:
+        return require_secret("LINX_KEY_PEPPER", value)
+
+    @field_validator("linx_encryption_key")
+    @classmethod
+    def _validate_linx_encryption_key(cls, value: str) -> str:
+        return require_secret("LINX_ENCRYPTION_KEY", value, min_length=32)
 
     @field_validator("mosquitto_admin_ca_cert", mode="before")
     @classmethod

@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => {
         },
         // O /ws usa ticket efêmero (?ticket=) validado pelo telemetry_consumer.
         '/ws': {
-          target: env.VITE_WS_PROXY_TARGET || 'http://localhost:8000',
+          target: env.VITE_WS_PROXY_TARGET || 'http://localhost:8011',
           changeOrigin: true,
           ws: true,
         },

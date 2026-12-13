@@ -140,6 +140,23 @@ class FakeChirpStackClient:
             raise self.error
         self.created.append(device)
 
+    def create_device_for_app(
+        self,
+        dev_eui: str,
+        application_id: str,
+        device_profile_id: str,
+        join_eui: str,
+    ) -> None:
+        self.create_device(
+            api.Device(
+                dev_eui=dev_eui,
+                name=f"device-{dev_eui}",
+                application_id=application_id,
+                device_profile_id=device_profile_id,
+                join_eui=join_eui,
+            )
+        )
+
     def create_device_keys(self, dev_eui: str, app_key: str) -> None:
         if self.keys_error is not None:
             raise self.keys_error

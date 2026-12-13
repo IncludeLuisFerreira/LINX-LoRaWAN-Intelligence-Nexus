@@ -48,7 +48,7 @@ export interface CreateApiCredentialInput {
 }
 
 function credentialsPath(tenantId: string, appId: string): string {
-  return `/tenant/${tenantId}/applications/${appId}/credentials`;
+  return `/tenant/${tenantId}/applications/${appId}/api-keys`;
 }
 
 /**

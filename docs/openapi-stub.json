@@ -203,11 +203,51 @@
           "Auth"
         ],
         "summary": "Logout",
-        "description": "Apaga o cookie httpOnly de refresh; o access token \u00e9 s\u00f3 em mem\u00f3ria.",
+        "description": "Revoga o refresh token e apaga o cookie httpOnly.\n\nA revoga\u00e7\u00e3o \u00e9 best-effort: a limpeza do cookie continua sendo o controle\nprim\u00e1rio e o logout \u00e9 idempotente (`204` mesmo sem cookie ou com token\ninv\u00e1lido/expirado). O header anti-CSRF impede que um formul\u00e1rio cross-site\nforce o logout.",
         "operationId": "logout_api_v1_auth_logout_post",
+        "parameters": [
+          {
+            "name": "refresh_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Refresh Token"
+            }
+          },
+          {
+            "name": "X-Requested-With",
+            "in": "header",
+            "required": true,
+            "description": "Header anti-CSRF obrigat\u00f3rio; deve ser igual a `XMLHttpRequest`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "Refresh cookie cleared"
+          },
+          "403": {
+            "description": "Missing or invalid anti-CSRF header"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         }
       }

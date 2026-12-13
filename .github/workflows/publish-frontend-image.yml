@@ -89,6 +89,7 @@ jobs:
             VITE_AUTH0_AUDIENCE=${{ vars.VITE_AUTH0_AUDIENCE }}
             VITE_AUTH0_SCOPE=${{ vars.VITE_AUTH0_SCOPE || 'openid profile email' }}
             VITE_AUTH_FAKE=false
+            VITE_DEV_LOGIN=false
             REQUIRE_AUTH0_CONFIG=false
             AUTH0_CSP_DOMAIN=${{ vars.AUTH0_DOMAIN || '*.auth0.com' }}
           labels: |
