@@ -13,13 +13,47 @@ A conectividade LoRaWAN é provida pela rede de Gateways operada pela própria s
 
 **Subsistemas:**
 
-- `linx_core/` — Microsserviços do plano de controle: `shared/` (biblioteca comum `linx_shared`) e `services/` com `identity_api/` (REST) e `control_api/` (REST+gRPC, regras/alertas/device profiles/devices/applications/jobs); integra com ChirpStack/MQTT e orquestra o provisionamento.
+- `linx_core/` — Microsserviços do plano de controle: `shared/` (biblioteca comum `linx_shared`) e `services/` com:
+  - `identity_api/` — REST de identidade, tenants, catálogo e autenticação (Cognito/Auth0).
+  - `control_api/` — REST+gRPC de regras, alertas, devices, applications e jobs; integra com ChirpStack/MQTT.
+  - `docker_provisioner/` — gRPC que provisiona o ambiente Docker por aplicação.
+  - `jobs_worker/` — worker assíncrono de provisionamento e jobs (com eleição de líder no Kubernetes).
+  - `jobs_status_worker/` — consumidor de eventos de status dos jobs.
+  - `notifications_api/` — serviço interno de notificações (Telegram + SMTP).
+  - `integration_edge/` — borda da API externa headless, autenticada por credenciais de integração.
+  - `telemetry_edge/` — caminho central de telemetria: stream agregado, store e fan-out.
 - `middleware/` — Camada de middleware: `services/routing/` roteia uplinks MQTT do ChirpStack para a exchange RabbitMQ do tenant; `services/client_agent/` é o agente por tenant (health local, sem gRPC — `agent_bridge` deprecado na #336). A validação de credenciais do plano de controle fica no `identity_api` (`linx_core/`).
 - `client/` — Ambiente isolado do cliente: dashboard (`frontend/`), consumidor de telemetria (`services/telemetry_consumer/`) e TimescaleDB (`db/`).
 - `infra/` — Infraestrutura base: stack ChirpStack v4 dockerizada (Network Server, Gateway Bridge, MQTT, PostgreSQL), manifests Kubernetes em `kubernetes/` e cluster K3s em Terraform em `terraform/`.
-- `proto/` — Contrato gRPC compartilhado (`linx_agent.proto`) entre Linx Core e Client Agent.
+- `proto/` — Contratos gRPC compartilhados (`linx_agent.proto` e `linx_docker_provisioner.proto`).
 
 > Documentação completa do produto: [`PRD_PLATAFORMA_IOT.md`](PRD_PLATAFORMA_IOT.md)
+
+### Documentação por serviço
+
+Os READMEs ficam junto do código, em `linx_core/services/`, `middleware/services/`
+e `client/services/` (o MkDocs deste `docs/` cobre a visão de arquitetura e os
+runbooks). Índice rápido:
+
+| Serviço | README |
+| --- | --- |
+| `identity_api` | [linx_core/services/identity_api](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/identity_api/README.md) |
+| `control_api` | [linx_core/services/control_api](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/control_api/README.md) |
+| `docker_provisioner` | [linx_core/services/docker_provisioner](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/docker_provisioner/README.md) |
+| `jobs_worker` | [linx_core/services/jobs_worker](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/jobs_worker/README.md) |
+| `jobs_status_worker` | [linx_core/services/jobs_status_worker](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/jobs_status_worker/README.md) |
+| `notifications_api` | [linx_core/services/notifications_api](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/notifications_api/README.md) |
+| `integration_edge` | [linx_core/services/integration_edge](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/integration_edge/README.md) |
+| `telemetry_edge` | [linx_core/services/telemetry_edge](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/telemetry_edge/README.md) |
+| `routing` | [middleware/services/routing](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/routing/README.md) |
+| `client_agent` | [middleware/services/client_agent](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/client_agent/README.md) |
+| `telemetry_consumer` | [client/services/telemetry_consumer](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/services/telemetry_consumer/README.md) |
+
+Infra e ferramentas: [infra](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/infra/README.md),
+[Kubernetes](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/infra/kubernetes/README.md),
+[Terraform](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/infra/terraform/README.md),
+[scripts](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/scripts/README.md) e
+[testes de integração](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/tests/README.md).
 
 ---
 
@@ -29,8 +63,14 @@ A conectividade LoRaWAN é provida pela rede de Gateways operada pela própria s
 LINX/
 ├── linx_core/              # Microsserviços do plano de controle
 │   ├── services/
-│   │   ├── identity_api/   #   REST (FastAPI)      :8000
-│   │   └── control_api/    #   plano de controle :8002 (REST) + gRPC 50051
+│   │   ├── identity_api/       #   REST (FastAPI)      :8000 interno
+│   │   ├── control_api/        #   REST :8002 + gRPC 50051
+│   │   ├── docker_provisioner/ #   gRPC de provisionamento por aplicação
+│   │   ├── jobs_worker/        #   jobs assíncronos + eleição de líder
+│   │   ├── jobs_status_worker/ #   eventos de status dos jobs
+│   │   ├── notifications_api/  #   notificações (Telegram + SMTP)
+│   │   ├── integration_edge/   #   API externa headless
+│   │   └── telemetry_edge/     #   caminho central de telemetria
 │   └── shared/             #   biblioteca comum (linx_shared)
 ├── middleware/             # Middleware: agente por tenant + roteamento de uplinks
 │   └── services/
@@ -44,17 +84,14 @@ LINX/
 │   ├── docker-compose.yml         # Stack completa ChirpStack v4
 │   ├── docker-compose.base.yml    # Base dev: PostgreSQL 15 + Redis 7 + Mosquitto + RabbitMQ
 │   ├── configuration/      # chirpstack, gateway-bridge, mosquitto, postgresql
+│   ├── scripts/            # certificados MQTT/gRPC e sync de segredos
 │   ├── kubernetes/         # Manifestos K8s (kustomize) e overlays
 │   └── terraform/          # Cluster K3s na AWS Sandbox
-├── proto/                  # Contrato gRPC compartilhado (AgentBridge)
-│   └── linx_agent.proto    # service AgentBridge (proto3)
-├── scripts/                # bootstrap-network.sh, check_messaging_topology.py, gen_proto.sh
-├── tests/                  # Testes de integração ponta-a-ponta (montagem de teste)
+├── proto/                  # Contratos gRPC (AgentBridge + DockerProvisioner)
+├── scripts/                # bootstrap, geração de stubs/certs, guardas de CI, backup
+├── tests/                  # Testes de integração ponta-a-ponta
 ├── website/                # Site institucional (Astro)
-├── docs/
-│   ├── estrutura_de_pastas/
-│   ├── analise_seguranca_chirpstack/
-│   └── manuais_de_config_e_impl/
+├── docs/                   # Documentação (MkDocs)
 ├── PRD_PLATAFORMA_IOT.md
 └── README.md
 ```

@@ -1,146 +1,210 @@
-# ChirpStack Docker example
+# Infraestrutura (`infra/`)
 
-This repository contains a skeleton to setup the [ChirpStack](https://www.chirpstack.io)
-open-source LoRaWAN Network Server (v4) using [Docker Compose](https://docs.docker.com/compose/).
+Infraestrutura base do LINX: stack LoRaWAN do [ChirpStack](https://www.chirpstack.io)
+v4 em Docker Compose, broker compartilhado (RabbitMQ), configuração do Mosquitto
+com TLS e autenticação, manifestos Kubernetes (kustomize) e o cluster K3s
+provisionado em Terraform.
 
-**Note:** Please use this `docker-compose.yml` file as a starting point for testing
-but keep in mind that for production usage it might need modifications. 
+```
+infra/
+├── docker-compose.yml        # stack ChirpStack v4 (Network Server + Gateways + MQTT + Postgres/Redis)
+├── docker-compose.base.yml   # base de dev: PostgreSQL 15 + Redis + Mosquitto + RabbitMQ
+├── .env.example              # credenciais/portas de dev (copiar para .env)
+├── configuration/
+│   ├── chirpstack/           # chirpstack.toml + region_*.toml (todas as regiões)
+│   ├── chirpstack-gateway-bridge/  # bridge UDP + bridges Basics Station por região
+│   ├── mosquitto/            # mosquitto.conf, ACL, passwd (gerado) e certs (gerado)
+│   └── postgresql/initdb/    # extensões do Postgres do ChirpStack
+├── scripts/                  # certificados MQTT/gRPC e sync de segredos
+├── kubernetes/               # manifestos kustomize + overlays (ver README próprio)
+├── terraform/                # VPC, EC2/K3s, IAM, CloudWatch, ALB, Cognito (ver README próprio)
+├── backup/Dockerfile         # imagem do CronJob de backup do PostgreSQL
+└── Makefile                  # import-device-profiles
+```
 
-## Directory layout
+Documentação relacionada:
 
-* `docker-compose.yml`: the docker-compose file containing the services
-* `configuration/chirpstack`: directory containing the ChirpStack configuration files
-* `configuration/chirpstack-gateway-bridge`: directory containing the ChirpStack Gateway Bridge configuration
-* `configuration/mosquitto`: directory containing the Mosquitto (MQTT broker) configuration
-* `configuration/postgresql/initdb/`: directory containing PostgreSQL initialization scripts
+- [`kubernetes/README.md`](kubernetes/README.md) — namespace, Secrets, overlays,
+  mTLS, logs no CloudWatch e deploy dos manifests.
+- [`terraform/README.md`](terraform/README.md) — variáveis, backend S3, SSM,
+  ALB, site estático e Cognito.
+- [`docs/devops/deploy-passo-a-passo.md`](../docs/devops/deploy-passo-a-passo.md)
+  — passo a passo de infra + deploy.
 
-## Configuration
+---
 
-This setup is pre-configured for all regions. You can either connect a ChirpStack Gateway Bridge
-instance (v3.14.0+) to the MQTT broker (port 8883, TLS — issue #81) or connect a
-Semtech UDP Packet Forwarder. The plaintext listener on 1883 was removed:
-non-TLS connections are rejected (connection refused). Please note that:
+## Stacks Docker Compose
 
-* You must prefix the MQTT topic with the region.
-  Please see the region configuration files in the `configuration/chirpstack` for a list
-  of topic prefixes (e.g. eu868, us915_0, au915_0, as923_2, ...).
-* The protobuf marshaler is configured.
+O repositório separa a infraestrutura em dois composes. Ambos usam a rede
+externa `linx-network`, criada por [`scripts/bootstrap-network.sh`](../scripts/bootstrap-network.sh)
+(nome parametrizável por `LINX_NETWORK`).
 
-This setup also comes with two instances of the ChirpStack Gateway Bridge. One
-is configured to handle the Semtech UDP Packet Forwarder data (port 1700), the
-other is configured to handle the Basics Station protocol (port 3001). Both
-instances are by default configured for EU868 (using the `eu868` MQTT topic
-prefix).
+| Compose | Conteúdo | Portas publicadas |
+| --- | --- | --- |
+| `infra/docker-compose.yml` | `chirpstack` (v4), `chirpstack-gateway-bridge` (UDP), `chirpstack-gateway-bridge-basicstation`, `chirpstack-rest-api`, `postgres:14-alpine`, `redis:7-alpine`, `mosquitto:2` (TLS) e os one-shots `mosquitto-init`/`mosquitto-dynsec-init`. | `8080` (UI/API), `8090` (REST API), `1700/udp` (Semtech UDP), `3001` (Basics Station), `127.0.0.1:8883` (MQTT TLS). |
+| `infra/docker-compose.base.yml` | Base de dev: `postgres:15-alpine`, `redis:7-alpine`, `mosquitto:2` (TLS) + `mosquitto-dynsec-init`, `rabbitmq:3-management-alpine`. | `5432`, `6379`, `127.0.0.1:8883`, `127.0.0.1:5672` (AMQP) e `127.0.0.1:15672` (management). |
 
-### Reconfigure regions
+Os targets do `Makefile` da raiz encapsulam os composes:
+`make up`/`up-infra`, `make up-base`, `make up-core`, `make up-client`.
+`make up-core` e `make up-client` assumem o broker e a rede do `make up-base`.
 
-ChirpStack has at least one configuration of each region enabled. You will find
-the list of `enabled_regions` in `configuration/chirpstack/chirpstack.toml`.
-Each entry in `enabled_regions` refers to the `id` that can be found in the
-`region_XXX.toml` file. This `region_XXX.toml` also contains a `topic_prefix`
-configuration which you need to configure the ChirpStack Gateway Bridge
-UDP instance (see below).
+### Variáveis de ambiente
 
-#### ChirpStack Gateway Bridge (UDP)
+Copie [`infra/.env.example`](.env.example) para `infra/.env` (ignorado pelo
+git). O compose falha de forma explícita quando uma credencial obrigatória está
+ausente — não há fallback silencioso para placeholder em produção.
 
-Within the `docker-compose.yml` file, you must replace the `eu868` prefix in the
-`INTEGRATION__..._TOPIC_TEMPLATE` configuration with the MQTT `topic_prefix` of
-the region you would like to use (e.g. `us915_0`, `au915_0`, `in865`, ...).
+| Variável | Obrigatória | Uso |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | sim (stack ChirpStack) | Senha do PostgreSQL do ChirpStack. |
+| `MQTT_CHIRPSTACK_USER` / `MQTT_CHIRPSTACK_PASSWORD` | sim | Identidade do ChirpStack/bridges no Mosquitto (ACL `application/#` e `au915_0/#`). |
+| `MQTT_ROUTING_USER` / `MQTT_ROUTING_PASSWORD` | sim | Identidade do `routing` (somente subscribe em `application/#`). |
+| `MQTT_HEALTHCHECK_USER` / `MQTT_HEALTHCHECK_PASSWORD` | sim | Identidade do healthcheck (`$SYS/broker/uptime`). |
+| `MQTT_ADMIN_USER` / `MQTT_ADMIN_PASSWORD` | sim (dynsec) | Admin do plugin Dynamic Security, usado pelo `control_api` para clients por tenant. Senha com >= 16 caracteres. |
+| `MOSQUITTO_TENANT_SECRET` | sim | Segredo para derivar a senha MQTT de cada tenant (mesmo valor no `control_api`). |
+| `RABBITMQ_ADMIN_USER` / `RABBITMQ_ADMIN_PASSWORD` | sim (base) | Credenciais do RabbitMQ (mesmos valores em `linx_core/.env`). |
+| `RABBITMQ_AMQP_PORT`, `RABBITMQ_MGMT_PORT`, `MQTT_HOST_PORT` | não | Mapa canônico de portas do host. |
 
-#### ChirpStack Gateway Bridge (Basics Station)
+> `MQTT_ADMIN_PASSWORD` e `MOSQUITTO_TENANT_SECRET` devem ter >= 16 caracteres
+> e nunca ser placeholders conhecidos. Gere com `openssl rand -base64 24` (admin)
+> e `openssl rand -base64 32` (tenant).
 
-Within the `docker-compose.yml` file, you must update the configuration file
-that the ChirpStack Gateway Bridge instance must used. The default is
-`chirpstack-gateway-bridge-basicstation-eu868.toml`. For available
-configuration files, please see the `configuration/chirpstack-gateway-bridge`
-directory.
+---
 
-# Data persistence
+## Stack ChirpStack v4
 
-PostgreSQL and Redis data is persisted in Docker volumes, see the `docker-compose.yml`
-`volumes` definition.
+O `docker-compose.yml` é uma stack completa do ChirpStack v4 para
+desenvolvimento/homologação. Em produção, revise as credenciais, o volume e a
+exposição de portas.
 
-## Requirements
+### Regiões e gateways
 
-Before using this `docker-compose.yml` file, make sure you have [Docker](https://www.docker.com/community-edition)
-installed and `openssl` available on the host.
+A configuração habilita várias regiões (`configuration/chirpstack/chirpstack.toml`,
+`enabled_regions`) e cada `region_XXX.toml` define o `topic_prefix` usado pelo
+Gateway Bridge. O stack sobe duas instâncias do bridge:
 
-### MQTT TLS (issue #81)
+- **Semtech UDP Packet Forwarder** — porta `1700/udp`, prefixo MQTT `au915_0`;
+- **Basics Station** — porta `3001`, configuração
+  `chirpstack-gateway-bridge-basicstation-au915_0.toml`.
 
-Generate the CA and the broker server certificate **before** `docker compose up`:
+Para trocar a região, ajuste os `INTEGRATION__MQTT__*_TOPIC_TEMPLATE` do bridge
+UDP no compose e o arquivo `-c` do bridge Basics Station. O prefixo precisa
+casar com o `topic_prefix` do `region_XXX.toml` correspondente.
+
+### MQTT com TLS e autenticação
+
+O broker Mosquitto escuta **somente** em `8883` (TLS), publicado em loopback
+(`127.0.0.1:${MQTT_HOST_PORT:-8883}`). O listener plaintext `1883` foi removido:
+conexões sem TLS são recusadas. ChirpStack, os dois bridges e o `routing`
+conectam com `ssl://mosquitto:8883` e validam o servidor contra `ca.crt`.
+`allow_anonymous false` + `password_file` + ACL estão em vigor.
+
+Antes do primeiro `docker compose up`, gere a CA e o certificado do servidor:
 
 ```bash
 infra/scripts/gen-mosquitto-certs.sh
 # opcional: MQTT_TLS_HOST=<ip-ou-hostname-publico> infra/scripts/gen-mosquitto-certs.sh
 ```
 
-This writes `infra/configuration/mosquitto/certs/{ca.crt,server.crt,server.key}`
-and the CA private key in `infra/configuration/mosquitto/private/ca.key`
-(both gitignored). Only `ca.crt` is mounted into the client containers;
-`ca.key` never leaves the host and the broker gets only `ca.crt`, `server.crt`
-and `server.key` (0640, owned by uid 1883). The script is idempotent — use
-`FORCE=1` to regenerate. The broker listens only on `8883` (published on `127.0.0.1`);
-ChirpStack, both gateway bridges and the routing service connect with
-`ssl://mosquitto:8883` and validate the server against `ca.crt`.
-Username/password + ACL from issue #208 remain in force.
+O script grava `configuration/mosquitto/certs/{ca.crt,server.crt,server.key}` e
+a chave privada da CA em `configuration/mosquitto/private/ca.key` (ambos
+ignorados pelo git). Somente `ca.crt` é montado nos clientes; a `ca.key` nunca
+entra em container. É idempotente — use `FORCE=1` para regenerar.
 
-Smoke test from the host:
+Para produção (ou para não gerar o `passwd` no primeiro boot), gere os hashes e
+o estado do plugin Dynamic Security:
 
 ```bash
-# falha: nao ha listener plaintext na 1883
+MQTT_CHIRPSTACK_PASSWORD=... MQTT_ROUTING_PASSWORD=... \
+  MQTT_HEALTHCHECK_PASSWORD=... infra/scripts/gen-mosquitto-passwd.sh
+MQTT_ADMIN_PASSWORD=... infra/scripts/gen-mosquitto-dynsec.sh
+```
+
+Os serviços one-shot `mosquitto-init` e `mosquitto-dynsec-init` do compose
+fazem o equivalente em dev, de forma idempotente (só criam se o arquivo não
+existe). Nenhum hash/segredo é versionado.
+
+Smoke test a partir do host:
+
+```bash
+# falha: não há listener plaintext na 1883
 mosquitto_sub -h 127.0.0.1 -p 1883 -t '#'
+
 # funciona (use uma identidade do mosquitto.passwd)
-mosquitto_sub -h localhost -p 8883 --cafile infra/configuration/mosquitto/certs/ca.crt \
+mosquitto_sub -h localhost -p 8883 \
+  --cafile infra/configuration/mosquitto/certs/ca.crt \
   -u chirpstack -P '<senha>' -t '#'
 ```
 
-## Importing device repository
+### Persistência
 
-To import the [chirpstack-device-profiles](https://github.com/chirpstack/chirpstack-device-profiles)
-repository (optional step), run the following command:
+PostgreSQL e Redis usam volumes nomeados (`postgresqldata`, `redisdata` no
+stack ChirpStack; `*_base` no stack base). O Redis do ChirpStack usa snapshots
+(`--save 300 1 --save 60 100`); o Redis do `linx_core` é efêmero.
 
-```bash
-make import-device-profiles
-```
-
-This imports the device-profiles repository located in the local
-`chirpstack-device-profiles` directory (override with `DEVICE_PROFILES_DIR=<path>`)
-by executing the ChirpStack import command. Please note that for this step you
-need to have the `make` command installed.
-
-## Usage
-
-To start the ChirpStack simply run:
+### Importar device profiles (opcional)
 
 ```bash
-$ docker compose up
+make -C infra import-device-profiles
+# ou, com caminho alternativo:
+make -C infra import-device-profiles DEVICE_PROFILES_DIR=/caminho/chirpstack-device-profiles
 ```
 
-### Required environment
+O alvo executa o comando `import-device-profiles` do ChirpStack contra o
+diretório local (o repositório de device profiles não é vendorizado).
 
-`docker-compose.yml` no longer hardcodes the PostgreSQL password. The `postgres`
-service requires `POSTGRES_PASSWORD` to be provided, otherwise `docker compose`
-aborts with an explicit error (fail closed — the stack must not boot with a
-placeholder credential).
+### Acesso
 
-Create an `infra/.env` file (or export the variable) with a real value:
+| Serviço | URL/porta |
+| --- | --- |
+| ChirpStack UI/API | <http://localhost:8080> |
+| ChirpStack REST API | <http://localhost:8090> |
+| Gateway Bridge UDP | `localhost:1700/udp` |
+| Gateway Bridge Basics Station | `localhost:3001` |
+| MQTT TLS | `localhost:8883` |
 
-```bash
-$ echo 'POSTGRES_PASSWORD=troque-por-uma-senha-forte' > .env
-$ docker compose up
-```
+Troque a senha do admin do ChirpStack no primeiro acesso.
 
-There is no `infra/.env.example` in this directory; if you add one, keep
-`POSTGRES_PASSWORD` as an obviously-invalid placeholder so a copy still fails
-startup until the operator sets a real value.
+---
 
-After all the components have been initialized and started, you should be able
-to open http://localhost:8080/ in your browser.
+## Scripts de infraestrutura
 
-##
+| Script | Uso |
+| --- | --- |
+| `scripts/gen-mosquitto-certs.sh` | Gera CA e certificado TLS do Mosquitto (`MQTT_TLS_HOST`, `FORCE=1`). |
+| `scripts/gen-mosquitto-passwd.sh` | Gera `mosquitto.passwd` com as identidades da ACL. |
+| `scripts/gen-mosquitto-dynsec.sh` | Inicializa `configuration/mosquitto/data/dynamic-security.json` (admin do plugin). |
+| `scripts/create-grpc-tls-secret.sh` | Cria/atualiza o Secret `linx-grpc-tls` a partir de `certs/grpc/`. |
+| `scripts/sync-linx-secrets-from-ssm.sh` | Sincroniza `/linx/app-secrets` do SSM para o Secret `linx-secrets` no namespace `linx`. |
 
-The example includes the [ChirpStack REST API](https://github.com/chirpstack/chirpstack-rest-api).
-You should be able to access the UI by opening http://localhost:8090 in your browser.
+Os dois últimos exigem `kubectl` configurado e o namespace `linx` existente;
+`sync-linx-secrets-from-ssm.sh` usa o instance profile do nó no cluster AWS.
+Detalhes em [`kubernetes/README.md`](kubernetes/README.md) e
+[`terraform/README.md`](terraform/README.md).
 
-**Note:** It is recommended to use the [gRPC](https://www.chirpstack.io/docs/chirpstack/api/grpc.html)
-interface over the [REST](https://www.chirpstack.io/docs/chirpstack/api/rest.html) interface.
+---
+
+## Kubernetes e Terraform
+
+- `kubernetes/` — namespace `linx`, ConfigMap `linx-config`, Secrets
+  (`linx-secrets`, `linx-jwt-secret`, `linx-app-key-secret`,
+  `linx-control-secrets`, `chirpstack-secrets`, `chirpstack-tls`), Deployments
+  dos serviços do plano de controle, ChirpStack, Postgres/Redis/RabbitMQ,
+  Fluent Bit e overlays (`dockerhub`, `ecr`, `nodeport`, `platform`).
+  Aplique com `kubectl apply -k infra/kubernetes`.
+- `terraform/` — VPC, master + workers K3s em EC2, IAM de menor privilégio,
+  token no SSM, CloudWatch/SNS, ALB opt-in, bucket de backup, site estático no
+  CloudFront e Cognito. Estado remoto em S3 com `use_lockfile`.
+
+---
+
+## Limitações
+
+- O compose do ChirpStack é um ponto de partida de desenvolvimento; produção
+  exige revisão de credenciais, recursos, backup e exposição de rede.
+- As portas do broker (RabbitMQ/Mosquitto) são publicadas em loopback; o acesso
+  externo deve passar por proxy/ALB, não por exposição direta.
+- O RabbitMQ é único e compartilhado (ver
+  [`docs/devops/messaging-runbook.md`](../docs/devops/messaging-runbook.md)).
+- O Postgres do laboratório no Kubernetes é efêmero; produção usa banco
+  gerenciado.

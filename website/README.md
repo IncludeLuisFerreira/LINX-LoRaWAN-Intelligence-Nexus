@@ -31,9 +31,17 @@ npx astro dev status
 npx astro dev logs
 npx astro dev stop
 
-npm run build    # build de produção em ./dist
+npm run build    # build de produção em ./dist (output: static)
 npm run preview  # pré-visualiza o build
+
+npm run test     # vitest em modo watch
+npm run test:run # vitest uma vez (CI)
 ```
+
+O `astro.config.mjs` define `output: 'static'` e `security.checkOrigin`. Em
+desenvolvimento, o Vite encaminha `/api/*` para `http://localhost:8000`
+(`identity_api`); o build não consome variáveis de autenticação — o
+login/callback Cognito é server-side (veja [Autenticação](#autenticação-cognito)).
 
 ---
 
