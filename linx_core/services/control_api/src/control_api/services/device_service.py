@@ -33,6 +33,35 @@ from control_api.services.network_connection_service import (
 logger = logging.getLogger(__name__)
 
 
+def expand_telemetry_fields(sensor_type: str | None) -> list[TelemetryField]:
+    """Expande o preset ``sensor_type`` em linhas ``TelemetryField``.
+
+    Levanta 400 para um ``sensor_type`` desconhecido, para que o chamador
+    falhe antes de provisionar no provedor. ``None``/vazio → sem linhas.
+    """
+    if not sensor_type:
+        return []
+    template = resolve_sensor_type(sensor_type)
+    if template is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unknown sensor_type",
+        )
+    return [
+        TelemetryField(
+            field_name=field.field_name,
+            label=field.label,
+            unit=field.unit,
+            chart_type=field.chart_type,
+            aggregation=field.aggregation,
+            min_value=field.min,
+            max_value=field.max,
+            sort_order=field.sort_order,
+        )
+        for field in template.fields
+    ]
+
+
 class DeviceService:
     """Operações de device sem dependência de FastAPI de autenticação."""
 
@@ -78,27 +107,7 @@ class DeviceService:
         # Expande o preset em linhas de telemetry_field ANTES de provisionar no
         # provedor: um sensor_type inválido falha rápido, sem efeito colateral
         # no ChirpStack nem linhas parciais (#409).
-        fields: list[TelemetryField] = []
-        if payload.sensor_type:
-            template = resolve_sensor_type(payload.sensor_type)
-            if template is None:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Unknown sensor_type",
-                )
-            fields = [
-                TelemetryField(
-                    field_name=field.field_name,
-                    label=field.label,
-                    unit=field.unit,
-                    chart_type=field.chart_type,
-                    aggregation=field.aggregation,
-                    min_value=field.min,
-                    max_value=field.max,
-                    sort_order=field.sort_order,
-                )
-                for field in template.fields
-            ]
+        fields = expand_telemetry_fields(payload.sensor_type)
 
         try:
             adapter.provision_device(payload, payload.app_key, connection)

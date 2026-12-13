@@ -35,7 +35,7 @@ from pydantic import (
 )
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
@@ -43,6 +43,7 @@ from control_api.dependencies import get_chirpstack_client
 from control_api.models import Alert, Rule
 from control_api.require_scope import require_edge_token, require_scope
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
+from control_api.services.device_service import expand_telemetry_fields
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,7 @@ def list_app_devices(
     _ensure_app(credential, app_id)
     return db.scalars(
         select(Device)
+        .options(selectinload(Device.telemetry_fields))
         .filter(Device.app_id == app_id)
         .order_by(Device.created_at, Device.id)
         .offset(skip)
@@ -203,6 +205,10 @@ def create_app_device(
             detail="Device already exists!",
         )
 
+    # Expande o preset ANTES de tocar o ChirpStack (#409): sensor_type inválido
+    # falha com 400 sem efeito colateral.
+    fields = expand_telemetry_fields(device_payload.sensor_type)
+
     encrypted_app_key = encrypt_app_key(
         device_payload.app_key, settings.app_key_encryption_key_bytes
     )
@@ -236,6 +242,8 @@ def create_app_device(
         app_key=encrypted_app_key,
         device_profile_id=device_payload.device_profile_id,
         nickname=device_payload.nickname,
+        sensor_type=device_payload.sensor_type,
+        telemetry_fields=fields,
     )
     db.add(new_device)
     try:
