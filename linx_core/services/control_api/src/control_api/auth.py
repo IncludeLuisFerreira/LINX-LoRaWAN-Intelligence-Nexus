@@ -1,4 +1,5 @@
 import secrets
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, Header, HTTPException, status
@@ -8,8 +9,15 @@ from fastapi.security import (
 )
 from linx_shared.auth import InvalidAccessToken, decode_access_token
 from linx_shared.core.config import require_secret
+from linx_shared.db.base import get_db
+from linx_shared.models.api_credential import ApiCredential
+from linx_shared.security.secrets import parse_api_key_prefix, verify_api_key
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from control_api.config import settings
+from control_api.rate_limit import rate_limit
+from control_api.services.api_credential_service import ApiCredentialService
 
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
 SERVICE_TOKEN_HEADER = "X-Service-Token"
@@ -114,3 +122,91 @@ def require_admin(
             detail="Admin privileges required",
         )
     return principal
+
+
+def _is_expired(value: datetime) -> bool:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value <= datetime.now(timezone.utc)
+
+
+def _extract_api_key(authorization: str | None) -> str:
+    """Extrai apenas ``Bearer linx_live_...``; qualquer outro esquema é 401."""
+    if not authorization:
+        raise _unauthorized()
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise _unauthorized()
+    token = token.strip()
+    if not token.startswith("linx_live_"):
+        raise _unauthorized()
+    return token
+
+
+def get_external_app_credential(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> ApiCredential:
+    """Autentica a API externa somente por chave ``linx_live_...``.
+
+    JWT de usuário e ``X-Service-Token``/``X-Edge-Service-Token`` nunca são
+    aceitos. Lookup por prefixo + ``hmac.compare_digest``; revogada/expirada
+    responde ``401`` e o rate limit por ``credential_id`` é aplicado aqui.
+    """
+    key = _extract_api_key(authorization)
+    credential = db.scalar(
+        select(ApiCredential).where(
+            ApiCredential.key_prefix == parse_api_key_prefix(key)
+        )
+    )
+    if credential is None:
+        raise _unauthorized()
+    if not verify_api_key(
+        key,
+        credential.key_hash,
+        settings.linx_key_pepper,
+        credential.hash_version,
+    ):
+        raise _unauthorized()
+    if credential.revoked_at is not None:
+        raise _unauthorized()
+    if credential.expires_at is not None and _is_expired(
+        credential.expires_at
+    ):
+        raise _unauthorized()
+
+    rate_limit(str(credential.id))
+    try:
+        ApiCredentialService().touch_last_used(credential.id, session=db)
+    except Exception:  # noqa: BLE001 - atualização best-effort
+        pass
+
+    return credential
+
+
+def require_external_scope(scope: str):
+    """Dependency factory: exige ``scope`` na credencial da API externa."""
+
+    def dependency(
+        credential: ApiCredential = Depends(get_external_app_credential),
+    ) -> ApiCredential:
+        if scope not in (credential.scopes or []):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required scope: {scope}",
+            )
+        return credential
+
+    return dependency
+
+
+def get_ingest_connection(
+    connection_id: str,
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Contrato de ingestão southbound — implementação fica para a #376."""
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail="not implemented (issue #376)",
+    )

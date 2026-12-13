@@ -15,9 +15,9 @@ from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 from sqlalchemy.orm import Session
 
-from control_api.api_credentials import ApiCredentialService
 from control_api.config import settings
 from control_api.main import app
+from control_api.services.api_credential_service import ApiCredentialService
 from tests.fakes import FakeChirpStackClient
 
 PROFILE_ID = "11111111-1111-4111-8111-111111111111"

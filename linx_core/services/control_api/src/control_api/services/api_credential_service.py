@@ -12,17 +12,17 @@ import uuid
 from datetime import datetime, timezone
 from typing import List
 
-from linx_shared.api_keys import (
+from linx_shared.db.base import SessionLocal
+from linx_shared.models.api_credential import ApiCredential
+from linx_shared.security.secrets import (
     HASH_VERSION,
     KEY_PREFIX,
     generate_api_key,
     hash_api_key,
-    key_prefix_from_key,
+    parse_api_key_prefix,
     validate_scopes,
     verify_api_key,
 )
-from linx_shared.db.base import SessionLocal
-from linx_shared.models.api_credential import ApiCredential
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -188,7 +188,7 @@ class ApiCredentialService:
         try:
             credential = session.scalar(
                 select(ApiCredential).where(
-                    ApiCredential.key_prefix == key_prefix_from_key(key)
+                    ApiCredential.key_prefix == parse_api_key_prefix(key)
                 )
             )
             if credential is None:
@@ -196,7 +196,7 @@ class ApiCredentialService:
             if not verify_api_key(
                 key,
                 credential.key_hash,
-                settings.api_key_pepper,
+                settings.linx_key_pepper,
                 credential.hash_version,
             ):
                 raise InvalidApiKeyError("invalid API key")
@@ -254,9 +254,9 @@ class ApiCredentialService:
         credential = ApiCredential(
             application_id=application_id,
             name=name,
-            key_prefix=key_prefix_from_key(full_key),
+            key_prefix=parse_api_key_prefix(full_key),
             key_hash=hash_api_key(
-                full_key, settings.api_key_pepper, HASH_VERSION
+                full_key, settings.linx_key_pepper, HASH_VERSION
             ),
             hash_version=HASH_VERSION,
             scopes=scopes,
@@ -271,7 +271,7 @@ class ApiCredentialService:
     def _generate_unique_key(session: Session) -> str:
         for _ in range(MAX_KEY_PREFIX_ATTEMPTS):
             candidate = generate_api_key()
-            prefix = key_prefix_from_key(candidate)
+            prefix = parse_api_key_prefix(candidate)
             exists = session.scalar(
                 select(ApiCredential.id)
                 .where(ApiCredential.key_prefix == prefix)

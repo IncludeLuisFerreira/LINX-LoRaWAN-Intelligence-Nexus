@@ -355,7 +355,7 @@ describe('ApplicationDetailPage', () => {
     const { tenantId, appId } = await firstTenantAndApp();
     server.use(
       http.get(
-        '*/api/v1/tenant/:tenantId/applications/:appId/credentials',
+        '*/api/v1/tenant/:tenantId/applications/:appId/api-keys',
         () => HttpResponse.json([]),
       ),
       http.get(

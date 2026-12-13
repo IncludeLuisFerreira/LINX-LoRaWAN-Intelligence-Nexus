@@ -70,18 +70,30 @@ def test_service_token_startup_accepts_valid(monkeypatch):
     ensure_service_token_configured()
 
 
-def test_api_key_pepper_required():
+def test_linx_key_pepper_required():
     from pydantic import ValidationError
 
-    with pytest.raises(ValidationError, match="API_KEY_PEPPER"):
-        ControleSettings(api_key_pepper="")
+    with pytest.raises(ValidationError, match="LINX_KEY_PEPPER"):
+        ControleSettings(linx_key_pepper="")
 
 
-def test_api_key_pepper_rejects_placeholder():
+def test_linx_key_pepper_rejects_placeholder():
     from pydantic import ValidationError
 
-    with pytest.raises(ValidationError, match="API_KEY_PEPPER"):
-        ControleSettings(api_key_pepper="change-me-in-production")
+    with pytest.raises(ValidationError, match="LINX_KEY_PEPPER"):
+        ControleSettings(linx_key_pepper="change-me-in-production")
+
+
+def test_linx_encryption_key_required():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="LINX_ENCRYPTION_KEY"):
+        ControleSettings(linx_encryption_key="")
+
+
+def test_edge_service_token_retained():
+    assert "edge_service_token" in ControleSettings.model_fields
+    assert settings.edge_service_token
 
 
 def test_edge_service_token_required():

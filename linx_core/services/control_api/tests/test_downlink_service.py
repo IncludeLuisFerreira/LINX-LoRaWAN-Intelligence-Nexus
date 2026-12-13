@@ -1,0 +1,122 @@
+"""Testes do DownlinkService (#375)."""
+
+import uuid
+
+import pytest
+from fastapi import HTTPException
+from linx_shared.core.exceptions import ExternalServiceError
+from linx_shared.models.application import Application
+from linx_shared.models.device import Device
+from linx_shared.models.tenant import Tenant
+
+from control_api.services.downlink_service import DownlinkService
+from tests.fakes import FakeChirpStackClient
+
+DEV_EUI = "1122334455667788"
+PROFILE_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
+DATA = b"\x01\x02\x03\x04"
+
+
+@pytest.fixture
+def application(db_session):
+    tenant = Tenant(id=uuid.uuid4(), name="ACME")
+    application = Application(
+        id=uuid.uuid4(), tenant_id=tenant.id, name="Fábrica"
+    )
+    db_session.add_all([tenant, application])
+    db_session.commit()
+    return application
+
+
+@pytest.fixture
+def chirpstack():
+    return FakeChirpStackClient()
+
+
+def _device(app_id, dev_eui: str = DEV_EUI) -> Device:
+    return Device(
+        dev_eui=dev_eui,
+        app_id=app_id,
+        device_profile_id=PROFILE_ID,
+        join_eui="0011223344556677",
+        app_key=b"encrypted",
+    )
+
+
+def test_enqueue_calls_chirpstack(db_session, application, chirpstack):
+    db_session.add(_device(application.id))
+    db_session.commit()
+
+    response = DownlinkService().enqueue(
+        db_session,
+        chirpstack,
+        application.id,
+        DEV_EUI,
+        DATA,
+        f_port=10,
+        confirmed=False,
+    )
+
+    assert response.status == "queued"
+    assert chirpstack.enqueued == [(DEV_EUI, DATA, 10, False)]
+
+
+def test_device_not_found_404(db_session, application, chirpstack):
+    with pytest.raises(HTTPException) as exc:
+        DownlinkService().enqueue(
+            db_session,
+            chirpstack,
+            application.id,
+            DEV_EUI,
+            DATA,
+            f_port=1,
+            confirmed=False,
+        )
+
+    assert exc.value.status_code == 404
+    assert exc.value.detail == "Device not found!"
+
+
+def test_device_wrong_app_404(db_session, application, chirpstack):
+    other = Application(
+        id=uuid.uuid4(), tenant_id=application.tenant_id, name="Outra"
+    )
+    db_session.add(other)
+    db_session.add(_device(other.id))
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        DownlinkService().enqueue(
+            db_session,
+            chirpstack,
+            application.id,
+            DEV_EUI,
+            DATA,
+            f_port=1,
+            confirmed=False,
+        )
+
+    assert exc.value.status_code == 404
+    assert chirpstack.enqueued == []
+
+
+def test_chirpstack_failure_502(db_session, application, chirpstack):
+    db_session.add(_device(application.id))
+    db_session.commit()
+    chirpstack.enqueue_error = ExternalServiceError(
+        "chirpstack", "enqueue", "boom"
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        DownlinkService().enqueue(
+            db_session,
+            chirpstack,
+            application.id,
+            DEV_EUI,
+            DATA,
+            f_port=1,
+            confirmed=False,
+        )
+
+    assert exc.value.status_code == 502
+    assert "boom" in exc.value.detail
