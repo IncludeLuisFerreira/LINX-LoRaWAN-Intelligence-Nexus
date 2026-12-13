@@ -49,7 +49,7 @@ CANONICAL_BODY = {
     "event": "uplink",
     "event_id": "8f14e45f-ceea-467a-9575-4b0c2a8d1f11",
     "provider": "ttn",
-    "app_id": "app-1",
+    "app_id": "0b9d1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b",
     "dev_eui": "aabbcc",
     "timestamp": "2026-12-12T10:00:00Z",
     "payload_raw": "AQID",
@@ -62,11 +62,11 @@ CANONICAL_BODY = {
 def test_decodes_canonical_envelope():
     body = json.dumps(CANONICAL_BODY).encode()
     app_id, item = consumer.decode_envelope(
-        "tenant.app-1.canonical", body
+        f"tenant.{CANONICAL_APP_ID}.canonical", body
     )
     assert app_id == "app-1"
     assert item.dev_eui == "aabbcc"
-    assert item.event_type == "uplink"
+    assert item.event_type == "up"
     assert item.payload == {
         "temperature": 21.5,
         "payload_raw": "AQID",
@@ -83,7 +83,7 @@ def test_canonical_without_decoded_and_radio():
     body.pop("decoded")
     body.pop("radio")
     _, item = consumer.decode_envelope(
-        "tenant.app-1.canonical", json.dumps(body).encode()
+        f"tenant.{CANONICAL_APP_ID}.canonical", json.dumps(body).encode()
     )
     assert item.payload == {
         "payload_raw": "AQID",
@@ -108,7 +108,7 @@ def test_canonical_rejects_invalid(mutate):
     mutate(body)
     with pytest.raises(ValueError):
         consumer.decode_envelope(
-            "tenant.app-1.canonical", json.dumps(body).encode()
+            f"tenant.{CANONICAL_APP_ID}.canonical", json.dumps(body).encode()
         )
 ```
 
@@ -160,7 +160,7 @@ Em `consumer.py`:
 ```python
 from linx_shared.messaging.events import CANONICAL_EXCHANGE
 
-_CANONICAL_EVENTS = frozenset({"uplink", "join", "status"})
+_CANONICAL_EVENT_TYPES = {"uplink": "up", "join": "join", "status": "status"}
 
 
 def parse_canonical_routing_key(routing_key: str) -> str:

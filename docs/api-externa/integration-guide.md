@@ -211,8 +211,9 @@ stream e webhooks: o `telemetry-edge` assina tanto os exchanges por aplicação
 quanto o exchange canônico `linx.events` (`tenant.{app_id}.canonical`). O
 `payload` dos eventos canônicos traz o `decoded` do provider mais as chaves de
 proveniência `payload_raw`, `provider` e `network_connection_id`; `event_type`
-recebe `uplink`, `join` ou `status`. Eventos repetidos nos dois caminhos são
-deduplicados por `(app_id, dev_eui, timestamp, event_type)`.
+segue o mesmo vocabulário do caminho ChirpStack (`up`, `join`, `status`).
+Eventos repetidos nos dois caminhos são deduplicados quando `(app_id, dev_eui,
+timestamp, event_type)` coincidem.
 
 ### 3.1 Endpoints e parâmetros
 

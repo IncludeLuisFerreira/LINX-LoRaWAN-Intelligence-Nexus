@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import threading
+import uuid
 from typing import Any, Awaitable, Callable
 
 from linx_shared.messaging.events import CANONICAL_EXCHANGE
@@ -28,14 +29,18 @@ Handler = Callable[[str, models.TelemetryItem], Awaitable[None]]
 
 _ROUTING_KEY_PARTS = 5
 
-_CANONICAL_EVENTS = frozenset({"uplink", "join", "status"})
+# Vocabulário externo → o mesmo ``event_type`` do caminho legado (ChirpStack
+# publica ``up``). Sem isso, webhooks/SSE com filtro ``up`` e a dedup por
+# ``(app_id, dev_eui, time, event_type)`` divergem entre os dois caminhos.
+_CANONICAL_EVENT_TYPES = {"uplink": "up", "join": "join", "status": "status"}
 
 
 def parse_canonical_routing_key(routing_key: str) -> str:
     """Extrai o ``app_id`` de ``tenant.{app_id}.canonical``.
 
     Formato único aceito; qualquer desvio é rejeitado para que a routing key
-    nunca seja usada como origem de um ``app_id`` ambíguo.
+    nunca seja usada como origem de um ``app_id`` ambíguo. O ``app_id``
+    precisa ser UUID (contrato do ``CanonicalUplinkEvent``).
     """
     parts = (routing_key or "").split(".")
     if len(parts) != 3 or parts[0] != "tenant" or parts[2] != "canonical":
@@ -43,6 +48,10 @@ def parse_canonical_routing_key(routing_key: str) -> str:
     app_id = parts[1]
     if not app_id:
         raise ValueError(f"routing key canônica inválida: {routing_key!r}")
+    try:
+        uuid.UUID(app_id)
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ValueError(f"app_id canônico não é UUID: {app_id!r}") from exc
     return app_id
 
 
@@ -135,8 +144,9 @@ def _decode_canonical(
         )
 
     event = envelope.get("event")
-    if event not in _CANONICAL_EVENTS:
+    if not isinstance(event, str) or event not in _CANONICAL_EVENT_TYPES:
         raise ValueError(f"event canônico inválido: {event!r}")
+    event_type = _CANONICAL_EVENT_TYPES[event]
 
     dev_eui = envelope.get("dev_eui")
     if not isinstance(dev_eui, str) or not dev_eui:
@@ -158,9 +168,13 @@ def _decode_canonical(
             raise ValueError("radio canônico deve ser objeto ou nulo")
         rssi = radio.get("rssi")
         snr = radio.get("snr")
-        if rssi is not None and not isinstance(rssi, int):
+        if rssi is not None and (
+            isinstance(rssi, bool) or not isinstance(rssi, int)
+        ):
             raise ValueError("radio.rssi canônico inválido")
-        if snr is not None and not isinstance(snr, (int, float)):
+        if snr is not None and (
+            isinstance(snr, bool) or not isinstance(snr, (int, float))
+        ):
             raise ValueError("radio.snr canônico inválido")
 
     provider = envelope.get("provider")
@@ -181,7 +195,7 @@ def _decode_canonical(
     event_id = envelope.get("event_id")
     item = models.TelemetryItem(
         dev_eui=dev_eui,
-        event_type=event,
+        event_type=event_type,
         payload=payload,
         timestamp=models.parse_timestamp(envelope.get("timestamp")),
         rssi=rssi,

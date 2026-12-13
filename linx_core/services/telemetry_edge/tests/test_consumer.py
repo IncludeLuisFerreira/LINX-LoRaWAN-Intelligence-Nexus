@@ -154,11 +154,14 @@ def test_binds_canonical_exchange_without_central_exchanges():
     assert queue.bindings == [("linx.events", "tenant.*.canonical")]
 
 
+CANONICAL_APP_ID = "0b9d1f2e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
+CANONICAL_ROUTING_KEY = f"tenant.{CANONICAL_APP_ID}.canonical"
+
 CANONICAL_BODY = {
     "event": "uplink",
     "event_id": "8f14e45f-ceea-467a-9575-4b0c2a8d1f11",
     "provider": "ttn",
-    "app_id": "app-1",
+    "app_id": CANONICAL_APP_ID,
     "dev_eui": "aabbcc",
     "timestamp": "2026-12-12T10:00:00Z",
     "payload_raw": "AQID",
@@ -171,11 +174,11 @@ CANONICAL_BODY = {
 def test_decodes_canonical_envelope():
     body = json.dumps(CANONICAL_BODY).encode()
 
-    app_id, item = consumer.decode_envelope("tenant.app-1.canonical", body)
+    app_id, item = consumer.decode_envelope(CANONICAL_ROUTING_KEY, body)
 
-    assert app_id == "app-1"
+    assert app_id == CANONICAL_APP_ID
     assert item.dev_eui == "aabbcc"
-    assert item.event_type == "uplink"
+    assert item.event_type == "up"
     assert item.payload == {
         "temperature": 21.5,
         "payload_raw": "AQID",
@@ -194,7 +197,7 @@ def test_canonical_without_decoded_and_radio():
     body.pop("radio")
 
     _, item = consumer.decode_envelope(
-        "tenant.app-1.canonical", json.dumps(body).encode()
+        CANONICAL_ROUTING_KEY, json.dumps(body).encode()
     )
 
     assert item.payload == {
@@ -209,7 +212,9 @@ def test_canonical_without_decoded_and_radio():
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda body: body.update(app_id="app-2"),
+        lambda body: body.update(
+            app_id="11111111-1111-1111-1111-111111111111"
+        ),
         lambda body: body.update(event="telemetry"),
         lambda body: body.pop("timestamp"),
         lambda body: body.update(decoded=["x"]),
@@ -217,6 +222,7 @@ def test_canonical_without_decoded_and_radio():
         lambda body: body.update(payload_raw=42),
         lambda body: body.update(radio="strong"),
         lambda body: body.update(radio={"rssi": "forte"}),
+        lambda body: body.update(radio={"rssi": True}),
     ],
 )
 def test_canonical_rejects_invalid(mutate):
@@ -225,5 +231,31 @@ def test_canonical_rejects_invalid(mutate):
 
     with pytest.raises(ValueError):
         consumer.decode_envelope(
-            "tenant.app-1.canonical", json.dumps(body).encode()
+            CANONICAL_ROUTING_KEY, json.dumps(body).encode()
         )
+
+
+def test_canonical_rejects_non_uuid_app_id():
+    with pytest.raises(ValueError):
+        consumer.decode_envelope(
+            "tenant.app-1.canonical", json.dumps(CANONICAL_BODY).encode()
+        )
+
+
+def test_canonical_uplink_matches_legacy_event_type():
+    legacy = json.dumps(
+        {
+            "dev_eui": "aabbcc",
+            "event_type": "up",
+            "payload": {"temperature": 21.5},
+            "timestamp": "2026-12-12T10:00:00Z",
+        }
+    ).encode()
+    _, legacy_item = consumer.decode_envelope(
+        f"application.{CANONICAL_APP_ID}.device.aabbcc.up", legacy
+    )
+    _, canonical_item = consumer.decode_envelope(
+        CANONICAL_ROUTING_KEY, json.dumps(CANONICAL_BODY).encode()
+    )
+
+    assert legacy_item.event_type == canonical_item.event_type == "up"

@@ -37,7 +37,7 @@ publisher canônico nem no fluxo legado:
 | --- | --- |
 | `app_id` | `app_id` (validado contra a routing key) |
 | `dev_eui` | `dev_eui` |
-| `event` (`uplink`/`join`/`status`) | `event_type` |
+| `event` (`uplink`/`join`/`status`) | `event_type` (`uplink` → `up`, espelhando o legado; `join`/`status` iguais) |
 | `timestamp` | `timestamp` (`parse_timestamp`) |
 | `radio.rssi` / `radio.snr` | `rssi` / `snr` |
 | `event_id` | `envelope_id` |
@@ -56,6 +56,7 @@ Rejeitar (`ValueError`) quando:
 
 - corpo não é objeto JSON;
 - `app_id` do corpo diverge da routing key;
+- `app_id` da routing key não é UUID;
 - `event` não é `uplink`/`join`/`status`;
 - `dev_eui` vazio ou ausente;
 - `timestamp` ausente/malformado;
