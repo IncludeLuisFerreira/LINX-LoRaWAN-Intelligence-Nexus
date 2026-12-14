@@ -1,4 +1,4 @@
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _PLACEHOLDER_SECRETS = frozenset(
@@ -75,6 +75,18 @@ class ConsumerSettings(BaseSettings):
     rules_enabled: bool = True
     rules_refresh_seconds: float = 30.0
     rules_failure_backoff_seconds: float = 5.0
+    # ReportViolation (#419): envia cada violação ao control_api. O reporter
+    # só é ligado quando target e token estão preenchidos; falha de envio
+    # nunca derruba a ingestão.
+    control_api_grpc_target: str = ""
+    agent_report_token: str = ""
+    control_api_grpc_timeout_seconds: float = 5.0
+    # Sem TLS configurado, o token só trafega em canal plaintext quando esta
+    # flag é explicitamente ligada (default fail closed).
+    control_api_grpc_allow_insecure: bool = False
+    control_api_grpc_ca_cert_path: str = ""
+    control_api_grpc_cert_chain_path: str = ""
+    control_api_grpc_private_key_path: str = ""
     http_host: str = "0.0.0.0"
     http_port: int = 8000
 
@@ -119,6 +131,54 @@ class ConsumerSettings(BaseSettings):
                 "RULES_FAILURE_BACKOFF_SECONDS must not be negative."
             )
         return value
+
+    @field_validator("control_api_grpc_target")
+    @classmethod
+    def _normalize_control_api_grpc_target(cls, value: str) -> str:
+        return (value or "").strip()
+
+    @field_validator("agent_report_token")
+    @classmethod
+    def _validate_agent_report_token(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if cleaned and len(cleaned) < 32:
+            raise ValueError(
+                "AGENT_REPORT_TOKEN must have at least 32 characters."
+            )
+        return cleaned
+
+    @field_validator("control_api_grpc_timeout_seconds")
+    @classmethod
+    def _validate_control_api_grpc_timeout_seconds(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError(
+                "CONTROL_API_GRPC_TIMEOUT_SECONDS must be greater than zero."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _validate_control_api_tls_paths(self) -> "ConsumerSettings":
+        paths = {
+            "CONTROL_API_GRPC_CA_CERT_PATH": (
+                self.control_api_grpc_ca_cert_path
+            ),
+            "CONTROL_API_GRPC_CERT_CHAIN_PATH": (
+                self.control_api_grpc_cert_chain_path
+            ),
+            "CONTROL_API_GRPC_PRIVATE_KEY_PATH": (
+                self.control_api_grpc_private_key_path
+            ),
+        }
+        configured = [name for name, value in paths.items() if value]
+        if configured and len(configured) != len(paths):
+            missing = sorted(
+                name for name, value in paths.items() if not value
+            )
+            raise ValueError(
+                "Configuração mTLS parcial do control_api: configure juntos "
+                + ", ".join(missing)
+            )
+        return self
 
     @property
     def rabbit_exchange(self) -> str:
