@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 _CHANNEL_PREFIX = "linx.telemetry.stream"
 _WEBHOOK_PREFIX = "linx.telemetry.webhooks"
+BOARD_QUEUE_PREFIX = "linx.telemetry.boards"
 
 
 def stream_channel(app_id: str) -> str:
@@ -33,6 +34,10 @@ def stream_channel(app_id: str) -> str:
 
 def webhook_queue(app_id: str) -> str:
     return f"{_WEBHOOK_PREFIX}.{app_id}"
+
+
+def board_queue(app_id: str) -> str:
+    return f"{BOARD_QUEUE_PREFIX}.{app_id}"
 
 
 def _encode(app_id: str, item: TelemetryItem) -> str:
@@ -85,6 +90,7 @@ class Fanout:
         payload = _encode(app_id, item)
         receivers = await self.client.publish(stream_channel(app_id), payload)
         await self.client.rpush(webhook_queue(app_id), payload)
+        await self.client.rpush(board_queue(app_id), payload)
         return int(receivers)
 
     async def subscribe(self, app_id: str) -> AsyncIterator[TelemetryItem]:
@@ -123,6 +129,13 @@ class Fanout:
     async def dequeue_webhook(self, app_id: str) -> dict[str, Any] | None:
         """Retira o próximo evento da fila de webhooks da app (slice H)."""
         raw = await self.client.lpop(webhook_queue(app_id))
+        if raw is None:
+            return None
+        return json.loads(raw)
+
+    async def dequeue_board(self, app_id: str) -> dict[str, Any] | None:
+        """Retira o próximo evento da fila de boards da app."""
+        raw = await self.client.lpop(board_queue(app_id))
         if raw is None:
             return None
         return json.loads(raw)

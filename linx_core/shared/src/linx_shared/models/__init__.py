@@ -3,6 +3,8 @@ from linx_shared.models.api_credential import ApiCredential
 from linx_shared.models.api_request_log import ApiRequestLog
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
+from linx_shared.models.board_delivery import BoardDelivery
+from linx_shared.models.board_integration import BoardIntegration
 from linx_shared.models.device import Device
 from linx_shared.models.job import Job
 from linx_shared.models.job_outbox import JobOutbox
@@ -30,4 +32,6 @@ __all__ = [
     "ApiRequestLog",
     "WebhookEndpoint",
     "WebhookDelivery",
+    "BoardIntegration",
+    "BoardDelivery",
 ]
