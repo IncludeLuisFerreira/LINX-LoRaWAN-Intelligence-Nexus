@@ -56,6 +56,11 @@ class AgentBridgeStub:
                 request_serializer=linx__agent__pb2.Rule.SerializeToString,
                 response_deserializer=linx__agent__pb2.Ack.FromString,
                 _registered_method=True)
+        self.DeleteRule = channel.unary_unary(
+                '/linx.AgentBridge/DeleteRule',
+                request_serializer=linx__agent__pb2.RuleId.SerializeToString,
+                response_deserializer=linx__agent__pb2.Ack.FromString,
+                _registered_method=True)
         self.ReportViolation = channel.unary_unary(
                 '/linx.AgentBridge/ReportViolation',
                 request_serializer=linx__agent__pb2.Violation.SerializeToString,
@@ -91,6 +96,12 @@ class AgentBridgeServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def DeleteRule(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ReportViolation(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
@@ -113,6 +124,11 @@ def add_AgentBridgeServicer_to_server(servicer, server):
             'SyncRule': grpc.unary_unary_rpc_method_handler(
                     servicer.SyncRule,
                     request_deserializer=linx__agent__pb2.Rule.FromString,
+                    response_serializer=linx__agent__pb2.Ack.SerializeToString,
+            ),
+            'DeleteRule': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteRule,
+                    request_deserializer=linx__agent__pb2.RuleId.FromString,
                     response_serializer=linx__agent__pb2.Ack.SerializeToString,
             ),
             'ReportViolation': grpc.unary_unary_rpc_method_handler(
@@ -208,6 +224,33 @@ class AgentBridge:
             target,
             '/linx.AgentBridge/SyncRule',
             linx__agent__pb2.Rule.SerializeToString,
+            linx__agent__pb2.Ack.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteRule(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/linx.AgentBridge/DeleteRule',
+            linx__agent__pb2.RuleId.SerializeToString,
             linx__agent__pb2.Ack.FromString,
             options,
             channel_credentials,

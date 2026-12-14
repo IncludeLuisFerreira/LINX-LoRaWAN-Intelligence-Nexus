@@ -45,10 +45,18 @@ services:
       - CONTROL_API_GRPC_CA_CERT_PATH=${CONTROL_API_GRPC_CA_CERT_PATH:-}
       - CONTROL_API_GRPC_CERT_CHAIN_PATH=${CONTROL_API_GRPC_CERT_CHAIN_PATH:-}
       - CONTROL_API_GRPC_PRIVATE_KEY_PATH=${CONTROL_API_GRPC_PRIVATE_KEY_PATH:-}
+      # Receptor gRPC de SyncRule/DeleteRule (#98/#418). Sem token o
+      # servidor não sobe e o control_api apenas reenfileira o sync.
+      - TENANT_AGENT_SERVICE_TOKEN=${TENANT_AGENT_SERVICE_TOKEN:-}
+      - TENANT_AGENT_GRPC_PORT=${TENANT_AGENT_GRPC_PORT:-50053}
     # Porta canônica do telemetry_consumer (loopback). Interno: 8000.
     ports:
       - "127.0.0.1:8011:8000"
-    # O control_api (gRPC ReportViolation) vive na linx-network.
+    expose:
+      # gRPC do agente do tenant; alcançável apenas pelas redes do Compose.
+      - "${TENANT_AGENT_GRPC_PORT:-50053}"
+    # O control_api (gRPC ReportViolation e SyncRule/DeleteRule) vive na
+    # linx-network.
     networks:
       - default
       - linx-network

@@ -18,6 +18,7 @@ from telemetry_consumer.db import (
     ping_db,
     probe_db,
 )
+from telemetry_consumer.grpc_server import create_tenant_agent_server
 from telemetry_consumer.log_redaction import install_ticket_redaction
 from telemetry_consumer.routers.telemetry import router as telemetry_router
 from telemetry_consumer.rules_engine import RulesEngine, RuleViolation
@@ -209,10 +210,28 @@ def create_app(
         consumer.start()
         app.state.consumer = consumer
 
+        # Receptor gRPC do agente (#418/#98). Só sobe com token configurado;
+        # sem ele o control_api não conseguiria autenticar e a porta ficaria
+        # exposta sem proteção.
+        grpc_server: Any = None
+        if app_settings.tenant_agent_service_token.strip():
+            grpc_server, bound_port = create_tenant_agent_server(
+                app_settings, ensure_pool, repository
+            )
+            await grpc_server.start()
+            app.state.tenant_agent_grpc_port = bound_port
+            logger.info(
+                "Receptor gRPC do tenant habilitado na porta %s.",
+                bound_port,
+            )
+        app.state.tenant_agent_grpc_server = grpc_server
+
         try:
             yield
         finally:
             await asyncio.to_thread(consumer.stop)
+            if grpc_server is not None:
+                await grpc_server.stop(grace=5)
             if reporter is not None:
                 close = getattr(reporter, "close", None)
                 if callable(close):

@@ -15,6 +15,7 @@ por pod.
 | Entrada | AMQP 0-9-1 | `5672` | Consumo da fila `linx.telemetry.<APP_ID>` (`RABBIT_URL`). |
 | Entrada | HTTP/REST | `8000` | `GET /health`, `GET /telemetry` (`HTTP_PORT`). |
 | Entrada | WebSocket | `8000` | `WS /ws/telemetry/{app_id}`. |
+| Entrada | gRPC | `50053` | `SyncRule`/`DeleteRule` do `control_api` (#98/#418); sobe só com `TENANT_AGENT_SERVICE_TOKEN`. |
 | Saída | PostgreSQL/TimescaleDB | `5432` | Pool `asyncpg` (`DB_*`). |
 
 No `client/docker-compose.yml` a porta interna `8000` é publicada em
@@ -153,8 +154,10 @@ nunca é interpolado no código da expressão.
   `RULES_FAILURE_BACKOFF_SECONDS`.
 - Regras de outro `app_id` são descartadas (defesa em profundidade).
 - Violações aparecem no `/health` (`rules_evaluated`, `violations`,
-  `rule_errors`, `alerts_reported`, `alerts_report_failed`) e no log. O
-  recebimento de regras (`SyncRule`) é a #98.
+  `rule_errors`, `alerts_reported`, `alerts_report_failed`) e no log.
+- O receptor gRPC (`SyncRule`/`DeleteRule`, #98/#418) faz upsert/delete na
+  tabela `rules` do próprio `APP_ID` e invalida o cache, então a mudança vale
+  na próxima telemetria sem esperar o TTL.
 
 ## ReportViolation (#419)
 
@@ -200,6 +203,9 @@ telemetria (RabbitMQ) → insert_event → RulesEngine.evaluate_all
 | `CONTROL_API_GRPC_CA_CERT_PATH` | vazio | CA do servidor para mTLS (os três caminhos juntos). |
 | `CONTROL_API_GRPC_CERT_CHAIN_PATH` | vazio | Certificado de cliente para mTLS. |
 | `CONTROL_API_GRPC_PRIVATE_KEY_PATH` | vazio | Chave privada do cliente para mTLS. |
+| `TENANT_AGENT_SERVICE_TOKEN` | vazio | Token do receptor gRPC; vazio desabilita o servidor (#98/#418). |
+| `TENANT_AGENT_GRPC_HOST` | `0.0.0.0` | Bind do receptor gRPC. |
+| `TENANT_AGENT_GRPC_PORT` | `50053` | Porta do receptor gRPC (`0` escolhe uma porta efêmera). |
 | `TELEMETRY_SERVICE_TOKEN` | **obrigatório** | Token do REST `/telemetry`; rejeita placeholders. |
 | `JWT_PUBLIC_KEY` | vazio | Chave pública RS256 dos tickets WS. Vazio → WS sempre `4401`. |
 | `DB_HOST` | `timescaledb` | Host do TimescaleDB. |

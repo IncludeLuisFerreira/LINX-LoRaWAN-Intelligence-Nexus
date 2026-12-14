@@ -27,17 +27,19 @@ A geração dos stubs é da issue #20.
 | `GetAppConfig` | `AppId` | `AppConfig` | Agente → SaaS | **Depreciado em 2026-12-04** (#336); sem host em runtime. |
 | `IngestTelemetry` | `TelemetryEvent` | `Ack` | SaaS → Agente | Caminho de ingestão do Sprint 3. |
 | `SyncRule` | `Rule` | `Ack` | SaaS → Agente | Replicar regra ao tenant (S6); emissor no `control_api`. |
+| `DeleteRule` | `RuleId` | `Ack` | SaaS → Agente | Remover regra do tenant (#418); emissor no `control_api`, receptor no `telemetry_consumer`. |
 | `ReportViolation` | `Violation` | `Ack` | Agente → SaaS | Notificar violação; hospedado pelo `control_api`. |
 
 > **Deprecação (2026-12-04, #336):** o `agent_bridge` foi removido como
 > serviço de runtime; `GetAppConfig` deixa de existir e nenhum host devolve
 > `db_password`. O RPC continua declarado no `.proto` para compatibilidade do
 > contrato e dos stubs. `ReportViolation` é hospedado pelo `control_api`
-> (cliente no tenant: #95); `SyncRule` continua sendo emitido pelo
-> `control_api` para o tenant (receptor: #98).
+> (cliente no tenant: #95); `SyncRule` e `DeleteRule` são emitidos pelo
+> `control_api` para o tenant (receptor: `telemetry_consumer`, #98/#418).
 
 > **Quem consome:** o `control_api` usa `linx_agent_pb2_grpc` para hospedar
-> `ReportViolation` e para emitir `SyncRule`; o `jobs_worker`/`jobs_status_worker`
+> `ReportViolation` e para emitir `SyncRule`/`DeleteRule`; o
+> `jobs_worker`/`jobs_status_worker`
 > usam o contrato do provisioner. O `client_agent` (middleware) **não** usa
 > atualmente os stubs de `linx_agent.proto`: após a #336 ele só usa
 > `linx_shared.logging` e `linx_shared.auth` de `linx_shared`.
@@ -45,10 +47,13 @@ A geração dos stubs é da issue #20.
 > **Nota sobre direção (bidirecional):** o contrato é único, mas cada lado
 > expõe um servidor gRPC conforme o RPC. O **plano de controle**
 > (`control_api`, porta `50051`) hospeda `ReportViolation`; o **agente no
-> tenant** hospeda `SyncRule` e `IngestTelemetry` quando essas rotas estiverem
-> implementadas. A persistência de telemetria no caminho atual é feita pelo
-> [`telemetry_consumer`](../client/services/telemetry_consumer/README.md), que
-> consome o RabbitMQ e grava no TimescaleDB — não pelo RPC `IngestTelemetry`.
+> tenant** ([`telemetry_consumer`](../client/services/telemetry_consumer/README.md),
+> porta `50053`) hospeda `SyncRule`/`DeleteRule`. A persistência de telemetria
+> no caminho atual é feita pelo `telemetry_consumer`, que consome o RabbitMQ e
+> grava no TimescaleDB — não pelo RPC `IngestTelemetry`.
+>
+> O `control_api` mantém um outbox (`rule_deletion`) para reenviar
+> `DeleteRule` quando o tenant está offline (#418).
 
 > **Segurança:** `GetAppConfig` foi removido do runtime; nenhum RPC do plano
 > de controle devolve credencial de banco. `ReportViolation` exige o metadado

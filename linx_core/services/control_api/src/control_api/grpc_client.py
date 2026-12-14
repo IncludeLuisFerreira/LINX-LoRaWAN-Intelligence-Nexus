@@ -100,3 +100,41 @@ class RuleSyncClient:
 
         if not ack.ok:
             raise RuleSyncError(ack.error or "SyncRule rejected")
+
+    def delete(
+        self,
+        rule_id: UUID,
+        application_id: UUID,
+        db: Session | None,
+    ) -> None:
+        """Replica a exclusão da regra ao agente do tenant (#418)."""
+        if self._service_token and not self._allow_insecure:
+            raise RuleSyncError(
+                "refusing to send tenant service token over insecure gRPC; "
+                "configure TLS or set TENANT_AGENT_GRPC_ALLOW_INSECURE=true"
+            )
+        target = self._target_override or self._resolver.resolve(
+            application_id, db
+        )
+        request = linx_agent_pb2.RuleId(  # type: ignore[attr-defined]
+            id=str(rule_id),
+        )
+        channel = grpc.insecure_channel(target)
+        try:
+            stub = linx_agent_pb2_grpc.AgentBridgeStub(channel)
+            ack = stub.DeleteRule(
+                request,
+                timeout=self._timeout,
+                metadata=self._metadata(),
+            )
+        except grpc.RpcError as exc:
+            code = exc.code() if hasattr(exc, "code") else "UNKNOWN"
+            details = exc.details() if hasattr(exc, "details") else str(exc)
+            raise RuleSyncError(
+                f"DeleteRule failed ({code}): {details}"
+            ) from exc
+        finally:
+            channel.close()
+
+        if not ack.ok:
+            raise RuleSyncError(ack.error or "DeleteRule rejected")

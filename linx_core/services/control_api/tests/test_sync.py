@@ -5,7 +5,7 @@ from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 
 from control_api.grpc_client import RuleSyncError
-from control_api.models import Rule
+from control_api.models import Rule, RuleDeletion
 from control_api.sync import RuleSyncService
 
 
@@ -142,3 +142,98 @@ def test_retry_pending_skips_future_attempt(db_session):
 
     service = RuleSyncService(client=FakeClient(), max_attempts=5)
     assert service.retry_pending(db_session) == 0
+
+
+class FakeDeletionClient:
+    def __init__(self, errors=None):
+        self.errors = list(errors or [])
+        self.calls = []
+
+    def delete(self, rule_id, application_id, db):
+        self.calls.append((rule_id, application_id))
+        if self.errors:
+            raise RuleSyncError(self.errors.pop(0))
+
+
+def _deletion(db_session, rule):
+    # A regra já foi sincronizada: só a exclusão deve estar pendente.
+    rule.sync_status = "synced"
+    rule.sync_attempts = 1
+    deletion = RuleDeletion(
+        rule_id=rule.id,
+        tenant_id=rule.tenant_id,
+        application_id=rule.application_id,
+    )
+    db_session.add(deletion)
+    db_session.commit()
+    db_session.refresh(deletion)
+    return deletion
+
+
+def test_claim_deletion_is_atomic(db_session):
+    rule = _rule(db_session)
+    deletion = _deletion(db_session, rule)
+    service = RuleSyncService(
+        client=FakeDeletionClient(), max_attempts=5, claim_ttl_seconds=30
+    )
+    assert service.claim_deletion(deletion.id, db_session) is True
+    db_session.refresh(deletion)
+    assert deletion.next_attempt_at is not None
+    assert service.claim_deletion(deletion.id, db_session) is False
+
+
+def test_sync_deletion_removes_outbox_on_success(db_session):
+    rule = _rule(db_session)
+    deletion = _deletion(db_session, rule)
+    client = FakeDeletionClient()
+    service = RuleSyncService(client=client, max_attempts=5)
+
+    assert service.sync_deletion(deletion.id, db_session) is True
+    assert db_session.get(RuleDeletion, deletion.id) is None
+    assert client.calls == [(rule.id, rule.application_id)]
+
+
+def test_sync_deletion_keeps_outbox_for_retry(db_session):
+    rule = _rule(db_session)
+    deletion = _deletion(db_session, rule)
+    service = RuleSyncService(
+        client=FakeDeletionClient(["agente offline"]),
+        max_attempts=5,
+        backoff_seconds=10,
+    )
+
+    assert service.sync_deletion(deletion.id, db_session) is False
+    db_session.refresh(deletion)
+    assert deletion.attempts == 1
+    assert deletion.last_error == "agente offline"
+    assert deletion.next_attempt_at is not None
+
+
+def test_sync_deletion_exhaustion_stops_retry(db_session):
+    rule = _rule(db_session)
+    deletion = _deletion(db_session, rule)
+    service = RuleSyncService(
+        client=FakeDeletionClient(["erro"]),
+        max_attempts=1,
+        backoff_seconds=10,
+    )
+
+    assert service.sync_deletion(deletion.id, db_session) is False
+    db_session.refresh(deletion)
+    assert deletion.attempts == 1
+    assert deletion.next_attempt_at is None
+    assert service.retry_pending(db_session) == 0
+
+
+def test_retry_pending_picks_due_deletion(db_session):
+    rule = _rule(db_session)
+    deletion = _deletion(db_session, rule)
+    deletion.attempts = 1
+    deletion.next_attempt_at = None
+    db_session.commit()
+
+    client = FakeDeletionClient()
+    service = RuleSyncService(client=client, max_attempts=5)
+    assert service.retry_pending(db_session) == 1
+    assert db_session.get(RuleDeletion, deletion.id) is None
+    assert client.calls == [(rule.id, rule.application_id)]
