@@ -59,6 +59,7 @@ class BoardIntegrationUpdate(BaseModel):
 
     config: dict[str, Any] | None = None
     credentials: BoardCredentials | None = None
+    remove_device_euis: list[str] | None = None
     enabled: bool | None = None
 
 
@@ -258,9 +259,15 @@ def update_board_integration(
         integration.config = data["config"]
     if data.get("enabled") is not None:
         integration.enabled = data["enabled"]
-    if data.get("credentials") is not None:
-        credentials = BoardCredentials.model_validate(data["credentials"])
-        integration.credentials_encrypted = _encrypt_credentials(credentials)
+    if data.get("credentials") is not None or data.get("remove_device_euis"):
+        tokens = _decrypt_credentials(integration)
+        credentials = data.get("credentials") or {}
+        tokens.update(credentials.get("device_tokens") or {})
+        for eui in data.get("remove_device_euis") or []:
+            tokens.pop(str(eui), None)
+        integration.credentials_encrypted = _encrypt_credentials(
+            BoardCredentials(device_tokens=tokens)
+        )
 
     db.commit()
     db.refresh(integration)

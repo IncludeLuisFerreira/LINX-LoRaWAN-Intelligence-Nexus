@@ -181,3 +181,33 @@ def test_deliveries_accept_non_v4_event_id(db_session, jwt_private_key):
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()[0]["event_id"] == str(event_id)
+
+
+def test_patch_merges_and_removes_device_tokens(db_session, jwt_private_key):
+    tenant, application = _tenant_app(db_session)
+    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
+    created = client.post(
+        _path(tenant, application),
+        headers=headers,
+        json={
+            "kind": "thingsboard",
+            "config": {"base_url": "https://tb"},
+            "credentials": {"device_tokens": {"a": "t1", "b": "t2"}},
+        },
+    ).json()
+    url = f"{_path(tenant, application)}/{created['id']}"
+
+    merged = client.patch(
+        url,
+        headers=headers,
+        json={"credentials": {"device_tokens": {"b": "t2b", "c": "t3"}}},
+    )
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["device_euis"] == ["a", "b", "c"]
+
+    removed = client.patch(
+        url, headers=headers, json={"remove_device_euis": ["a"]}
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["device_euis"] == ["b", "c"]
+    assert "t2b" not in removed.text and "t3" not in removed.text
