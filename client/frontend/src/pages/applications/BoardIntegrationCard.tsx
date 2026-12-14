@@ -338,7 +338,7 @@ function DeliveriesModal({
           <Table
             columns={columns}
             rows={deliveries}
-            rowKey={(delivery) => delivery.id}
+            rowKey={(delivery) => String(delivery.id)}
           />
         )}
       </div>
