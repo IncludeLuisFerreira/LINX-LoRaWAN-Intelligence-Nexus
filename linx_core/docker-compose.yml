@@ -1,4 +1,26 @@
 services:
+  # Store central do telemetry-edge (#367). No dev local roda junto do core
+  # para o caminho de saída de boards funcionar de ponta a ponta.
+  timescaledb-central:
+    image: timescale/timescaledb:2.13.1-pg14
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-linx}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      - POSTGRES_DB=${TELEMETRY_STORE_DB:-telemetry}
+    volumes:
+      - centralpgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -U ${POSTGRES_USER:-linx}
+          -d ${TELEMETRY_STORE_DB:-telemetry}
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   db:
     image: postgres:15-alpine
     restart: unless-stopped
@@ -259,12 +281,13 @@ services:
       - CENTRAL_EXCHANGES=${CENTRAL_EXCHANGES:-}
       - RABBIT_PREFETCH_COUNT=${RABBIT_PREFETCH_COUNT:-50}
       # Store central TimescaleDB. O serviço NÃO usa o Postgres por-app; o
-      # banco abaixo precisa existir na stack de infra (timescaledb-central).
+      # banco é o `timescaledb-central` deste mesmo Compose.
       - TELEMETRY_STORE_URL=postgresql://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@timescaledb-central:5432/${TELEMETRY_STORE_DB:-telemetry}
       - TELEMETRY_STORE_SCHEMA=${TELEMETRY_STORE_SCHEMA:-public}
       # Endpoints/entregas de webhook vivem no Postgres principal (não no
       # TimescaleDB central). O worker conecta no startup, fail-closed.
       - WEBHOOK_DB_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
+      - LINX_ENCRYPTION_KEY=${LINX_ENCRYPTION_KEY:?LINX_ENCRYPTION_KEY must be set}
       - EXT_REDIS_URL=redis://redis:6379/3
       - HTTP_HOST=0.0.0.0
       - HTTP_PORT=8000
@@ -272,11 +295,12 @@ services:
     ports:
       - "127.0.0.1:8013:8000"
     depends_on:
-      # RabbitMQ e TimescaleDB central vivem na stack de infra (fora deste
-      # Compose), tanto quanto o broker consumido pelo jobs_worker. O
-      # control_api é a dependência local usada para validar credenciais.
+      # RabbitMQ vem da stack de infra; o TimescaleDB central agora roda
+      # neste Compose para o caminho de saída de boards funcionar no dev.
       control_api:
         condition: service_started
+      timescaledb-central:
+        condition: service_healthy
       # WebhookRepository conecta no Postgres principal no lifespan.
       db:
         condition: service_healthy
@@ -423,6 +447,7 @@ services:
 
 volumes:
   pgdata:
+  centralpgdata:
 
 networks:
   linx-network:

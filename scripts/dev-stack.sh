@@ -22,9 +22,8 @@
 # DEV_ADMIN_EMAIL/DEV_ADMIN_PASSWORD, VITE_DEV_LOGIN (default true aqui).
 #
 # Limitações conhecidas (ver docs/superpowers/specs/2026-12-12-dev-stack-local-auth-design.md):
-# - integration_edge/telemetry_edge NÃO sobem: dependem de `timescaledb-central`,
-#   que não existe em nenhum compose (caminho central #367). Criar credenciais
-#   de integração externa pela UI funciona; chamar /api/v1/ext/v1/* não.
+# - integration_edge NÃO sobe (API externa não é necessária para o caminho
+#   local de boards). telemetry_edge SOBE com o timescaledb-central do core.
 # - O histórico REST do dashboard passa pelo control_api (proxy autenticado
 #   que injeta o X-Service-Token do consumer); o token é espelhado de
 #   client/.env para linx_core/.env em sync_telemetry_proxy_env.
@@ -666,12 +665,12 @@ dev_up() {
   compose_base up -d --wait --wait-timeout 180 rabbitmq
 
   info "Subindo o plano de controle (identity_api, control_api, gateway, workers)"
-  # integration_edge/telemetry_edge ficam de fora: dependem de
-  # timescaledb-central (caminho central #367, fora do ambiente local).
-  compose_core rm -sf integration_edge telemetry_edge >/dev/null 2>&1 || true
+  # integration_edge fica de fora; telemetry_edge sobe junto com o
+  # timescaledb-central (caminho central #367) para a saída de boards.
+  compose_core rm -sf integration_edge >/dev/null 2>&1 || true
   compose_core up -d --build --wait --wait-timeout 420 \
     db redis identity_api control_api notifications_api docker_provisioner \
-    jobs_worker jobs_status_worker gateway
+    jobs_worker jobs_status_worker gateway telemetry_edge
 
   info "Subindo o stack do cliente (TimescaleDB, telemetry_consumer, routing, frontend)"
   VITE_DEV_LOGIN="$VITE_DEV_LOGIN" compose_client up -d --build --wait \
@@ -705,8 +704,8 @@ dev_up() {
   Aviso: VITE_DEV_LOGIN=true é só para desenvolvimento local; nunca publique
   uma imagem do frontend com essa flag.
 
-  Limitação: integration_edge/telemetry_edge não sobem (dependem de
-  timescaledb-central, fora do escopo local). Veja 'make help'.
+  Limitação: integration_edge não sobe (API externa); telemetry_edge sobe
+  no core para boards. Veja 'make help'.
 EOF
 }
 
@@ -757,7 +756,8 @@ dev_logs() {
         ;;
       rabbitmq) compose_base logs -f --tail=100 rabbitmq ;;
       db | identity_api | control_api | gateway | notifications_api | \
-        docker_provisioner | jobs_worker | jobs_status_worker)
+        docker_provisioner | jobs_worker | jobs_status_worker | \
+        telemetry_edge | timescaledb-central)
         compose_core logs -f --tail=100 "$service"
         ;;
       timescaledb | telemetry_consumer | frontend | routing)
@@ -911,6 +911,8 @@ dev_smoke() {
     printf '  FAIL login admin (%s) — rode make dev-seed\n' "$code"
     failures=$((failures + 1))
   fi
+
+  check telemetry_edge "http://127.0.0.1:8013/healthz"
 
   dev_simulate
   [ "$failures" -eq 0 ] ||
