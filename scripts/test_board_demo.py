@@ -109,12 +109,13 @@ def _template():
 
 def test_dashboard_prunes_widgets_and_rewrites_alias():
     dash = board_demo.build_dashboard(
-        _template(), "LINX demo", "aabbccddeeff0011"
+        _template(), "LINX demo", "aabbccddeeff0011", "device-uuid"
     )
     assert dash["resources"] == []
 
     widgets = dash["configuration"]["widgets"]
-    assert set(widgets) == {"table", "temp", "hum"}
+    assert len(widgets) == 3
+    assert all(isinstance(key, str) and len(key) == 36 for key in widgets)
     assert dash["title"] == "LINX demo"
     assert dash["name"] == "LINX demo"
 
@@ -122,18 +123,21 @@ def test_dashboard_prunes_widgets_and_rewrites_alias():
     assert len(aliases) == 1
     alias = next(iter(aliases.values()))
     assert alias["filter"] == {
-        "type": "entityName",
+        "type": "singleEntity",
         "resolveMultiple": False,
-        "entityNameFilter": "aabbccddeeff0011",
-        "entityType": "DEVICE",
+        "singleEntity": {"entityType": "DEVICE", "id": "device-uuid"},
     }
     for widget in widgets.values():
         for source in widget["config"]["datasources"]:
             assert source["entityAliasId"] == alias["id"]
 
-    assert "latestDataKeys" not in widgets["temp"]["config"]["datasources"][0]
+    temp = next(w for w in widgets.values()
+                if w["config"]["title"] == "Temperatura")
+    table = next(w for w in widgets.values()
+                 if w["config"]["title"] == "Leituras recentes")
+    assert "latestDataKeys" not in temp["config"]["datasources"][0]
     assert [k["name"] for k in
-            widgets["table"]["config"]["datasources"][0]["dataKeys"]] == [
+            table["config"]["datasources"][0]["dataKeys"]] == [
         "temperature",
         "humidity",
     ]
@@ -141,12 +145,18 @@ def test_dashboard_prunes_widgets_and_rewrites_alias():
 
 def test_dashboard_layout_has_final_widgets_only():
     dash = board_demo.build_dashboard(
-        _template(), "LINX demo", "aabbccddeeff0011"
+        _template(), "LINX demo", "aabbccddeeff0011", "device-uuid"
     )
+    assert set(dash["configuration"]["states"]) == {"default"}
     layout = dash["configuration"]["states"]["default"]["layouts"]["main"]
-    assert set(layout["widgets"]) == {"table", "temp", "hum"}
-    assert layout["widgets"]["table"]["sizeX"] == 24
-    assert layout["widgets"]["temp"]["row"] == 6
+    widgets = dash["configuration"]["widgets"]
+    assert set(layout["widgets"]) == set(widgets)
+    table_id = next(k for k, w in widgets.items()
+                    if w["config"]["title"] == "Leituras recentes")
+    temp_id = next(k for k, w in widgets.items()
+                   if w["config"]["title"] == "Temperatura")
+    assert layout["widgets"][table_id]["sizeX"] == 24
+    assert layout["widgets"][temp_id]["row"] == 6
 
 
 def test_uplink_payload_is_valid_and_numeric():

@@ -88,7 +88,9 @@ def _data_key_names(widget: dict) -> set[str]:
     return names
 
 
-def build_dashboard(template: dict, name: str, dev_eui: str) -> dict:
+def build_dashboard(
+    template: dict, name: str, dev_eui: str, device_id: str
+) -> dict:
     """Clona o template (ex.: Thermostats) e o reduz ao device da demo."""
     dashboard = copy.deepcopy(template)
     for field in ("id", "createdTime", "tenantId", "version", "customerId"):
@@ -129,10 +131,9 @@ def build_dashboard(template: dict, name: str, dev_eui: str) -> dict:
             "id": alias_id,
             "alias": f"LINX {dev_eui}",
             "filter": {
-                "type": "entityName",
+                "type": "singleEntity",
                 "resolveMultiple": False,
-                "entityNameFilter": dev_eui,
-                "entityType": "DEVICE",
+                "singleEntity": {"entityType": "DEVICE", "id": device_id},
             },
         }
     }
@@ -145,39 +146,55 @@ def build_dashboard(template: dict, name: str, dev_eui: str) -> dict:
     }
     titles = {"table": "Leituras recentes", "temp": "Temperatura",
               "hum": "Umidade"}
-    for key, widget in selected.items():
-        widget["config"]["title"] = titles[key]
+    widget_ids = {
+        role: str(uuid.uuid5(NAMESPACE, f"{dev_eui}:{role}"))
+        for role in selected
+    }
+    renamed: dict[str, dict] = {}
+    for role, widget in selected.items():
+        widget["id"] = widget_ids[role]
+        widget["config"]["title"] = titles[role]
         for source in widget["config"].get("datasources", []):
             source["entityAliasId"] = alias_id
-            if key == "table":
+            if role == "table":
                 keys = source.get("dataKeys") or []
                 source["dataKeys"] = [
                     item for item in keys
                     if str(item.get("name")) in DEMO_KEYS
                 ]
             else:
-                wanted = "temperature" if key == "temp" else "humidity"
+                wanted = "temperature" if role == "temp" else "humidity"
                 keys = source.get("dataKeys") or []
                 source["dataKeys"] = [
                     item for item in keys if str(item.get("name")) == wanted
                 ]
             source.pop("latestDataKeys", None)
-        if key == "table":
+        if role == "table":
             settings = widget["config"].setdefault("settings", {})
             settings["entitiesTitle"] = "Leituras recentes"
             settings["entityNameColumnTitle"] = "Sensor"
-    config["widgets"] = selected
+        renamed[widget_ids[role]] = widget
+    config["widgets"] = renamed
 
-    states = config.setdefault("states", {})
-    default = states.setdefault("default", {})
+    old_states = config.get("states") or {}
+    default = old_states.get("default") or {}
+    # O template traz estados extras (map/chart) com widgets removidos; um
+    # estado órfão deixa o dashboard em branco na UI.
+    config["states"] = {"default": default}
     default["name"] = name
     default["root"] = True
     layouts = default.setdefault("layouts", {})
     main = layouts.setdefault("main", {})
     main["widgets"] = {
-        "table": {"sizeX": 24, "sizeY": 6, "row": 0, "col": 0},
-        "temp": {"sizeX": 12, "sizeY": 8, "row": 6, "col": 0},
-        "hum": {"sizeX": 12, "sizeY": 8, "row": 6, "col": 12},
+        widget_ids["table"]: {
+            "sizeX": 24, "sizeY": 6, "row": 0, "col": 0
+        },
+        widget_ids["temp"]: {
+            "sizeX": 12, "sizeY": 10, "row": 6, "col": 0
+        },
+        widget_ids["hum"]: {
+            "sizeX": 12, "sizeY": 10, "row": 6, "col": 12
+        },
     }
     grid = main.setdefault("gridSettings", {})
     grid["columns"] = 24
@@ -186,6 +203,8 @@ def build_dashboard(template: dict, name: str, dev_eui: str) -> dict:
     realtime = window.setdefault("realtime", {})
     realtime.update({"realtimeType": 1, "interval": 5000,
                      "timewindowMs": 3600000})
+    settings = config.setdefault("settings", {})
+    settings["stateControllerId"] = "default"
     return dashboard
 
 
@@ -235,6 +254,7 @@ class Demo:
         self.tenant_id = ""
         self.app_id = ""
         self.device_id = ""
+        self.tb_device_id = ""
         self.dashboard_id = ""
         self.mqtt_container = ""
 
@@ -333,7 +353,7 @@ class Demo:
             headers={"X-Authorization": f"Bearer {self.tb_token}"},
         )
 
-    def ensure_tb_device(self) -> str:
+    def ensure_tb_device(self) -> tuple[str, str]:
         name = self.args.dev_eui
         query = urllib.parse.quote(name)
         try:
@@ -345,10 +365,11 @@ class Demo:
                 "POST", "/api/device", {"name": name, "type": "default"}
             )
             print(f"[tb] device criado: {name}")
+        self.tb_device_id = device["id"]["id"]
         credentials = self.tb(
-            "GET", f"/api/device/{device['id']['id']}/credentials"
+            "GET", f"/api/device/{self.tb_device_id}/credentials"
         )
-        return credentials["credentialsId"]
+        return self.tb_device_id, credentials["credentialsId"]
 
     def _dashboards(self) -> list[dict]:
         data = self.tb(
@@ -365,7 +386,8 @@ class Demo:
         if existing is not None:
             template = self.tb("GET", f"/api/dashboard/{existing['id']['id']}")
             dashboard = build_dashboard(
-                template, self.args.dashboard, self.args.dev_eui
+                template, self.args.dashboard, self.args.dev_eui,
+                self.tb_device_id,
             )
             dashboard["id"] = existing["id"]
             dashboard["version"] = existing.get("version", 1)
@@ -387,7 +409,8 @@ class Demo:
                 )
             template = self.tb("GET", f"/api/dashboard/{template_id}")
             dashboard = build_dashboard(
-                template, self.args.dashboard, self.args.dev_eui
+                template, self.args.dashboard, self.args.dev_eui,
+                self.tb_device_id,
             )
 
         saved = self.tb("POST", "/api/dashboard", dashboard)
@@ -488,7 +511,7 @@ class Demo:
         self.ensure_app()
         self.ensure_device()
         self.tb_login()
-        tb_token = self.ensure_tb_device()
+        _, tb_token = self.ensure_tb_device()
         self.ensure_dashboard()
         internal = self.args.tb_internal_url.rstrip("/")
         self.ensure_integration(tb_token, internal)
