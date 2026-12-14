@@ -38,3 +38,45 @@ CREATE TABLE IF NOT EXISTS rules (
 );
 
 CREATE INDEX IF NOT EXISTS rules_app_id_idx ON rules (app_id);
+
+-- Webhooks persistidos no banco do tenant. UUIDs soltos, sem FKs para as
+-- tabelas do plano de controle (application/api_credentials).
+CREATE TABLE IF NOT EXISTS webhook_endpoints (
+    id UUID PRIMARY KEY,
+    application_id UUID NOT NULL,
+    credential_id UUID NULL,
+    url TEXT NOT NULL,
+    secret BYTEA NOT NULL,
+    events JSONB NOT NULL DEFAULT '["up"]'::jsonb,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS webhook_endpoints_application_enabled_idx
+    ON webhook_endpoints (application_id, enabled);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id BIGSERIAL PRIMARY KEY,
+    webhook_id UUID NOT NULL,
+    application_id UUID NOT NULL,
+    event_id UUID NOT NULL,
+    event_type VARCHAR(32) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    attempts SMALLINT NOT NULL DEFAULT 0,
+    last_status_code INTEGER NULL,
+    last_error TEXT NULL,
+    next_attempt_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at TIMESTAMPTZ NULL
+);
+
+CREATE INDEX IF NOT EXISTS webhook_deliveries_webhook_created_idx
+    ON webhook_deliveries (webhook_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS webhook_deliveries_application_created_idx
+    ON webhook_deliveries (application_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS webhook_deliveries_retry_pending_idx
+    ON webhook_deliveries (next_attempt_at)
+    WHERE status IN ('pending', 'failed');

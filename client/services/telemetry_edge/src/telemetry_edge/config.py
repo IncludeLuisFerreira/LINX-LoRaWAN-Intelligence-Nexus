@@ -83,6 +83,13 @@ class ConsumerSettings(BaseSettings):
     stream_ticket_ttl_seconds: int = 60
     stream_heartbeat_seconds: float = 20.0
     stream_resume_limit: int = 50
+    # Webhooks persistidos no TimescaleDB local do tenant. A DSN deriva de
+    # store_dsn.
+    webhook_http_timeout_seconds: float = 10.0
+    webhook_worker_poll_seconds: float = 1.0
+    webhook_worker_batch_size: int = 50
+    webhook_retry_poll_seconds: float = 1.0
+    webhook_retry_batch_size: int = 50
     http_host: str = "0.0.0.0"
     http_port: int = 8000
 

@@ -2,9 +2,10 @@
 
 O serviço lê o TimescaleDB local da aplicação (o ``telemetry_consumer`` é o
 único escritor da tabela ``telemetry``). Consome a fila própria do tenant no
-RabbitMQ apenas para fan-out ao vivo (SSE/webhooks) sem gravar no store. Expõe
-histórico, SSE e tickets em ``/internal/v1`` e ``/api/v1/ext/v1``, além de
-``/healthz`` e ``/readyz``.
+RabbitMQ apenas para fan-out ao vivo (SSE/webhooks) sem gravar no store. Os
+webhooks são persistidos no mesmo banco local do tenant. Expõe histórico,
+SSE e tickets em ``/internal/v1`` e
+``/api/v1/ext/v1``, além de ``/healthz`` e ``/readyz``.
 """
 
 from __future__ import annotations
@@ -24,6 +25,16 @@ from telemetry_edge.fanout import Fanout
 from telemetry_edge.history import router as history_router
 from telemetry_edge.store import TelemetryStore
 from telemetry_edge.stream import router as stream_router
+from telemetry_edge.webhook_delivery import WebhookDeliveryService
+from telemetry_edge.webhook_dispatch import (
+    SqlAlchemyWebhookRepository,
+    WebhookDispatcher,
+    WebhookWorker,
+)
+from telemetry_edge.webhook_retry import (
+    RedisRetryQueue,
+    WebhookRetryExecutor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,18 +55,55 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_size=app_settings.store_max_size,
     )
     fanout = Fanout(app_settings.ext_redis_url)
+    webhook_repository = SqlAlchemyWebhookRepository(app_settings.store_dsn)
     await store.connect()
     await fanout.connect()
+    await webhook_repository.connect()
 
     async def handle(app_id: str, item) -> None:
         # O telemetry_consumer é o único escritor da tabela `telemetry`.
         # O edge do tenant apenas difunde o evento ao vivo.
         await fanout.publish(app_id, item)
 
+    delivery_service = WebhookDeliveryService(
+        webhook_repository,
+        timeout=app_settings.webhook_http_timeout_seconds,
+    )
+    retry_queue = RedisRetryQueue(getattr(fanout, "client", None))
+    dispatcher = WebhookDispatcher(
+        webhook_repository,
+        delivery_service,
+        retry_queue=retry_queue,
+    )
+    webhook_worker = WebhookWorker(
+        fanout,
+        dispatcher,
+        batch_size=app_settings.webhook_worker_batch_size,
+        poll_interval=app_settings.webhook_worker_poll_seconds,
+    )
+    retry_executor = WebhookRetryExecutor(
+        retry_queue,
+        webhook_repository,
+        delivery_service,
+        batch_size=app_settings.webhook_retry_batch_size,
+        poll_interval=app_settings.webhook_retry_poll_seconds,
+    )
+    webhook_task = asyncio.create_task(
+        webhook_worker.run(),
+        name="telemetry-edge-webhooks",
+    )
+    retry_task = asyncio.create_task(
+        retry_executor.run(),
+        name="telemetry-edge-webhook-retries",
+    )
     consumer = TelemetryConsumer(app_settings, handle)
     app.state.store = store
     app.state.fanout = fanout
     app.state.consumer = consumer
+    app.state.webhook_repository = webhook_repository
+    app.state.webhook_delivery_service = delivery_service
+    app.state.webhook_worker = webhook_worker
+    app.state.webhook_retry_executor = retry_executor
     consumer.start(asyncio.get_running_loop())
     logger.info(
         "telemetry-edge do tenant iniciado (app_id=%s, fila=%s)",
@@ -66,6 +114,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         consumer.stop()
+        webhook_task.cancel()
+        retry_task.cancel()
+        await asyncio.gather(
+            webhook_task,
+            retry_task,
+            return_exceptions=True,
+        )
+        await delivery_service.close()
+        await webhook_repository.close()
         await fanout.close()
         await store.close()
 
