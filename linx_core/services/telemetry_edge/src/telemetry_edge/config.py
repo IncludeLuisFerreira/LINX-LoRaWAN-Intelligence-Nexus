@@ -7,7 +7,9 @@ banco por-aplicação nem os containers DinD.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from typing import Literal
 
 from linx_shared.core.config import Settings as SharedSettings
 from linx_shared.core.config import require_connection_string
@@ -73,6 +75,17 @@ class Settings(SharedSettings):
     # Stream/histórico (slice I). O token do edge revalida a identidade já
     # autenticada pelo integration-edge; o ticket efêmero permite que o
     # browser (EventSource não envia header) abra o SSE sem expor a API key.
+    # Exportação opcional para boards externos (ThingsBoard etc.).
+    # URL vazia desliga o exporter.
+    telemetry_export_url: str = ""
+    telemetry_export_format: Literal["generic", "thingsboard"] = "generic"
+    telemetry_export_headers: str = "{}"
+    telemetry_export_device_tokens: str = "{}"
+    telemetry_export_timeout_seconds: float = 5.0
+    telemetry_export_retry_attempts: int = 3
+    telemetry_export_retry_backoff_seconds: float = 1.0
+    telemetry_export_queue_size: int = 1000
+
     edge_service_token: str = Field(default="", repr=False)
     control_api_url: str = "http://control_api:8000"
     stream_ticket_secret: str = Field(default="", repr=False)
@@ -97,6 +110,20 @@ class Settings(SharedSettings):
     @classmethod
     def _validate_webhook_db_url(cls, value: str) -> str:
         return require_connection_string("WEBHOOK_DB_URL", value)
+
+    @field_validator(
+        "telemetry_export_headers",
+        "telemetry_export_device_tokens",
+    )
+    @classmethod
+    def _validate_export_json(cls, value: str) -> str:
+        try:
+            parsed = json.loads(value or "{}")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("export config must be a JSON object") from exc
+        if not isinstance(parsed, dict):
+            raise ValueError("export config must be a JSON object")
+        return value
 
     @property
     def exchange_list(self) -> list[str]:

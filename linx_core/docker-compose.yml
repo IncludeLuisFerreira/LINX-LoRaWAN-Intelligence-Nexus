@@ -266,6 +266,10 @@ services:
       # TimescaleDB central). O worker conecta no startup, fail-closed.
       - WEBHOOK_DB_URL=postgresql+psycopg://${POSTGRES_USER:-linx}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-linx}
       - EXT_REDIS_URL=redis://redis:6379/3
+      - TELEMETRY_EXPORT_URL=${TELEMETRY_EXPORT_URL:-}
+      - TELEMETRY_EXPORT_FORMAT=${TELEMETRY_EXPORT_FORMAT:-generic}
+      - TELEMETRY_EXPORT_HEADERS=${TELEMETRY_EXPORT_HEADERS:-}
+      - TELEMETRY_EXPORT_DEVICE_TOKENS=${TELEMETRY_EXPORT_DEVICE_TOKENS:-}
       - HTTP_HOST=0.0.0.0
       - HTTP_PORT=8000
     # Porta canônica do telemetry_edge no host (loopback). Interno: 8000.

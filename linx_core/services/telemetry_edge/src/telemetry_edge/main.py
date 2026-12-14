@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 
 from telemetry_edge.config import settings
 from telemetry_edge.consumer import TelemetryConsumer
+from telemetry_edge.exporter import TelemetryExporter
 from telemetry_edge.fanout import Fanout
 from telemetry_edge.history import router as history_router
 from telemetry_edge.store import TelemetryStore
@@ -50,16 +51,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_size=settings.store_max_size,
     )
     fanout = Fanout(settings.ext_redis_url)
+    exporter = TelemetryExporter(settings)
     webhook_repository = SqlAlchemyWebhookRepository(settings.webhook_db_url)
     await store.connect()
     await store.init_schema()
     await fanout.connect()
+    await exporter.start()
     await webhook_repository.connect()
 
     async def handle(app_id: str, item) -> None:
         inserted = await store.write(app_id, item)
         if inserted:
             await fanout.publish(app_id, item)
+            await exporter.publish(app_id, item)
 
     delivery_service = WebhookDeliveryService(
         webhook_repository,
@@ -97,6 +101,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.store = store
     app.state.fanout = fanout
+    app.state.exporter = exporter
     app.state.consumer = consumer
     app.state.webhook_worker = webhook_worker
     app.state.webhook_retry_executor = retry_executor
@@ -117,6 +122,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         await delivery_service.close()
         await webhook_repository.close()
+        await exporter.stop()
         await fanout.close()
         await store.close()
 

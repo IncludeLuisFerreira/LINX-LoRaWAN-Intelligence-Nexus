@@ -53,6 +53,15 @@ spec:
             # identity (DB 1).
             - name: EXT_REDIS_URL
               value: redis://redis.linx.svc.cluster.local:6379/3
+            # Exportação opcional para ThingsBoard/boards HTTP.
+            - name: TELEMETRY_EXPORT_URL
+              value: ""
+            - name: TELEMETRY_EXPORT_FORMAT
+              value: "generic"
+            - name: TELEMETRY_EXPORT_HEADERS
+              value: "{}"
+            - name: TELEMETRY_EXPORT_DEVICE_TOKENS
+              value: "{}"
             - name: HTTP_HOST
               value: 0.0.0.0
             - name: HTTP_PORT
