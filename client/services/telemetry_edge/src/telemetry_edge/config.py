@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from urllib.parse import quote_plus
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _PLACEHOLDER_SECRETS = frozenset(
@@ -46,14 +46,14 @@ class ConsumerSettings(BaseSettings):
     db_host: str = "timescaledb"
     db_port: int = 5432
     db_user: str = "tenant"
-    db_password: str = ""
+    db_password: str = Field(default="", repr=False)
     db_name: str = "tenantdb"
     store_schema: str = "public"
     store_min_size: int = 1
     store_max_size: int = 10
-    edge_service_token: str = ""
+    edge_service_token: str = Field(default="", repr=False)
     control_api_url: str = "http://control_api:8000"
-    stream_ticket_secret: str = ""
+    stream_ticket_secret: str = Field(default="", repr=False)
     stream_ticket_ttl_seconds: int = 60
     stream_heartbeat_seconds: float = 20.0
     stream_resume_limit: int = 50

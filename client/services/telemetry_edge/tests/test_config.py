@@ -49,3 +49,18 @@ def test_env_app_id_empty_fails(monkeypatch):
     monkeypatch.setenv("APP_ID", "")
     with pytest.raises(ValidationError, match="APP_ID"):
         ConsumerSettings(_env_file=None)
+
+
+def test_repr_redacts_secrets():
+    settings = ConsumerSettings(
+        _env_file=None,
+        app_id="app-a",
+        db_password="super-secret-db-pass",
+        edge_service_token="super-secret-edge-token",
+        stream_ticket_secret="super-secret-ticket-key",
+    )
+
+    rendered = f"{settings!r}\n{settings}"
+    assert "super-secret-db-pass" not in rendered
+    assert "super-secret-edge-token" not in rendered
+    assert "super-secret-ticket-key" not in rendered

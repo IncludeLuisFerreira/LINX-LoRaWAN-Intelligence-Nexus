@@ -119,7 +119,7 @@ class TelemetryStore:
                 OR (
                   time = $5::timestamptz
                   AND $6::text IS NOT NULL
-                  AND (dev_eui, event_type) < ($6::text, $7::text)
+                  AND (dev_eui, event_type) > ($6::text, $7::text)
                 )
               )
             ORDER BY time DESC, dev_eui, event_type
