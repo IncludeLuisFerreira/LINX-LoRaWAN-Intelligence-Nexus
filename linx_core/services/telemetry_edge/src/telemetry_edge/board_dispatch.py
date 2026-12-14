@@ -204,9 +204,10 @@ class BoardDispatcher:
                 record.status == "failed"
                 and record.next_attempt_at is not None
             ):
-                failed = record
+                failed = (record, record.next_attempt_at)
 
         if failed is not None and self._retry_queue is not None:
+            failed_record, next_attempt_at = failed
             await self._schedule(
                 BoardRetryEntry(
                     integration_id=runtime.id,
@@ -219,15 +220,18 @@ class BoardDispatcher:
                         }
                         for _, event_id, outbound in pending
                     ],
-                    next_attempt_at=failed.next_attempt_at,
-                    attempts=failed.attempts,
+                    next_attempt_at=next_attempt_at,
+                    attempts=failed_record.attempts,
                 )
             )
         return 1
 
     async def _schedule(self, entry: BoardRetryEntry) -> None:
+        retry_queue = self._retry_queue
+        if retry_queue is None:
+            return
         try:
-            await self._retry_queue.schedule(entry)
+            await retry_queue.schedule(entry)
         except Exception as exc:  # noqa: BLE001
             logger.error(
                 "board.retry_schedule_failed integration_id=%s erro=%s",
@@ -287,9 +291,10 @@ class BoardDispatcher:
                 record.status == "failed"
                 and record.next_attempt_at is not None
             ):
-                failed = record
+                failed = (record, record.next_attempt_at)
 
         if failed is not None and self._retry_queue is not None:
+            failed_record, next_attempt_at = failed
             await self._schedule(
                 BoardRetryEntry(
                     integration_id=runtime.id,
@@ -302,8 +307,8 @@ class BoardDispatcher:
                         }
                         for _, event_id, outbound in pairs
                     ],
-                    next_attempt_at=failed.next_attempt_at,
-                    attempts=failed.attempts,
+                    next_attempt_at=next_attempt_at,
+                    attempts=failed_record.attempts,
                 )
             )
         return 1
