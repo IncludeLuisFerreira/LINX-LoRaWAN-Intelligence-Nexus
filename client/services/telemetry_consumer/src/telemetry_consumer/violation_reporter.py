@@ -15,7 +15,8 @@ violação reenviada aponta para o mesmo ``Alert`` no plano de controle.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from uuid import NAMESPACE_URL, uuid5
 
 import grpc
@@ -31,13 +32,33 @@ _NAMESPACE = "linx:rule-violation"
 
 @dataclass
 class ViolationReporterStats:
-    """Contadores expostos em ``GET /health``."""
+    """Contadores expostos em ``GET /health``.
+
+    Os incrementos ocorrem nas threads de ``asyncio.to_thread``; o lock
+    evita corrida em ``+=`` quando duas violações são reportadas em paralelo
+    e mantém ``snapshot`` consistente.
+    """
 
     reported: int = 0
     failed: int = 0
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+
+    def record_reported(self) -> None:
+        with self._lock:
+            self.reported += 1
+
+    def record_failed(self) -> None:
+        with self._lock:
+            self.failed += 1
 
     def snapshot(self) -> dict[str, int]:
-        return {"reported": self.reported, "failed": self.failed}
+        with self._lock:
+            return {"reported": self.reported, "failed": self.failed}
 
 
 def build_violation_id(
@@ -150,10 +171,13 @@ class ViolationReporter:
         target = settings.control_api_grpc_target
         token = settings.agent_report_token
         if not target or not token:
-            if target or token:
+            # Token sem target é config incompleta e digna de aviso; target
+            # sem token é o estado "desligado" padrão (compose/.env.example),
+            # então não polui o log de boot.
+            if token and not target:
                 logger.warning(
-                    "ReportViolation desligado: configure "
-                    "CONTROL_API_GRPC_TARGET e AGENT_REPORT_TOKEN juntos."
+                    "ReportViolation desligado: AGENT_REPORT_TOKEN definido "
+                    "sem CONTROL_API_GRPC_TARGET."
                 )
             return None
 
@@ -198,7 +222,7 @@ class ViolationReporter:
                 metadata=metadata,
             )
         except grpc.RpcError as exc:
-            self.stats.failed += 1
+            self.stats.record_failed()
             logger.warning(
                 "ReportViolation falhou para rule_id=%s dev_eui=%s: %s",
                 violation.rule_id,
@@ -206,9 +230,21 @@ class ViolationReporter:
                 exc,
             )
             return False
+        except Exception as exc:  # noqa: BLE001 - nunca derruba ingestão
+            # Erro não-RPC do stub (ex.: serialização protobuf) também conta
+            # como falha de envio, para ``alerts_report_failed`` não subcontar.
+            self.stats.record_failed()
+            logger.warning(
+                "ReportViolation erro inesperado para rule_id=%s dev_eui=%s: "
+                "%s",
+                violation.rule_id,
+                violation.dev_eui,
+                exc,
+            )
+            return False
 
         if not ack.ok:
-            self.stats.failed += 1
+            self.stats.record_failed()
             logger.warning(
                 "ReportViolation rejeitado para rule_id=%s dev_eui=%s: %s",
                 violation.rule_id,
@@ -217,7 +253,7 @@ class ViolationReporter:
             )
             return False
 
-        self.stats.reported += 1
+        self.stats.record_reported()
         return True
 
     def close(self) -> None:

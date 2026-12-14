@@ -1,3 +1,5 @@
+import logging
+
 import grpc
 import pytest
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
@@ -138,6 +140,31 @@ def test_report_counts_rejected_ack_without_raising():
 
     assert reporter.report(make_violation(), violation_id="v1") is False
     assert reporter.stats.snapshot() == {"reported": 0, "failed": 1}
+
+
+def test_report_counts_unexpected_error_without_raising():
+    reporter = build_reporter(FakeStub(error=ValueError("boom")))
+
+    assert reporter.report(make_violation(), violation_id="v1") is False
+    assert reporter.stats.snapshot() == {"reported": 0, "failed": 1}
+
+
+def test_from_settings_silent_when_only_target_is_set(caplog):
+    settings = ConsumerSettings(control_api_grpc_target="control_api:50051")
+
+    with caplog.at_level(logging.WARNING):
+        assert ViolationReporter.from_settings(settings) is None
+
+    assert not caplog.records
+
+
+def test_from_settings_warns_when_only_token_is_set(caplog):
+    settings = ConsumerSettings(agent_report_token=TOKEN)
+
+    with caplog.at_level(logging.WARNING):
+        assert ViolationReporter.from_settings(settings) is None
+
+    assert any("AGENT_REPORT_TOKEN" in rec.message for rec in caplog.records)
 
 
 def test_from_settings_requires_target_and_token():

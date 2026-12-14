@@ -560,3 +560,30 @@ async def test_handler_survives_violation_report_failure():
         assert await captured["handler"](hot) is True
 
     assert reporter.calls == []
+
+
+async def test_handler_reports_every_violation_in_parallel():
+    rules = [
+        make_rule(id="rule-1"),
+        make_rule(id="rule-2"),
+        make_rule(id="rule-3"),
+    ]
+    repository = FixedRulesRepository(rules)
+    reporter = RecordingViolationReporter()
+    app, captured, _ = build_capturing_app(
+        rules_repository=repository,
+        violation_reporter=reporter,
+    )
+    hot = {**ENVELOPE, "payload": {"temperature": 55.0}}
+
+    with TestClient(app) as client:
+        assert await captured["handler"](hot) is True
+        body = client.get("/health").json()
+
+    assert {call[0].rule_id for call in reporter.calls} == {
+        "rule-1",
+        "rule-2",
+        "rule-3",
+    }
+    assert body["alerts_reported"] == 3
+    assert body["alerts_report_failed"] == 0

@@ -167,10 +167,17 @@ def create_app(
         async def report_violations(
             envelope: dict[str, Any], violations: list[RuleViolation]
         ) -> None:
-            """Reporta cada violação ao control_api, sem afetar a ingestão."""
-            if reporter is None:
+            """Reporta cada violação ao control_api, sem afetar a ingestão.
+
+            Envia em paralelo para que o tempo total fique próximo de um
+            ``ReportViolation`` por violação, e não a soma de timeouts quando
+            o ``control_api`` fica lento (evita estourar o handler e perder
+            alertas não reportados no retry).
+            """
+            if reporter is None or not violations:
                 return
-            for violation in violations:
+
+            async def report_one(violation: RuleViolation) -> None:
                 violation_id = build_violation_id(
                     app_id=app_settings.app_id,
                     rule_id=violation.rule_id,
@@ -191,6 +198,10 @@ def create_app(
                         violation.rule_id,
                         exc,
                     )
+
+            await asyncio.gather(
+                *(report_one(violation) for violation in violations)
+            )
 
         consumer = consumer_factory(
             app_settings, asyncio.get_running_loop(), handler
