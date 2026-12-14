@@ -26,7 +26,6 @@ def test_all_tables_registered():
         "api_request_log",
         "application",
         "application_instances",
-        "board_deliveries",
         "board_integrations",
         "devices",
         "job_outbox",
@@ -134,7 +133,7 @@ def test_db_base_import_registers_models():
     )
     expected = (
         "['api_credentials', 'api_request_log', 'application', "
-        "'application_instances', 'board_deliveries', 'board_integrations', "
+        "'application_instances', 'board_integrations', "
         "'devices', 'job_outbox', 'jobs', "
         "'network_connections', 'telemetry_field', 'tenant', 'tenant_user', "
         "'user', 'webhook_deliveries', 'webhook_endpoints']"

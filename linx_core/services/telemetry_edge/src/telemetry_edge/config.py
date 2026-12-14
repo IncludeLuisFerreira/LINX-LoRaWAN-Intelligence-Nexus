@@ -70,22 +70,6 @@ class Settings(SharedSettings):
     webhook_retry_poll_seconds: float = 1.0
     webhook_retry_batch_size: int = 50
 
-    # Boards IoT: mesma fila Redis dedicada e mesmo Postgres de webhooks.
-    # A chave é usada só para decifrar credenciais das integrações.
-    linx_encryption_key: str = Field(
-        default="",
-        repr=False,
-        validation_alias=AliasChoices(
-            "LINX_ENCRYPTION_KEY", "linx_encryption_key"
-        ),
-    )
-    board_http_timeout_seconds: float = 10.0
-    board_worker_poll_seconds: float = 1.0
-    board_worker_batch_size: int = 50
-    board_retry_poll_seconds: float = 1.0
-    board_retry_batch_size: int = 50
-    board_cache_ttl_seconds: float = 30.0
-
     # Stream/histórico (slice I). O token do edge revalida a identidade já
     # autenticada pelo integration-edge; o ticket efêmero permite que o
     # browser (EventSource não envia header) abra o SSE sem expor a API key.

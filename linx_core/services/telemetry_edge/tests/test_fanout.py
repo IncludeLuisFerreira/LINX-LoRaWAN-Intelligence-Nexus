@@ -12,7 +12,6 @@ import redis.asyncio as redis_asyncio
 
 from telemetry_edge.fanout import (
     Fanout,
-    board_queue,
     stream_channel,
     webhook_queue,
 )
@@ -85,12 +84,9 @@ async def test_webhook_enqueue_isolated_by_app(fanout):
     assert stream_channel(app_a) != stream_channel(app_b)
 
 
-async def test_board_enqueue_isolated_by_app(fanout):
-    app_a = f"app-a-{uuid4().hex[:8]}"
-    app_b = f"app-b-{uuid4().hex[:8]}"
+async def test_publish_does_not_enqueue_legacy_board_queue(fanout):
+    app_id = f"app-{uuid4().hex[:8]}"
 
-    await fanout.publish(app_a, _item())
+    await fanout.publish(app_id, _item())
 
-    assert await fanout.dequeue_board(app_a) is not None
-    assert await fanout.dequeue_board(app_b) is None
-    assert await fanout.client.llen(board_queue(app_b)) == 0
+    assert await fanout.client.llen(f"linx.telemetry.boards.{app_id}") == 0

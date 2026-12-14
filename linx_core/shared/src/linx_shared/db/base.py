@@ -6,7 +6,6 @@ from linx_shared.db.base_class import Base
 from linx_shared.models.api_credential import ApiCredential  # noqa: F401
 from linx_shared.models.api_request_log import ApiRequestLog  # noqa: F401
 from linx_shared.models.application import Application  # noqa: F401
-from linx_shared.models.board_delivery import BoardDelivery  # noqa: F401
 from linx_shared.models.board_integration import (  # noqa: F401
     BoardIntegration,
 )
