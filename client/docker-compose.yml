@@ -55,6 +55,29 @@ services:
     depends_on:
       timescaledb:
         condition: service_healthy
+  telemetry_edge:
+    build:
+      context: ..
+      dockerfile: client/services/telemetry_edge/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - APP_ID=${APP_ID}
+      - DB_HOST=timescaledb
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - EDGE_SERVICE_TOKEN=${EDGE_SERVICE_TOKEN:?EDGE_SERVICE_TOKEN must be set}
+      - CONTROL_API_URL=${CONTROL_API_URL:-http://control_api:8000}
+    # Porta canônica do telemetry_edge do tenant (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8014:8000"
+    networks:
+      - default
+      - linx-network
+    depends_on:
+      timescaledb:
+        condition: service_healthy
   frontend:
     build:
       context: ./frontend
