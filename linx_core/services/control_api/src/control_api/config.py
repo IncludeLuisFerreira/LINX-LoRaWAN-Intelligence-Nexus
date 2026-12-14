@@ -71,6 +71,7 @@ class ControleSettings(Settings):
     mosquitto_tenant_secret: str = Field(default="", repr=False)
     linx_key_pepper: str = Field(repr=False)
     linx_encryption_key: str = Field(repr=False)
+    linx_public_base_url: str = ""
     edge_service_token: str = Field(repr=False)
     ext_redis_url: str = "redis://redis:6379/2"
     ext_cache_ttl_seconds: int = 30

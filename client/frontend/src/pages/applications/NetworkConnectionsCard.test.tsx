@@ -100,6 +100,9 @@ describe('NetworkConnectionsCard', () => {
         base_url: 'https://ttn',
         api_key: 'secret',
         application_id: 'app',
+        frequency_plan_id: 'AU_915_928_FSB_2',
+        lorawan_version: '1.0.3',
+        lorawan_phy_version: '1.0.3-a',
       },
     });
     expect(

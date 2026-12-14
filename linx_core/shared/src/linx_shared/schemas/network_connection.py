@@ -158,6 +158,9 @@ class TtnConnectionConfig(BaseModel):
     base_url: str = Field(min_length=1)
     api_key: str = Field(min_length=1)
     application_id: str = Field(min_length=1)
+    frequency_plan_id: str = Field(default="AU_915_928_FSB_2", min_length=1)
+    lorawan_version: str = Field(default="1.0.3", min_length=1)
+    lorawan_phy_version: str = Field(default="1.0.3-a", min_length=1)
 
     @field_validator("base_url")
     @classmethod

@@ -10,10 +10,13 @@ from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.models.application import Application
 from linx_shared.models.network_connection import NetworkConnection
 from linx_shared.models.tenant import Tenant
+from linx_shared.schemas.network_connection import NetworkConnectionCreate
 from linx_shared.security.secrets import INGEST_TOKEN_PREFIX
 
 from control_api.main import app
+from control_api.providers.base import ProviderValidationError
 from control_api.services.network_connection_service import (
+    InvalidProviderConfigError,
     NetworkConnectionService,
     get_network_connection_service,
 )
@@ -30,9 +33,19 @@ TTN_CONFIG = {
 class NoopAdapter:
     def __init__(self) -> None:
         self.validated: list[NetworkConnection] = []
+        self.configured: list[tuple[NetworkConnection, str]] = []
+        self.deprovisioned: list[NetworkConnection] = []
 
     def validate_connection(self, connection: NetworkConnection) -> None:
         self.validated.append(connection)
+
+    def configure_ingest(
+        self, connection: NetworkConnection, ingest_token: str
+    ) -> None:
+        self.configured.append((connection, ingest_token))
+
+    def deprovision_ingest(self, connection: NetworkConnection) -> None:
+        self.deprovisioned.append(connection)
 
 
 @pytest.fixture(autouse=True)
@@ -256,3 +269,86 @@ def test_default_unique_per_app(application, jwt_private_key):
     by_id = {item["id"]: item for item in listing.json()}
     assert by_id[first["id"]]["is_default"] is False
     assert by_id[second["id"]]["is_default"] is True
+
+
+def _service(adapter: NoopAdapter) -> NetworkConnectionService:
+    return NetworkConnectionService(adapter_factory=lambda connection: adapter)
+
+
+def _create_payload(name: str = "TTN Webhook") -> NetworkConnectionCreate:
+    return NetworkConnectionCreate(
+        name=name,
+        provider_type="ttn",
+        config=dict(TTN_CONFIG),
+        is_default=True,
+    )
+
+
+def test_service_registers_webhook_on_create(application, db_session):
+    adapter = NoopAdapter()
+    service = _service(adapter)
+
+    connection, token = service.create(
+        db_session,
+        tenant_id=application.tenant_id,
+        app_id=application.id,
+        payload=_create_payload(),
+    )
+
+    assert adapter.configured == [(connection, token)]
+
+
+def test_service_aborts_when_webhook_fails(application, db_session):
+    class FailingAdapter(NoopAdapter):
+        def configure_ingest(self, connection, ingest_token):
+            raise ProviderValidationError("webhook denied")
+
+    service = _service(FailingAdapter())
+
+    with pytest.raises(InvalidProviderConfigError):
+        service.create(
+            db_session,
+            tenant_id=application.tenant_id,
+            app_id=application.id,
+            payload=_create_payload(),
+        )
+
+    assert (
+        db_session.query(NetworkConnection)
+        .filter(NetworkConnection.app_id == application.id)
+        .count()
+        == 0
+    )
+
+
+def test_service_rotate_updates_webhook_before_hash(application, db_session):
+    adapter = NoopAdapter()
+    service = _service(adapter)
+    connection, first_token = service.create(
+        db_session,
+        tenant_id=application.tenant_id,
+        app_id=application.id,
+        payload=_create_payload(),
+    )
+
+    _, second_token = service.rotate_ingest_token(
+        db_session, application.id, connection.id
+    )
+
+    assert second_token != first_token
+    assert adapter.configured[-1] == (connection, second_token)
+
+
+def test_service_delete_removes_webhook(application, db_session):
+    adapter = NoopAdapter()
+    service = _service(adapter)
+    connection, _ = service.create(
+        db_session,
+        tenant_id=application.tenant_id,
+        app_id=application.id,
+        payload=_create_payload(),
+    )
+
+    service.delete(db_session, application.id, connection.id)
+
+    assert adapter.deprovisioned == [connection]

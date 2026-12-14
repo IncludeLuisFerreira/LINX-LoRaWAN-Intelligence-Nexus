@@ -67,6 +67,37 @@ def test_rejects_private_loopback_and_link_local_hosts(base_url):
         validate_provider_base_url(base_url)
 
 
+def test_ttn_config_fills_lora_defaults():
+    config = validate_provider_config(
+        "ttn",
+        {
+            "base_url": "https://eu1.cloud.thethings.network",
+            "api_key": "secret",
+            "application_id": "app-1",
+        },
+    )
+    assert config["frequency_plan_id"] == "AU_915_928_FSB_2"
+    assert config["lorawan_version"] == "1.0.3"
+    assert config["lorawan_phy_version"] == "1.0.3-a"
+
+
+def test_ttn_config_accepts_lora_overrides():
+    config = validate_provider_config(
+        "ttn",
+        {
+            "base_url": "https://eu1.cloud.thethings.network",
+            "api_key": "secret",
+            "application_id": "app-1",
+            "frequency_plan_id": "EU_863_870_TTN",
+            "lorawan_version": "1.0.2",
+            "lorawan_phy_version": "1.0.2-b",
+        },
+    )
+    assert config["frequency_plan_id"] == "EU_863_870_TTN"
+    assert config["lorawan_version"] == "1.0.2"
+    assert config["lorawan_phy_version"] == "1.0.2-b"
+
+
 def test_ttn_config_rejects_private_base_url():
     with pytest.raises(ValidationError, match="base_url"):
         validate_provider_config(

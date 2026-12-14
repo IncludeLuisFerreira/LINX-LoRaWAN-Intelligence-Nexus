@@ -58,6 +58,11 @@ function ConnectionFormModal({
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [applicationId, setApplicationId] = useState('');
+  const [frequencyPlanId, setFrequencyPlanId] = useState(
+    'AU_915_928_FSB_2',
+  );
+  const [lorawanVersion, setLorawanVersion] = useState('1.0.3');
+  const [lorawanPhyVersion, setLorawanPhyVersion] = useState('1.0.3-a');
   const [isDefault, setIsDefault] = useState(true);
   const [validation, setValidation] = useState('');
 
@@ -80,6 +85,11 @@ function ConnectionFormModal({
       config.base_url = baseUrl.trim();
       config.api_key = apiKey.trim();
       config.application_id = applicationId.trim();
+      if (provider === 'ttn') {
+        config.frequency_plan_id = frequencyPlanId.trim();
+        config.lorawan_version = lorawanVersion.trim();
+        config.lorawan_phy_version = lorawanPhyVersion.trim();
+      }
     }
 
     setValidation('');
@@ -169,6 +179,37 @@ function ConnectionFormModal({
               onChange={(event) => setApplicationId(event.target.value)}
               disabled={busy}
             />
+            {provider === 'ttn' && (
+              <>
+                <Input
+                  label="Frequency plan"
+                  name="frequency_plan_id"
+                  value={frequencyPlanId}
+                  onChange={(event) =>
+                    setFrequencyPlanId(event.target.value)
+                  }
+                  disabled={busy}
+                />
+                <Input
+                  label="LoRaWAN version"
+                  name="lorawan_version"
+                  value={lorawanVersion}
+                  onChange={(event) =>
+                    setLorawanVersion(event.target.value)
+                  }
+                  disabled={busy}
+                />
+                <Input
+                  label="LoRaWAN PHY version"
+                  name="lorawan_phy_version"
+                  value={lorawanPhyVersion}
+                  onChange={(event) =>
+                    setLorawanPhyVersion(event.target.value)
+                  }
+                  disabled={busy}
+                />
+              </>
+            )}
           </>
         )}
         <label className="flex items-center gap-2 text-sm text-slate-700">

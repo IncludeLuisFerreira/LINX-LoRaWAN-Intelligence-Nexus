@@ -93,6 +93,31 @@ def test_normalize_ttn():
     assert event.radio.gateway_id == "gw-01"
 
 
+def test_normalize_ttn_join_accept():
+    event = _normalize(
+        "ttn",
+        {
+            "end_device_ids": {"dev_eui": DEV_EUI},
+            "join_accept": {"session_key_id": "..."},
+            "received_at": "2026-12-11T12:34:56.789Z",
+        },
+    )
+
+    assert event.event == "join"
+
+
+def test_normalize_ttn_ignores_non_list_rx_metadata():
+    event = _normalize(
+        "ttn",
+        {
+            "end_device_ids": {"dev_eui": DEV_EUI},
+            "uplink_message": {"rx_metadata": "invalid"},
+        },
+    )
+
+    assert event.radio is None
+
+
 def test_normalize_everynet():
     event = _normalize(
         "everynet",

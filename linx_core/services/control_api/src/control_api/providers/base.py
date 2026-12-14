@@ -67,6 +67,16 @@ class NetworkProviderAdapter(ABC):
     def validate_connection(self, connection: NetworkConnection) -> None:
         """Valida a configuração contra o provedor, falhando claramente."""
 
+    def configure_ingest(
+        self, connection: NetworkConnection, ingest_token: str
+    ) -> None:
+        """Registra o callback de ingestão, se o provedor suportar."""
+        return None
+
+    def deprovision_ingest(self, connection: NetworkConnection) -> None:
+        """Remove o callback de ingestão, se existir."""
+        return None
+
 
 def connection_config(connection: Any) -> dict[str, Any]:
     """Descriptografa ``config_encrypted`` só em memória.

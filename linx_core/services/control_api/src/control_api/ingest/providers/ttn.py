@@ -28,7 +28,9 @@ def normalize(
 ) -> CanonicalUplinkEvent:
     dev_eui = _dev_eui(raw)
     uplink = raw.get("uplink_message") or {}
-    rx_metadata = uplink.get("rx_metadata") or []
+    rx_metadata = uplink.get("rx_metadata")
+    if not isinstance(rx_metadata, list):
+        rx_metadata = []
     first_rx = rx_metadata[0] if rx_metadata else {}
     gateway_ids = first_rx.get("gateway_ids") or {}
     radio = make_radio(
@@ -36,7 +38,11 @@ def normalize(
         first_rx.get("snr"),
         gateway_ids.get("gateway_id") or first_rx.get("gateway_id"),
     )
-    event = "join" if raw.get("event") == "join" else "uplink"
+    event = (
+        "join"
+        if raw.get("event") == "join" or "join_accept" in raw
+        else "uplink"
+    )
     return build_event(
         event=event,
         provider=PROVIDER,

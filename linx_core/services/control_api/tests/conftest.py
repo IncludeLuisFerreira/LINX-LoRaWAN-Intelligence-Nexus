@@ -49,6 +49,7 @@ os.environ.setdefault(
 os.environ.setdefault(
     "LINX_ENCRYPTION_KEY", "test-linx-encryption-key-0123456789abcdef"
 )
+os.environ.setdefault("LINX_PUBLIC_BASE_URL", "https://linx.example.test")
 os.environ.setdefault(
     "EDGE_SERVICE_TOKEN", "test-edge-service-token-0123456789abcdef"
 )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from typing import Any
@@ -33,6 +34,8 @@ from control_api.providers.base import (
 from control_api.providers.factory import get_adapter
 
 AdapterFactory = Callable[[NetworkConnection], Any]
+
+logger = logging.getLogger(__name__)
 
 
 class NetworkConnectionError(Exception):
@@ -143,6 +146,7 @@ class NetworkConnectionService:
 
         token = generate_ingest_token()
         connection = NetworkConnection(
+            id=uuid.uuid4(),
             tenant_id=tenant_id,
             app_id=app_id,
             name=payload.name,
@@ -158,6 +162,7 @@ class NetworkConnectionService:
         adapter = self._adapter_factory(connection)
         try:
             adapter.validate_connection(connection)
+            adapter.configure_ingest(connection, token)
         except ProviderUnsupportedOperation as exc:
             raise InvalidProviderConfigError(str(exc)) from exc
         except ProviderError as exc:
@@ -205,6 +210,15 @@ class NetworkConnectionService:
         self, db: Session, app_id: uuid.UUID, connection_id: uuid.UUID
     ) -> None:
         connection = self.get(db, app_id, connection_id)
+        adapter = self._adapter_factory(connection)
+        try:
+            adapter.deprovision_ingest(connection)
+        except ProviderError as exc:
+            logger.warning(
+                "Failed to remove ingest callback for connection %s: %s",
+                connection.id,
+                exc,
+            )
         db.delete(connection)
         db.commit()
 
@@ -213,6 +227,13 @@ class NetworkConnectionService:
     ) -> tuple[NetworkConnection, str]:
         connection = self.get(db, app_id, connection_id)
         token = generate_ingest_token()
+        adapter = self._adapter_factory(connection)
+        try:
+            adapter.configure_ingest(connection, token)
+        except ProviderUnsupportedOperation as exc:
+            raise InvalidProviderConfigError(str(exc)) from exc
+        except ProviderError as exc:
+            raise InvalidProviderConfigError(str(exc)) from exc
         connection.ingest_token_hash = hash_ingest_token(
             token, settings.linx_key_pepper
         )

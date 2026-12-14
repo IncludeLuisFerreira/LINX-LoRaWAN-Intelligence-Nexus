@@ -49,6 +49,7 @@ data:
   # Signup Cognito: o identity_api chama a rota interna do control_api.
   # Use o nome do Service (control-api), não o nome do container.
   CONTROL_API_URL: "http://control-api.linx.svc.cluster.local:8000"
+  LINX_PUBLIC_BASE_URL: "https://api.seudominio.com"
   CONTROL_API_TIMEOUT_SECONDS: "10"
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"

@@ -32,6 +32,17 @@ from control_api.services.network_connection_service import (
 
 logger = logging.getLogger(__name__)
 
+_PROVIDER_LABELS = {
+    "chirpstack": "ChirpStack",
+    "ttn": "TTN",
+    "everynet": "Everynet",
+    "generic_ingest": "Generic ingest",
+}
+
+
+def _provider_label(provider_type: str) -> str:
+    return _PROVIDER_LABELS.get(provider_type, provider_type)
+
 
 def expand_telemetry_fields(sensor_type: str | None) -> list[TelemetryField]:
     """Expande o preset ``sensor_type`` em linhas ``TelemetryField``.
@@ -120,7 +131,8 @@ class DeviceService:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=(
-                    "Failed to validate device profile in ChirpStack: "
+                    "Failed to validate device profile in "
+                    f"{_provider_label(connection.provider_type)}: "
                     f"{exc.message}"
                 ),
             ) from exc
@@ -128,7 +140,8 @@ class DeviceService:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=(
-                    "Failed to provision device in ChirpStack: "
+                    "Failed to provision device in "
+                    f"{_provider_label(connection.provider_type)}: "
                     f"{exc.message}"
                 ),
             ) from exc

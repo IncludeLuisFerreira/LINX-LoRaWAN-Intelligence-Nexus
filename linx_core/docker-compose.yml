@@ -138,6 +138,7 @@ services:
       # API externa (#375): pepper/criptografia obrigatórios e Redis externo.
       - LINX_KEY_PEPPER=${LINX_KEY_PEPPER:?LINX_KEY_PEPPER must be set}
       - LINX_ENCRYPTION_KEY=${LINX_ENCRYPTION_KEY:?LINX_ENCRYPTION_KEY must be set}
+      - LINX_PUBLIC_BASE_URL=${LINX_PUBLIC_BASE_URL:-}
       - EXT_REDIS_URL=${EXT_REDIS_URL:-redis://redis:6379/2}
     # Porta canônica do control_api REST no host (loopback). Interno: 8000.
     # gRPC (50051) permanece interno.
