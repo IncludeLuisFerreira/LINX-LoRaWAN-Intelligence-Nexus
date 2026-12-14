@@ -80,7 +80,7 @@ class BoardDeliveryResponse(BaseModel):
     id: int
     integration_id: UUID4
     application_id: UUID4
-    event_id: UUID4
+    event_id: uuid.UUID
     event_type: str
     status: str
     attempts: int

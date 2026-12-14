@@ -147,3 +147,37 @@ def test_patch_without_credentials_preserves_token(
     assert patched.status_code == 200, patched.text
     assert patched.json()["enabled"] is False
     assert patched.json()["has_credentials"] is True
+
+
+def test_deliveries_accept_non_v4_event_id(db_session, jwt_private_key):
+    from uuid import UUID, uuid5
+
+    from linx_shared.models.board_delivery import BoardDelivery
+
+    tenant, application = _tenant_app(db_session)
+    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
+    created = client.post(
+        _path(tenant, application),
+        headers=headers,
+        json={"kind": "thingsboard", "config": {"base_url": "https://tb"}},
+    ).json()
+
+    event_id = uuid5(UUID(int=0), "fallback-event")
+    db_session.add(
+        BoardDelivery(
+            integration_id=UUID(created["id"]),
+            application_id=application.id,
+            event_id=event_id,
+            event_type="up",
+            status="success",
+            attempts=1,
+        )
+    )
+    db_session.commit()
+
+    resp = client.get(
+        f"{_path(tenant, application)}/{created['id']}/deliveries",
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()[0]["event_id"] == str(event_id)

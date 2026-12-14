@@ -234,7 +234,7 @@ fica para quando o API externo expuser boards; não criar código sem consumidor
 Hoje `telemetry_edge` está `Exited` porque `TELEMETRY_STORE_URL` aponta para
 `timescaledb-central`, que não existe em compose algum. Correção mínima:
 
-1. `infra/docker-compose.base.yml`: adicionar
+1. `linx_core/docker-compose.yml`: adicionar
    `timescaledb-central` (`timescale/timescaledb:2.13.1-pg14`, banco
    `telemetry`, user/senha do `.env`, volume próprio, rede `linx-network`,
    healthcheck `pg_isready`). O `TelemetryStore.init_schema` já cria schema,
@@ -292,7 +292,7 @@ a ponte assim que o worker B estiver ativo, para não duplicar entregas.
    `board_dispatch.py`.
 6. `telemetry_edge/fanout.py` (enqueue), `config.py` (settings), `main.py`
    (tasks do worker/retry no lifespan).
-7. `infra/docker-compose.base.yml` + `scripts/dev-stack.sh` (ambiente).
+7. `linx_core/docker-compose.yml` + `scripts/dev-stack.sh` (ambiente).
 8. Testes: transform (numéricos/strings/bool/ts), adapter (payload,
    401→dead, 5xx→retry), dispatcher (isolamento por app, filtro de evento,
    cache), rotas (token nunca retornado, isolamento de tenant/app).
