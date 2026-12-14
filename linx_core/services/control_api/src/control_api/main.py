@@ -33,6 +33,9 @@ from control_api.routes.application import router as application_router
 from control_api.routes.application_status import (
     router as application_status_router,
 )
+from control_api.routes.board_integrations import (
+    router as board_integrations_router,
+)
 from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
 from control_api.routes.downlinks import router as downlinks_router
@@ -217,6 +220,7 @@ def create_app() -> FastAPI:
     application.include_router(external_router)
     application.include_router(webhooks_router)
     application.include_router(webhooks_jwt_router)
+    application.include_router(board_integrations_router)
 
     return application
 
