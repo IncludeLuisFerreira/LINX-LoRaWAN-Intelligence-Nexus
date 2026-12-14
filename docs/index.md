@@ -21,7 +21,7 @@ A conectividade LoRaWAN é provida pela rede de Gateways operada pela própria s
   - `jobs_status_worker/` — consumidor de eventos de status dos jobs.
   - `notifications_api/` — serviço interno de notificações (Telegram + SMTP).
   - `integration_edge/` — borda da API externa headless, autenticada por credenciais de integração.
-  - `telemetry_edge/` — caminho central de telemetria: stream agregado, store e fan-out.
+  - `telemetry_edge/` — caminho central de telemetria: stream agregado, store e fan-out; inclui a saída para boards IoT (ThingsBoard).
 - `middleware/` — Camada de middleware: `services/routing/` roteia uplinks MQTT do ChirpStack para a exchange RabbitMQ do tenant; `services/client_agent/` é o agente por tenant (health local, sem gRPC — `agent_bridge` deprecado na #336). A validação de credenciais do plano de controle fica no `identity_api` (`linx_core/`).
 - `client/` — Ambiente isolado do cliente: dashboard (`frontend/`), consumidor de telemetria (`services/telemetry_consumer/`) e TimescaleDB (`db/`).
 - `infra/` — Infraestrutura base: stack ChirpStack v4 dockerizada (Network Server, Gateway Bridge, MQTT, PostgreSQL), manifests Kubernetes em `kubernetes/` e cluster K3s em Terraform em `terraform/`.

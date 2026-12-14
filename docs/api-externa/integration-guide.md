@@ -746,3 +746,11 @@ recursos de outra aplicação.
   console.
 - A API key não é aceita em query string; para SSE no browser use somente o
   ticket efêmero.
+
+## 10. Saída para ThingsBoard
+
+Além da API externa de entrada, o LINX publica a telemetria coletada em boards
+IoT. A configuração é por aplicação (UI em **Integrações → Integração
+ThingsBoard** ou rota JWT `board-integrations`) e o envio usa a Device HTTP API
+do ThingsBoard. Detalhes, contrato e troubleshooting:
+[Integração de saída com o ThingsBoard](../integracoes/thingsboard.md).
