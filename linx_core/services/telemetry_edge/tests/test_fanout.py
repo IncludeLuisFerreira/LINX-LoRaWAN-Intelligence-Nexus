@@ -10,7 +10,12 @@ from uuid import uuid4
 import pytest
 import redis.asyncio as redis_asyncio
 
-from telemetry_edge.fanout import Fanout, stream_channel, webhook_queue
+from telemetry_edge.fanout import (
+    Fanout,
+    board_queue,
+    stream_channel,
+    webhook_queue,
+)
 from telemetry_edge.models import TelemetryItem
 
 REDIS_URL = os.environ.get("EXT_REDIS_URL", "redis://localhost:55439/7")
@@ -78,3 +83,14 @@ async def test_webhook_enqueue_isolated_by_app(fanout):
     assert await fanout.dequeue_webhook(app_b) is None
     assert await fanout.client.llen(webhook_queue(app_b)) == 0
     assert stream_channel(app_a) != stream_channel(app_b)
+
+
+async def test_board_enqueue_isolated_by_app(fanout):
+    app_a = f"app-a-{uuid4().hex[:8]}"
+    app_b = f"app-b-{uuid4().hex[:8]}"
+
+    await fanout.publish(app_a, _item())
+
+    assert await fanout.dequeue_board(app_a) is not None
+    assert await fanout.dequeue_board(app_b) is None
+    assert await fanout.client.llen(board_queue(app_b)) == 0
