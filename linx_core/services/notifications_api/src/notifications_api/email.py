@@ -73,10 +73,12 @@ def send_email(
             smtp.send_message(message)
     except (smtplib.SMTPException, OSError) as exc:
         error_name = type(exc).__name__
+        detail = " ".join(str(exc).split())[:300]
         logger.warning(
-            "email delivery failed recipients=%s error=%s",
+            "email delivery failed recipients=%s error=%s detail=%s",
             len(recipients),
             error_name,
+            detail,
         )
         raise NotificationDeliveryError(
             "email", f"request failed ({error_name})"

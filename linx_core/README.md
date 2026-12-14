@@ -712,7 +712,7 @@ Resposta esperada (`200`):
 | `TELEGRAM_DEFAULT_CHAT_ID` | Chat de fallback quando a aplicação não define `telegram_chat_id`. | *(vazio)* |
 | `SMTP_HOST` / `SMTP_PORT` | Servidor SMTP e porta. | *(vazio)* / `587` |
 | `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` | Credenciais e remetente do e-mail. | *(vazio)* |
-| `SMTP_USE_TLS` / `SMTP_USE_SSL` | STARTTLS (587) ou TLS implícito (465). | `true` / `false` |
+| `SMTP_USE_TLS` / `SMTP_USE_SSL` | STARTTLS (587) ou TLS implícito (465). Aliases: `SMTP_STARTTLS` / `SMTP_SSL`. | `true` / `false` |
 | `NOTIFICATION_APPS` | JSON por `application_id` com `channels`, `telegram_chat_id` e `email_to`. | `{}` |
 | `GRPC_HOST`          | Endereço de bind do `control_api` (gRPC).                        | `0.0.0.0`                       |
 | `GRPC_PORT`          | Porta do `control_api` (gRPC).                                   | `50051`                         |

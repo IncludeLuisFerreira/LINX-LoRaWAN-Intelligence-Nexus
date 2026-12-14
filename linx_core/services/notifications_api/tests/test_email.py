@@ -1,3 +1,4 @@
+import logging
 import smtplib
 
 import pytest
@@ -140,3 +141,24 @@ def test_send_email_smtp_error_is_delivery_error():
             smtp_factory=BrokenSMTP,
         )
     assert "secret" not in str(exc.value)
+
+
+def test_send_email_logs_smtp_failure_reason(caplog):
+    caplog.set_level(logging.WARNING)
+
+    class BrokenSMTP(FakeSMTP):
+        def login(self, user, password):
+            raise smtplib.SMTPAuthenticationError(535, b"bad credentials")
+
+    with pytest.raises(NotificationDeliveryError):
+        send_email(
+            "a@test",
+            "s",
+            "b",
+            settings=_settings(),
+            smtp_factory=BrokenSMTP,
+        )
+
+    assert "SMTPAuthenticationError" in caplog.text
+    assert "bad credentials" in caplog.text
+    assert "secret" not in caplog.text

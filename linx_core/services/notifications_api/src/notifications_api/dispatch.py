@@ -95,6 +95,60 @@ def resolve_notification_target(
     )
 
 
+def _run_telegram(
+    target: NotificationTarget,
+    message: str,
+    settings: NotificationSettings,
+    telegram_sender: Callable[..., None],
+) -> ChannelResult:
+    """Entrega para todos os chats, isolando falhas por destinatário."""
+    chat_ids = target.telegram_chat_ids or (
+        (target.telegram_chat_id,) if target.telegram_chat_id else ()
+    )
+    if not chat_ids:
+        return ChannelResult(
+            "telegram",
+            False,
+            "telegram_chat_id is not configured",
+        )
+
+    failures: list[str] = []
+    delivered = 0
+    for chat_id in chat_ids:
+        try:
+            telegram_sender(
+                chat_id=chat_id,
+                message=message,
+                settings=settings,
+            )
+        except NotificationError as exc:
+            failures.append(f"{chat_id}: {exc.message}")
+            logger.warning(
+                "telegram recipient failed chat_id=%s error=%s",
+                chat_id,
+                exc.message,
+            )
+        except Exception as exc:  # noqa: BLE001 - isola destinatário
+            failures.append(f"{chat_id}: unexpected delivery error")
+            logger.exception(
+                "telegram recipient crashed chat_id=%s error=%s",
+                chat_id,
+                type(exc).__name__,
+            )
+        else:
+            delivered += 1
+
+    if delivered:
+        if failures:
+            logger.warning(
+                "telegram partial delivery delivered=%s failed=%s",
+                delivered,
+                len(failures),
+            )
+        return ChannelResult("telegram", True)
+    return ChannelResult("telegram", False, "; ".join(failures)[:500])
+
+
 def _run_channel(
     channel: NotificationChannel,
     target: NotificationTarget,
@@ -104,36 +158,22 @@ def _run_channel(
     telegram_sender: Callable[..., None],
     email_sender: Callable[..., None],
 ) -> ChannelResult:
+    if channel == "telegram":
+        return _run_telegram(target, message, settings, telegram_sender)
+
     try:
-        if channel == "telegram":
-            chat_ids = target.telegram_chat_ids or (
-                (target.telegram_chat_id,) if target.telegram_chat_id else ()
+        if not target.email_to:
+            return ChannelResult(
+                channel,
+                False,
+                "email_to is not configured",
             )
-            if not chat_ids:
-                return ChannelResult(
-                    channel,
-                    False,
-                    "telegram_chat_id is not configured",
-                )
-            for chat_id in chat_ids:
-                telegram_sender(
-                    chat_id=chat_id,
-                    message=message,
-                    settings=settings,
-                )
-        else:
-            if not target.email_to:
-                return ChannelResult(
-                    channel,
-                    False,
-                    "email_to is not configured",
-                )
-            email_sender(
-                to=list(target.email_to),
-                subject=subject,
-                body=message,
-                settings=settings,
-            )
+        email_sender(
+            to=list(target.email_to),
+            subject=subject,
+            body=message,
+            settings=settings,
+        )
     except NotificationError as exc:
         logger.warning(
             "notification channel failed channel=%s error=%s",
