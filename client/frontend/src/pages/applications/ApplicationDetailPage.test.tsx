@@ -28,6 +28,12 @@ const base = 'http://localhost:8000/api/v1';
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 beforeEach(() => {
   auth.permissions = ['downlink:create'];
+  server.use(
+    http.get(
+      '*/applications/:appId/board-integrations*',
+      () => HttpResponse.json([]),
+    ),
+  );
 });
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -85,6 +91,17 @@ function renderDetail(tenantId: string, appId: string) {
 }
 
 describe('ApplicationDetailPage', () => {
+  it('renders the ThingsBoard integration card', async () => {
+    const { tenantId, appId } = await firstTenantAndApp();
+    renderDetail(tenantId, appId);
+
+    await userEvent.click(
+      await screen.findByRole('tab', { name: 'Integrações' }),
+    );
+
+    expect(await screen.findByText('Integração ThingsBoard')).toBeTruthy();
+    expect(await screen.findByText('Nenhuma integração')).toBeTruthy();
+  });
   it('renders the app and shows an empty device state', async () => {
     const { tenantId, appId, appName } = await firstTenantAndApp();
 

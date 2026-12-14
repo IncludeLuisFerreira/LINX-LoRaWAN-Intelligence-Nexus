@@ -35,6 +35,7 @@ import {
 } from './ApplicationFormModal';
 import { ApiCredentialsCard } from './ApiCredentialsCard';
 import { NetworkConnectionsCard } from './NetworkConnectionsCard';
+import { BoardIntegrationCard } from './BoardIntegrationCard';
 import { NotificationContactsCard } from './NotificationContactsCard';
 import { WebhooksCard } from './WebhooksCard';
 
@@ -350,6 +351,7 @@ export default function ApplicationDetailPage() {
               <div className="space-y-4">
                 <ApiCredentialsCard tenantId={tenantId} appId={appId} />
                 <NetworkConnectionsCard tenantId={tenantId} appId={appId} />
+                <BoardIntegrationCard tenantId={tenantId} appId={appId} />
                 <NotificationContactsCard appId={appId} />
                 <WebhooksCard tenantId={tenantId} appId={appId} />
               </div>
