@@ -933,6 +933,20 @@ export const handlers = [
     },
   ),
 
+  // --- ME (perfil do usuário autenticado) ---
+  http.get('*/api/v1/me', () => HttpResponse.json(mockUsers[0])),
+
+  http.patch('*/api/v1/me', async ({ request }) => {
+    const body = (await request.json()) as {
+      email?: string;
+      note?: string;
+    };
+    if (body.email !== undefined) mockUsers[0].email = body.email;
+    if (body.note !== undefined) mockUsers[0].note = body.note;
+    mockUsers[0].updated_at = now();
+    return HttpResponse.json(mockUsers[0]);
+  }),
+
   // --- ALERTS (#87) ---
   // Contrato previsto: GET /alerts paginado por skip/limit, com cursor
   // incremental `since` e escopo ao tenant do JWT no backend. Enquanto a rota

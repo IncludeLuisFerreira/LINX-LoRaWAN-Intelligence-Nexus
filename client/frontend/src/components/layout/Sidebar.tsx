@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import { cn } from '../../utils/cn';
 import {
   Activity,
@@ -25,9 +26,10 @@ const navItems = [
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  footer?: ReactNode;
 }
 
-export function Sidebar({ isOpen, onClose }: SidebarProps) {
+export function Sidebar({ isOpen, onClose, footer }: SidebarProps) {
   const linkClass = ({ isActive }: { isActive: boolean }) =>
     cn(
       'flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors',
@@ -52,9 +54,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         )}
       >
         <div className="flex h-16 items-center gap-2 border-b border-border px-5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-500 text-sm font-bold text-white">
-            Lx
-          </span>
+          <img src="/logo.svg" alt="Logo LINX" className="h-10 w-10" />
           <span className="text-lg font-bold tracking-wide text-slate-800">
             LINX
           </span>
@@ -73,6 +73,8 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
             </NavLink>
           ))}
         </nav>
+
+        {footer && <div className="border-t border-border p-3">{footer}</div>}
       </aside>
     </>
   );

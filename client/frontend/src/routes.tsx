@@ -26,6 +26,7 @@ const Dashboard = lazy(() => import('./pages/dashboard/Dashboard'));
 const Login = lazy(() => import('./pages/Login'));
 const AuthCallback = lazy(() => import('./pages/AuthCallback'));
 const NotFound = lazy(() => import('./pages/NotFound'));
+const Profile = lazy(() => import('./pages/profile/Profile'));
 
 export function AppRoutes() {
   return (
@@ -75,6 +76,7 @@ export function AppRoutes() {
           <Route path="/history" element={<History />} />
           <Route path="/status" element={<SystemStatus />} />
           <Route path="/onboarding" element={<OnboardingWizard />} />
+          <Route path="/profile" element={<Profile />} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
