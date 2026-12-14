@@ -20,8 +20,12 @@ from telemetry_consumer.db import (
 )
 from telemetry_consumer.log_redaction import install_ticket_redaction
 from telemetry_consumer.routers.telemetry import router as telemetry_router
-from telemetry_consumer.rules_engine import RulesEngine
+from telemetry_consumer.rules_engine import RulesEngine, RuleViolation
 from telemetry_consumer.rules_repository import RulesRepository
+from telemetry_consumer.violation_reporter import (
+    ViolationReporter,
+    build_violation_id,
+)
 
 install_ticket_redaction()
 
@@ -38,6 +42,7 @@ def create_app(
     db_probe: Callable[..., Awaitable[bool]] = probe_db,
     rules_engine: RulesEngine | None = None,
     rules_repository: RulesRepository | None = None,
+    violation_reporter: ViolationReporter | None = None,
 ) -> FastAPI:
     configure_logging("telemetry-consumer", fallback_to_text=True)
     app_settings = settings or ConsumerSettings()
@@ -45,6 +50,9 @@ def create_app(
     repository = rules_repository or RulesRepository(
         refresh_seconds=app_settings.rules_refresh_seconds,
         failure_backoff_seconds=app_settings.rules_failure_backoff_seconds,
+    )
+    reporter = violation_reporter or ViolationReporter.from_settings(
+        app_settings
     )
 
     @asynccontextmanager
@@ -143,7 +151,7 @@ def create_app(
                 rules = await repository.rules_for(pool, app_settings.app_id)
                 if not rules:
                     return
-                engine.evaluate_all(
+                violations = engine.evaluate_all(
                     rules,
                     app_id=app_settings.app_id,
                     dev_eui=envelope["dev_eui"],
@@ -153,6 +161,47 @@ def create_app(
                 logger.warning(
                     "avaliação de regras falhou; ingestão segue: %s", exc
                 )
+                return
+            await report_violations(envelope, violations)
+
+        async def report_violations(
+            envelope: dict[str, Any], violations: list[RuleViolation]
+        ) -> None:
+            """Reporta cada violação ao control_api, sem afetar a ingestão.
+
+            Envia em paralelo para que o tempo total fique próximo de um
+            ``ReportViolation`` por violação, e não a soma de timeouts quando
+            o ``control_api`` fica lento (evita estourar o handler e perder
+            alertas não reportados no retry).
+            """
+            if reporter is None or not violations:
+                return
+
+            async def report_one(violation: RuleViolation) -> None:
+                violation_id = build_violation_id(
+                    app_id=app_settings.app_id,
+                    rule_id=violation.rule_id,
+                    dev_eui=violation.dev_eui,
+                    timestamp=str(envelope["timestamp"]),
+                    event_type=str(envelope["event_type"]),
+                )
+                try:
+                    await asyncio.to_thread(
+                        reporter.report,
+                        violation,
+                        violation_id=violation_id,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "envio da violação da regra %s falhou; ingestão "
+                        "segue: %s",
+                        violation.rule_id,
+                        exc,
+                    )
+
+            await asyncio.gather(
+                *(report_one(violation) for violation in violations)
+            )
 
         consumer = consumer_factory(
             app_settings, asyncio.get_running_loop(), handler
@@ -164,6 +213,10 @@ def create_app(
             yield
         finally:
             await asyncio.to_thread(consumer.stop)
+            if reporter is not None:
+                close = getattr(reporter, "close", None)
+                if callable(close):
+                    close()
             current_pool = app.state.db_pool
             if current_pool is not None:
                 await current_pool.close()
@@ -174,6 +227,7 @@ def create_app(
     app.state.settings = app_settings
     app.state.rules_engine = engine
     app.state.rules_repository = repository
+    app.state.violation_reporter = reporter
 
     @app.get("/health")
     async def health(request: Request, response: Response) -> dict[str, Any]:
@@ -210,6 +264,10 @@ def create_app(
         if not healthy:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         rules_stats = state.rules_engine.stats.snapshot()
+        if reporter is not None:
+            reporter_stats = reporter.stats.snapshot()
+        else:
+            reporter_stats = {"reported": 0, "failed": 0}
         return {
             "status": "ok" if healthy else "degraded",
             "db": db_ok,
@@ -225,6 +283,8 @@ def create_app(
             "rules_evaluated": rules_stats["evaluated"],
             "violations": rules_stats["violations"],
             "rule_errors": rules_stats["errors"],
+            "alerts_reported": reporter_stats["reported"],
+            "alerts_report_failed": reporter_stats["failed"],
         }
 
     app.include_router(telemetry_router)

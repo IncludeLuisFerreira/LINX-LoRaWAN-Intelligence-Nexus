@@ -36,9 +36,22 @@ services:
       # Chave pública RS256 para validar tickets type=ws emitidos pelo
       # identity_api. Sem ela o WebSocket falha fechado (4401).
       - JWT_PUBLIC_KEY=${JWT_PUBLIC_KEY:?JWT_PUBLIC_KEY must be set}
+      # ReportViolation (#419): envia violações de regra ao control_api.
+      # Desligado se TARGET ou TOKEN estiverem vazios.
+      - CONTROL_API_GRPC_TARGET=${CONTROL_API_GRPC_TARGET:-control_api:50051}
+      - AGENT_REPORT_TOKEN=${AGENT_REPORT_TOKEN:-}
+      - CONTROL_API_GRPC_TIMEOUT_SECONDS=${CONTROL_API_GRPC_TIMEOUT_SECONDS:-5}
+      - CONTROL_API_GRPC_ALLOW_INSECURE=${CONTROL_API_GRPC_ALLOW_INSECURE:-false}
+      - CONTROL_API_GRPC_CA_CERT_PATH=${CONTROL_API_GRPC_CA_CERT_PATH:-}
+      - CONTROL_API_GRPC_CERT_CHAIN_PATH=${CONTROL_API_GRPC_CERT_CHAIN_PATH:-}
+      - CONTROL_API_GRPC_PRIVATE_KEY_PATH=${CONTROL_API_GRPC_PRIVATE_KEY_PATH:-}
     # Porta canônica do telemetry_consumer (loopback). Interno: 8000.
     ports:
       - "127.0.0.1:8011:8000"
+    # O control_api (gRPC ReportViolation) vive na linx-network.
+    networks:
+      - default
+      - linx-network
     depends_on:
       timescaledb:
         condition: service_healthy
