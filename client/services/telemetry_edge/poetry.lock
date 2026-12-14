@@ -601,7 +601,7 @@ files = [
 
 [package.dependencies]
 cffi = [
-    {version = ">=2.0.0", markers = "python_full_version < \"3.15.0\" and platform_python_implementation != \"PyPy\""},
+    {version = ">=2.0.0", markers = "platform_python_implementation != \"PyPy\""},
     {version = ">=2.1.1", markers = "python_full_version >= \"3.15.0\" and platform_python_implementation != \"PyPy\""},
 ]
 
@@ -1936,6 +1936,25 @@ files = [
 ]
 
 [[package]]
+name = "redis"
+version = "5.3.1"
+description = "Python client for Redis database and key-value store"
+optional = false
+python-versions = ">=3.8"
+groups = ["main"]
+files = [
+    {file = "redis-5.3.1-py3-none-any.whl", hash = "sha256:dc1909bd24669cc31b5f67a039700b16ec30571096c5f1f0d9d2324bff31af97"},
+    {file = "redis-5.3.1.tar.gz", hash = "sha256:ca49577a531ea64039b5a36db3d6cd1a0c7a60c34124d46924a45b956e8cf14c"},
+]
+
+[package.dependencies]
+PyJWT = ">=2.9.0"
+
+[package.extras]
+hiredis = ["hiredis (>=3.0.0)"]
+ocsp = ["cryptography (>=36.0.1)", "pyopenssl (==23.2.1)", "requests (>=2.31.0)"]
+
+[[package]]
 name = "sqlalchemy"
 version = "2.1.10"
 description = "Database Abstraction Library"
@@ -2139,7 +2158,7 @@ description = "Fast implementation of asyncio event loop on top of libuv"
 optional = false
 python-versions = ">=3.9"
 groups = ["main"]
-markers = "platform_python_implementation != \"PyPy\" and sys_platform != \"win32\" and sys_platform != \"cygwin\""
+markers = "sys_platform != \"win32\" and sys_platform != \"cygwin\" and platform_python_implementation != \"PyPy\""
 files = [
     {file = "uvloop-0.24.0-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:ccc92ce1e88bab9ab6418648b4499876d1e9c086b84b00528ba1adb18cf94694"},
     {file = "uvloop-0.24.0-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:ede335c8e4dedef1107aec41047f99efd37e65ef6de8101d5b6922b7a9cf5680"},
@@ -2416,4 +2435,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<4.0"
-content-hash = "651ad2e3a98020483ebc5cfd12e1aa8fa3b3f02716687c4e6a20ea2413702d49"
+content-hash = "0a6e83125c69547bc7c2c02efc64959d6742c08f5d9878acdd5e2da546e48b46"

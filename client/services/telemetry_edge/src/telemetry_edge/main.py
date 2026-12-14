@@ -1,12 +1,15 @@
 """Entrypoint HTTP do telemetry_edge do tenant.
 
 O serviço lê o TimescaleDB local da aplicação (o ``telemetry_consumer`` é o
-único escritor da tabela ``telemetry``). Nesta base ele expõe histórico em
-``/internal/v1`` e ``/api/v1/ext/v1``, além de ``/healthz`` e ``/readyz``.
+único escritor da tabela ``telemetry``). Consome a fila própria do tenant no
+RabbitMQ apenas para fan-out ao vivo (SSE/webhooks) sem gravar no store. Expõe
+histórico, SSE e tickets em ``/internal/v1`` e ``/api/v1/ext/v1``, além de
+``/healthz`` e ``/readyz``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
@@ -16,8 +19,11 @@ from fastapi.responses import JSONResponse
 
 from telemetry_edge import config as config_module
 from telemetry_edge.config import ConsumerSettings
+from telemetry_edge.consumer import TelemetryConsumer
+from telemetry_edge.fanout import Fanout
 from telemetry_edge.history import router as history_router
 from telemetry_edge.store import TelemetryStore
+from telemetry_edge.stream import router as stream_router
 
 logger = logging.getLogger(__name__)
 
@@ -28,22 +34,39 @@ EXTERNAL_PREFIX = "/api/v1/ext/v1"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    app_settings: ConsumerSettings = app.state.settings
+    app_settings: ConsumerSettings = (
+        getattr(app.state, "settings", None) or config_module.settings
+    )
     store = TelemetryStore(
         app_settings.store_dsn,
         schema=app_settings.store_schema,
         min_size=app_settings.store_min_size,
         max_size=app_settings.store_max_size,
     )
+    fanout = Fanout(app_settings.ext_redis_url)
     await store.connect()
+    await fanout.connect()
+
+    async def handle(app_id: str, item) -> None:
+        # O telemetry_consumer é o único escritor da tabela `telemetry`.
+        # O edge do tenant apenas difunde o evento ao vivo.
+        await fanout.publish(app_id, item)
+
+    consumer = TelemetryConsumer(app_settings, handle)
     app.state.store = store
+    app.state.fanout = fanout
+    app.state.consumer = consumer
+    consumer.start(asyncio.get_running_loop())
     logger.info(
-        "telemetry-edge do tenant iniciado (app_id=%s)",
+        "telemetry-edge do tenant iniciado (app_id=%s, fila=%s)",
         app_settings.app_id,
+        app_settings.edge_queue_name,
     )
     try:
         yield
     finally:
+        consumer.stop()
+        await fanout.close()
         await store.close()
 
 
@@ -87,6 +110,7 @@ def register_routes(application: FastAPI) -> None:
         return JSONResponse({"status": "ok"})
 
     for prefix in (INTERNAL_PREFIX, EXTERNAL_PREFIX):
+        application.include_router(stream_router, prefix=prefix)
         application.include_router(history_router, prefix=prefix)
 
 

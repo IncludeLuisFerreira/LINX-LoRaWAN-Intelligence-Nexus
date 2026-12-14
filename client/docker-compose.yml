@@ -17,6 +17,17 @@ services:
     # Porta canônica do TimescaleDB por-app (loopback). Interno: 5432.
     ports:
       - "127.0.0.1:5433:5432"
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   telemetry_consumer:
     build:
       context: ..
@@ -63,6 +74,8 @@ services:
     env_file: .env
     environment:
       - APP_ID=${APP_ID}
+      - RABBIT_URL=${RABBIT_URL}
+      - EXT_REDIS_URL=${EXT_REDIS_URL:-redis://redis:6379/0}
       - DB_HOST=timescaledb
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
@@ -77,6 +90,8 @@ services:
       - linx-network
     depends_on:
       timescaledb:
+        condition: service_healthy
+      redis:
         condition: service_healthy
   frontend:
     build:
@@ -155,6 +170,7 @@ services:
 
 volumes:
   timescaledb_data:
+  redis_data:
 
 networks:
   linx-network:

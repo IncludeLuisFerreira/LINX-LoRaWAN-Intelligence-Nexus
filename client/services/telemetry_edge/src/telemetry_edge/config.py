@@ -41,8 +41,34 @@ def _require_secret(env_var: str, value: str | None) -> str:
     return cleaned
 
 
+def _require_url(env_var: str, value: str | None) -> str:
+    cleaned = (value or "").strip()
+    if not cleaned:
+        raise ValueError(
+            f"{env_var} is required and must not be empty; set it in the "
+            "environment before starting the service."
+        )
+    lowered = cleaned.lower()
+    if "guest:guest" in lowered:
+        raise ValueError(
+            f"{env_var} uses the insecure default credential "
+            "'guest:guest'; set unique credentials in the environment "
+            "before starting."
+        )
+    if "changeme" in lowered or "change-me" in lowered:
+        raise ValueError(
+            f"{env_var} contains a placeholder credential; set a real "
+            "connection string in the environment before starting."
+        )
+    return cleaned
+
+
 class ConsumerSettings(BaseSettings):
     app_id: str = ""
+    rabbit_url: str = Field(default="", repr=False)
+    rabbit_prefetch_count: int = 50
+    consumer_handler_timeout_seconds: float = 30.0
+    ext_redis_url: str = "redis://localhost:6379/0"
     db_host: str = "timescaledb"
     db_port: int = 5432
     db_user: str = "tenant"
@@ -78,10 +104,27 @@ class ConsumerSettings(BaseSettings):
             )
         return cleaned
 
+    @field_validator("rabbit_url")
+    @classmethod
+    def _validate_rabbit_url(cls, value: str) -> str:
+        return _require_url("RABBIT_URL", value)
+
     @field_validator("db_password")
     @classmethod
     def _validate_db_password(cls, value: str) -> str:
         return _require_secret("DB_PASSWORD", value)
+
+    @property
+    def edge_queue_name(self) -> str:
+        return f"linx.telemetry.edge.{self.app_id}"
+
+    @property
+    def rabbit_exchange(self) -> str:
+        return f"linx.telemetry.{self.app_id}"
+
+    @property
+    def edge_binding_key(self) -> str:
+        return f"application.{self.app_id}.#"
 
     @property
     def store_dsn(self) -> str:

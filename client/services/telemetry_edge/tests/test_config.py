@@ -33,6 +33,10 @@ def test_defaults_are_tenant_scoped():
     assert settings.db_user == "tenant"
     assert settings.db_name == "tenantdb"
     assert settings.stream_ticket_ttl_seconds == 60
+    assert settings.edge_queue_name == "linx.telemetry.edge.app-a"
+    assert settings.rabbit_exchange == "linx.telemetry.app-a"
+    assert settings.edge_binding_key == "application.app-a.#"
+    assert settings.ext_redis_url == "redis://localhost:6379/0"
 
 
 def test_empty_app_id_fails():
