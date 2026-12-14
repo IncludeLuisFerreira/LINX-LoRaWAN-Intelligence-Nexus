@@ -495,9 +495,10 @@ class Demo:
         self.mqtt_container = self._find_mosquitto()
 
         print("\n=== demo pronta ===")
-        print(f"LINX dashboard: {self.linx_base}/dashboards/"
-              f"{self.app_id}")
-        print("LINX telemetria: " + self.linx_base + "/devices")
+        print(f"LINX dashboard: {self.args.linx_frontend_url.rstrip('/')}"
+              f"/dashboard/{self.app_id}")
+        print("LINX devices: " + self.args.linx_frontend_url.rstrip("/")
+              + "/devices")
         print(f"ThingsBoard: {self.tb_base}/dashboards/{self.dashboard_id}")
         print(f"sensor: {self.args.dev_eui}  app: {self.app_id}")
         print("Ctrl+C para encerrar o loop.\n")
@@ -549,6 +550,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "TB_DASHBOARD_NAME", "LINX Demo"))
     parser.add_argument("--template", default=os.getenv(
         "TB_TEMPLATE_DASHBOARD", "Thermostats"))
+    parser.add_argument("--linx-frontend-url", default=os.getenv(
+        "LINX_FRONTEND_URL", "http://127.0.0.1:8088"))
     parser.add_argument("--interval", type=float, default=float(
         os.getenv("INTERVAL", "3")))
     parser.add_argument("--once", action="store_true")
