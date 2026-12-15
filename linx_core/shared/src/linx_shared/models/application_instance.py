@@ -57,6 +57,11 @@ class ApplicationInstance(Base):
         nullable=True,
     )
 
+    telemetry_edge_url: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
     status: Mapped[str] = mapped_column(
         String(20),
         default="pending",

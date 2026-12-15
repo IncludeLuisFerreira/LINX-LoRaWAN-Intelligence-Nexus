@@ -1,8 +1,10 @@
 import secrets
+import uuid
 from typing import Literal
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import HTTPException, status
 from linx_shared.core.config import (
     Settings,
     require_connection_string,
@@ -13,7 +15,10 @@ from linx_shared.crypto import (
     AppKeyCryptoError,
     load_app_key_encryption_key,
 )
+from linx_shared.models.application_instance import ApplicationInstance
 from pydantic import Field, ValidationInfo, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 
 class ControleSettings(Settings):
@@ -266,3 +271,20 @@ class ControleSettings(Settings):
 
 
 settings = ControleSettings()  # type: ignore[call-arg]
+
+
+def _tenant_edge_base_url(db: Session, app_id: uuid.UUID) -> str:
+    """URL do telemetry_edge do tenant; ``503`` se não configurada."""
+    instance = db.scalar(
+        select(ApplicationInstance).where(ApplicationInstance.app_id == app_id)
+    )
+    base_url = (
+        (instance.telemetry_edge_url if instance is not None else None) or ""
+    ).strip()
+    base_url = base_url.rstrip("/")
+    if not base_url:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telemetry edge not configured for application",
+        )
+    return base_url

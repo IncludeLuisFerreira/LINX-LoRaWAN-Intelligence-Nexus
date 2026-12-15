@@ -25,6 +25,10 @@ from telemetry_edge.fanout import Fanout
 from telemetry_edge.history import router as history_router
 from telemetry_edge.store import TelemetryStore
 from telemetry_edge.stream import router as stream_router
+from telemetry_edge.webhook_admin import (
+    SqlAlchemyWebhookAdminRepository,
+)
+from telemetry_edge.webhook_admin import router as webhook_admin_router
 from telemetry_edge.webhook_delivery import WebhookDeliveryService
 from telemetry_edge.webhook_dispatch import (
     SqlAlchemyWebhookRepository,
@@ -56,9 +60,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     fanout = Fanout(app_settings.ext_redis_url)
     webhook_repository = SqlAlchemyWebhookRepository(app_settings.store_dsn)
+    webhook_admin_repository = SqlAlchemyWebhookAdminRepository(
+        app_settings.store_dsn
+    )
     await store.connect()
     await fanout.connect()
     await webhook_repository.connect()
+    await webhook_admin_repository.connect()
 
     async def handle(app_id: str, item) -> None:
         # O telemetry_consumer é o único escritor da tabela `telemetry`.
@@ -101,6 +109,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.fanout = fanout
     app.state.consumer = consumer
     app.state.webhook_repository = webhook_repository
+    app.state.webhook_admin_repository = webhook_admin_repository
     app.state.webhook_delivery_service = delivery_service
     app.state.webhook_worker = webhook_worker
     app.state.webhook_retry_executor = retry_executor
@@ -123,6 +132,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         await delivery_service.close()
         await webhook_repository.close()
+        await webhook_admin_repository.close()
         await fanout.close()
         await store.close()
 
@@ -169,6 +179,7 @@ def register_routes(application: FastAPI) -> None:
     for prefix in (INTERNAL_PREFIX, EXTERNAL_PREFIX):
         application.include_router(stream_router, prefix=prefix)
         application.include_router(history_router, prefix=prefix)
+    application.include_router(webhook_admin_router)
 
 
 app = create_app()
