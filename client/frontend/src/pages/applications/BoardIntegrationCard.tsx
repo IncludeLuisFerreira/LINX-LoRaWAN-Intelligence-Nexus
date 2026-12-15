@@ -279,7 +279,13 @@ export function BoardIntegrationCard({
               </dl>
               <div className="flex flex-wrap gap-2">
                 {integration.token_prefix ? (
-                  <Button variant="secondary" onClick={() => setRotating(true)}>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setActionError('');
+                      setRotating(true);
+                    }}
+                  >
                     Rotacionar
                   </Button>
                 ) : (
@@ -293,11 +299,14 @@ export function BoardIntegrationCard({
                 )}
                 <Button
                   variant="secondary"
-                  onClick={() =>
-                    integration.enabled
-                      ? setDisabling(true)
-                      : void toggleEnabled()
-                  }
+                  onClick={() => {
+                    if (integration.enabled) {
+                      setActionError('');
+                      setDisabling(true);
+                    } else {
+                      void toggleEnabled();
+                    }
+                  }}
                   loading={busy}
                 >
                   {integration.enabled ? 'Desabilitar' : 'Habilitar'}
@@ -305,7 +314,10 @@ export function BoardIntegrationCard({
                 <Button
                   variant="ghost"
                   aria-label="Excluir integração"
-                  onClick={() => setDeleting(true)}
+                  onClick={() => {
+                    setActionError('');
+                    setDeleting(true);
+                  }}
                 >
                   <Trash className="h-4 w-4 text-red-500" />
                 </Button>
@@ -320,6 +332,7 @@ export function BoardIntegrationCard({
           message="A credencial atual será revogada imediatamente e um novo token será exibido uma única vez. Continuar?"
           confirmLabel="Rotacionar"
           loading={busy}
+          error={actionError}
           onConfirm={() => void rotate()}
           onCancel={() => setRotating(false)}
         />
@@ -330,6 +343,7 @@ export function BoardIntegrationCard({
           message="O endpoint de leitura desta aplicação deixará de responder. Continuar?"
           confirmLabel="Desabilitar"
           loading={busy}
+          error={actionError}
           onConfirm={() => void toggleEnabled()}
           onCancel={() => setDisabling(false)}
         />
@@ -340,6 +354,7 @@ export function BoardIntegrationCard({
           message="O endpoint e a credencial de leitura desta aplicação serão removidos. Continuar?"
           confirmLabel="Excluir"
           loading={busy}
+          error={actionError}
           onConfirm={() => void remove()}
           onCancel={() => setDeleting(false)}
         />

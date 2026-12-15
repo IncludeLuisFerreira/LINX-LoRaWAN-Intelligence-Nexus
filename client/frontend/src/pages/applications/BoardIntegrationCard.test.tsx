@@ -270,6 +270,68 @@ describe('BoardIntegrationCard', () => {
     );
   });
 
+  it('shows rotate failure inside the open confirmation dialog', async () => {
+    serviceMock.list.mockResolvedValue([integration]);
+    serviceMock.rotateToken.mockRejectedValue(
+      new Error('Falha ao rotacionar credencial'),
+    );
+    renderCard();
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Rotacionar' }),
+    );
+    const confirm = screen.getByRole('dialog', {
+      name: 'Rotacionar credencial',
+    });
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: 'Rotacionar' }),
+    );
+
+    expect(
+      await within(confirm).findByText('Falha ao rotacionar credencial'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows disable failure inside the open confirmation dialog', async () => {
+    serviceMock.list.mockResolvedValue([integration]);
+    serviceMock.patch.mockRejectedValue(new Error('Falha ao desabilitar'));
+    renderCard();
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Desabilitar' }),
+    );
+    const confirm = screen.getByRole('dialog', {
+      name: 'Desabilitar integração',
+    });
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: 'Desabilitar' }),
+    );
+
+    expect(
+      await within(confirm).findByText('Falha ao desabilitar'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows delete failure inside the open confirmation dialog', async () => {
+    serviceMock.list.mockResolvedValue([integration]);
+    serviceMock.remove.mockRejectedValue(new Error('Falha ao excluir'));
+    renderCard();
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Excluir integração' }),
+    );
+    const confirm = screen.getByRole('dialog', {
+      name: 'Excluir integração',
+    });
+    await userEvent.click(
+      within(confirm).getByRole('button', { name: 'Excluir' }),
+    );
+
+    expect(
+      await within(confirm).findByText('Falha ao excluir'),
+    ).toBeInTheDocument();
+  });
+
   it('shows service error messages through getErrorMessage', async () => {
     serviceMock.list.mockResolvedValue([]);
     serviceMock.create.mockRejectedValue(new Error('Integração já existe'));
