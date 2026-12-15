@@ -25,6 +25,12 @@ from sqlalchemy.orm import Session
 
 from control_api.auth import require_access_token
 from control_api.authorization import ensure_tenant_access
+from control_api.telemetry_read_credentials import (
+    ENDPOINT_PATH,
+    decrypt_credentials,
+    encrypt_credentials,
+    generate_read_token,
+)
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Board Integration"])
 
@@ -50,8 +56,20 @@ class BoardIntegrationResponse(BaseModel):
     kind: str
     enabled: bool
     config: dict[str, Any]
+    token_prefix: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class BoardIntegrationCreatedResponse(BoardIntegrationResponse):
+    token: str
+    endpoint_path: str = ENDPOINT_PATH
+
+
+class BoardIntegrationTokenResponse(BaseModel):
+    token: str
+    token_prefix: str
+    endpoint_path: str = ENDPOINT_PATH
 
 
 def _not_found(detail: str) -> HTTPException:
@@ -73,15 +91,25 @@ def _require_application(
 
 
 def _to_response(integration: BoardIntegration) -> BoardIntegrationResponse:
+    credentials = decrypt_credentials(integration.credentials_encrypted)
     return BoardIntegrationResponse(
         id=integration.id,
         application_id=integration.application_id,
         kind=integration.kind,
         enabled=integration.enabled,
         config=integration.config or {},
+        token_prefix=credentials.get("token_prefix"),
         created_at=integration.created_at,
         updated_at=integration.updated_at,
     )
+
+
+def _issue_credentials(integration: BoardIntegration) -> tuple[str, str]:
+    token, token_prefix, token_hash = generate_read_token()
+    integration.credentials_encrypted = encrypt_credentials(
+        token_hash, token_prefix
+    )
+    return token, token_prefix
 
 
 def _load_integration(
@@ -101,7 +129,7 @@ def _load_integration(
 @router.post(
     "/{tenant_id}/applications/{app_id}/board-integrations",
     status_code=status.HTTP_201_CREATED,
-    response_model=BoardIntegrationResponse,
+    response_model=BoardIntegrationCreatedResponse,
 )
 def create_board_integration(
     tenant_id: UUID4,
@@ -109,7 +137,7 @@ def create_board_integration(
     payload: BoardIntegrationCreate,
     db: Session = Depends(get_db),
     principal: dict[str, Any] = Depends(require_access_token),
-) -> BoardIntegrationResponse:
+) -> BoardIntegrationCreatedResponse:
     _require_tenant(db, tenant_id)
     ensure_tenant_access(principal, tenant_id, write=True)
     _require_application(db, tenant_id, app_id)
@@ -133,6 +161,7 @@ def create_board_integration(
         config={},
         credentials_encrypted=None,
     )
+    token, _token_prefix = _issue_credentials(integration)
     db.add(integration)
     try:
         db.commit()
@@ -143,7 +172,11 @@ def create_board_integration(
             detail="Board integration already exists for this kind",
         ) from exc
     db.refresh(integration)
-    return _to_response(integration)
+    return BoardIntegrationCreatedResponse(
+        **_to_response(integration).model_dump(),
+        token=token,
+        endpoint_path=ENDPOINT_PATH,
+    )
 
 
 @router.get(
@@ -198,6 +231,34 @@ def update_board_integration(
     db.commit()
     db.refresh(integration)
     return _to_response(integration)
+
+
+@router.post(
+    "/{tenant_id}/applications/{app_id}/board-integrations/"
+    "{integration_id}/rotate-token",
+    status_code=status.HTTP_200_OK,
+    response_model=BoardIntegrationTokenResponse,
+)
+def rotate_board_integration_token(
+    tenant_id: UUID4,
+    app_id: UUID4,
+    integration_id: UUID4,
+    db: Session = Depends(get_db),
+    principal: dict[str, Any] = Depends(require_access_token),
+) -> BoardIntegrationTokenResponse:
+    _require_tenant(db, tenant_id)
+    ensure_tenant_access(principal, tenant_id, write=True)
+    _require_application(db, tenant_id, app_id)
+    integration = _load_integration(db, app_id, integration_id)
+
+    token, token_prefix = _issue_credentials(integration)
+    db.commit()
+    db.refresh(integration)
+    return BoardIntegrationTokenResponse(
+        token=token,
+        token_prefix=token_prefix,
+        endpoint_path=ENDPOINT_PATH,
+    )
 
 
 @router.delete(
