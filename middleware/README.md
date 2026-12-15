@@ -35,7 +35,7 @@ persistente), valida tópico/JSON/envelope e publica com routing key
 - Envelope: `envelope_id`, `app_id`, `dev_eui`, `event_type`, `payload`,
   `timestamp` e, quando presentes, `rssi`/`snr`.
 - Configuração: `MQTT_*`, `RABBIT_URL`, `RABBIT_EXCHANGE_PREFIX`,
-  `RABBIT_AUDIT_QUEUE`, `RABBIT_CENTRAL_QUEUE`, `MAX_PAYLOAD_BYTES`.
+  `RABBIT_AUDIT_QUEUE`, `MAX_PAYLOAD_BYTES`.
 - Detalhes completos: [`services/routing/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/routing/README.md).
 
 ## `client_agent`

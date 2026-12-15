@@ -25,7 +25,7 @@ não publica portas.
 ChirpStack → Mosquitto (TLS 8883)
            → routing (valida + enfileira)
            → exchange topic "linx.telemetry.<app_id>"
-           → filas dos consumidores (telemetry_consumer, auditoria, central)
+           → filas dos consumidores (telemetry_consumer, auditoria)
 ```
 
 1. `MqttConsumer` assina `application/+/device/+/event/up` com sessão
@@ -50,12 +50,12 @@ O publisher declara um exchange `topic` durável por aplicação:
 ```
 
 com `prefix = RABBIT_EXCHANGE_PREFIX` (default `linx.telemetry`). Cada exchange
-de tenant é ligado com binding `#` a duas filas duráveis, quando configuradas:
+de tenant é ligado com binding `#` à fila durável de auditoria, quando
+configurada:
 
 | Fila | Env | Default | Papel |
 | ---- | --- | ------- | ----- |
 | Auditoria | `RABBIT_AUDIT_QUEUE` | `linx.telemetry.audit` | Agrega toda a telemetria da plataforma. |
-| Central | `RABBIT_CENTRAL_QUEUE` | `linx.telemetry.central` | Consumida pelo telemetry-edge. |
 
 ## Envelope normalizado
 
@@ -115,7 +115,6 @@ MQTT/RabbitMQ usam backoff exponencial com jitter
 | `RABBIT_URL` | **obrigatório** | URL AMQP. Sem valor ou com `guest:guest` o serviço aborta no startup. |
 | `RABBIT_EXCHANGE_PREFIX` | `linx.telemetry` | Prefixo do exchange por aplicação. |
 | `RABBIT_AUDIT_QUEUE` | `linx.telemetry.audit` | Fila de auditoria; vazio desabilita. |
-| `RABBIT_CENTRAL_QUEUE` | `linx.telemetry.central` | Fila central; vazio desabilita. |
 | `RABBIT_CONNECT_MAX_ATTEMPTS` | `5` | Tentativas de conexão/publicação AMQP. |
 | `RABBIT_CONNECT_BACKOFF_SECONDS` | `1.0` | Backoff inicial AMQP. |
 | `RABBIT_CONNECT_BACKOFF_MAX_SECONDS` | `30.0` | Teto do backoff AMQP. |

@@ -62,7 +62,6 @@ class IngestService:
             settings.rabbit_connect_backoff_seconds,
             settings.rabbit_connect_backoff_max_seconds,
             audit_queue=settings.rabbit_audit_queue,
-            central_queue=settings.rabbit_central_queue,
         )
 
     @property

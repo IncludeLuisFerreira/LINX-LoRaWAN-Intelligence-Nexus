@@ -529,7 +529,6 @@ services:
       - RABBIT_URL=__RABBIT_URL__
       - RABBIT_EXCHANGE_PREFIX=linx.telemetry
       - RABBIT_AUDIT_QUEUE=linx.telemetry.audit
-      - RABBIT_CENTRAL_QUEUE=linx.telemetry.central
     volumes:
       - __CA__:/mosquitto/certs/ca.crt:ro
     networks:
