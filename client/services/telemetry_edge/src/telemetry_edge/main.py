@@ -27,6 +27,7 @@ from telemetry_edge.external_telemetry import (
 )
 from telemetry_edge.fanout import Fanout
 from telemetry_edge.history import router as history_router
+from telemetry_edge.schema import ensure_webhook_schema
 from telemetry_edge.store import TelemetryStore
 from telemetry_edge.stream import router as stream_router
 from telemetry_edge.webhook_admin import (
@@ -68,6 +69,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app_settings.store_dsn
     )
     await store.connect()
+    await ensure_webhook_schema(
+        app_settings.store_dsn, schema=app_settings.store_schema
+    )
     await fanout.connect()
     await webhook_repository.connect()
     await webhook_admin_repository.connect()
