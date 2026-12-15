@@ -225,7 +225,7 @@ require_env_files() {
 
 check_ports() {
   command -v ss >/dev/null 2>&1 || return 0
-  local ports="8080 8090 8883 5672 15672 8000 8001 8002 5432 5433 8011 $FRONTEND_PORT"
+  local ports="8080 8090 8883 5672 15672 8000 8001 8002 5432 5433 8011 8014 $FRONTEND_PORT"
   local busy owned port conflicts=""
   busy="$(ss -ltnH 2>/dev/null | awk '{print $4}' |
     sed -n 's/.*:\([0-9]\{2,5\}\)$/\1/p' | sort -u)"
@@ -398,9 +398,21 @@ PY
 )"
   ensure_key "$CLIENT_ENV" BACKEND_URL "http://gateway:8000"
   ensure_key "$CLIENT_ENV" WS_BACKEND_URL "http://telemetry_consumer:8000"
+  ensure_key "$CLIENT_ENV" CONTROL_API_URL "http://control_api:8000"
+  ensure_key "$CLIENT_ENV" EXT_REDIS_URL "redis://redis:6379/0"
+  ensure_key "$CLIENT_ENV" EXT_BACKEND_URL \
+    "http://telemetry_edge:8000/api/v1/ext/v1/"
   force_key "$CLIENT_ENV" RABBIT_URL "$rabbit_url"
   force_key "$CLIENT_ENV" JWT_PUBLIC_KEY "$JWT_PUBLIC_ESC"
   ensure_secret "$CLIENT_ENV" TELEMETRY_SERVICE_TOKEN
+  local edge_service_token
+  edge_service_token="$(env_get "$CORE_ENV" EDGE_SERVICE_TOKEN || true)"
+  if is_placeholder "$edge_service_token"; then
+    ensure_secret "$CORE_ENV" EDGE_SERVICE_TOKEN
+    edge_service_token="$(env_get "$CORE_ENV" EDGE_SERVICE_TOKEN || true)"
+  fi
+  force_key "$CLIENT_ENV" EDGE_SERVICE_TOKEN "$edge_service_token"
+  ensure_secret "$CLIENT_ENV" STREAM_TICKET_SECRET
   ensure_key "$CLIENT_ENV" APP_ID "app-abc123"
   resolve_dev_db_password
 }
