@@ -9,19 +9,14 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 import httpx
 import pytest
-
-from conftest import (
-    APP_ID,
-    EXTERNAL_READ_TOKEN,
-    ROOT,
-    TELEMETRY_EDGE_HTTP,
-    compose,
-)
+from conftest import (APP_ID, EXTERNAL_READ_TOKEN, ROOT, TELEMETRY_EDGE_HTTP,
+                      compose)
 
 pytestmark = pytest.mark.integration
 
@@ -148,7 +143,7 @@ def test_tenant_endpoint_contract_with_real_stack(
         "INSERT INTO telemetry "
         "(time, dev_eui, payload, rssi, snr, app_id, event_type) VALUES "
         "('2026-12-12T13:00:00Z', '70b3d57ed0010aaa', "
-        '\'{"temperature": 99}\'::jsonb, -1, 0, '
+        "'{\"temperature\": 99}'::jsonb, -1, 0, "
         f"'{other_app}', 'up') ON CONFLICT DO NOTHING;"
     )
     isolated = edge_get({"dev_eui": dev_a, "limit": 100})
@@ -180,10 +175,48 @@ def test_tenant_endpoint_contract_with_real_stack(
     assert EXTERNAL_READ_TOKEN not in logs
 
 
+def test_canonical_ingest_persists_and_serves_from_tenant_edge(
+    publish_canonical: Any, db_count: Any
+) -> None:
+    """Ingestão externa (linx.events) chega ao store local via consumer."""
+    dev = "70b3d57ed0010ccc"
+    ts = "2026-12-12T14:00:00Z"
+    event = {
+        "event": "uplink",
+        "event_id": str(uuid.uuid4()),
+        "provider": "ttn",
+        "app_id": APP_ID,
+        "dev_eui": dev,
+        "timestamp": ts,
+        "payload_raw": "AQIDBA==",
+        "decoded": {"temperature": 31.5},
+        "radio": {"rssi": -88, "snr": 6.5, "gateway_id": "gw-01"},
+        "network_connection_id": str(uuid.uuid4()),
+    }
+
+    assert publish_canonical(event)
+    assert wait_until(lambda: db_count(dev) == "1", timeout=30.0)
+
+    response = wait_edge_authorized({"dev_eui": dev})
+    body = response.json()
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["app_id"] == APP_ID
+    assert item["dev_eui"] == dev
+    assert item["event_type"] == "up"
+    assert item["rssi"] == -88
+    assert item["snr"] == 6.5
+    assert item["payload"]["temperature"] == 31.5
+    assert item["payload"]["provider"] == "ttn"
+    assert item["payload"]["payload_raw"] == "AQIDBA=="
+    assert item["payload"]["network_connection_id"] == (event["network_connection_id"])
+    assert item["timestamp"] == "2026-12-12T14:00:00+00:00"
+
+
 def test_nginx_ext_proxy_and_compose_contract() -> None:
-    nginx_conf = (
-        ROOT / "client" / "frontend" / "nginx.conf"
-    ).read_text(encoding="utf-8")
+    nginx_conf = (ROOT / "client" / "frontend" / "nginx.conf").read_text(
+        encoding="utf-8"
+    )
     ext_match = re.search(
         r"location \^~ /ext/ \{(?P<body>.*?)\n    \}",
         nginx_conf,
@@ -192,27 +225,20 @@ def test_nginx_ext_proxy_and_compose_contract() -> None:
     assert ext_match is not None
     ext_block = ext_match.group("body")
     assert "proxy_pass ${EXT_BACKEND_URL};" in ext_block
-    assert (
-        "proxy_set_header Authorization $http_authorization;" in ext_block
-    )
+    assert "proxy_set_header Authorization $http_authorization;" in ext_block
     assert "X-Service-Token" not in ext_block
     assert "${BACKEND_URL}" not in ext_block
 
-    compose_text = (
-        ROOT / "client" / "docker-compose.yml"
-    ).read_text(encoding="utf-8")
+    compose_text = (ROOT / "client" / "docker-compose.yml").read_text(encoding="utf-8")
     assert (
         "EXT_BACKEND_URL=${EXT_BACKEND_URL:-"
         "http://telemetry_edge:8000/api/v1/ext/v1/}" in compose_text
     )
-    assert (
-        ROOT / "client" / "frontend" / "Dockerfile"
-    ).read_text(encoding="utf-8").find(
-        "ENV EXT_BACKEND_URL=http://127.0.0.1:8000/api/v1/ext/v1/"
-    ) != -1
+    assert (ROOT / "client" / "frontend" / "Dockerfile").read_text(
+        encoding="utf-8"
+    ).find("ENV EXT_BACKEND_URL=http://127.0.0.1:8000/api/v1/ext/v1/") != -1
     stack = (
-        ROOT / "tests" / "integration" / "telemetry"
-        / "docker-compose.stack.yml"
+        ROOT / "tests" / "integration" / "telemetry" / "docker-compose.stack.yml"
     ).read_text(encoding="utf-8")
     assert "client/services/telemetry_edge/Dockerfile" in stack
     assert "CONTROL_API_URL=http://credential_stub:8080" in stack

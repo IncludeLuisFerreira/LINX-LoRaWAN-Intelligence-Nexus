@@ -36,6 +36,8 @@ def test_defaults_are_tenant_scoped():
     assert settings.edge_queue_name == "linx.telemetry.edge.app-a"
     assert settings.rabbit_exchange == "linx.telemetry.app-a"
     assert settings.edge_binding_key == "application.app-a.#"
+    assert settings.canonical_exchange == "linx.events"
+    assert settings.canonical_binding_key == "tenant.app-a.canonical"
     assert settings.ext_redis_url == "redis://localhost:6379/0"
 
 

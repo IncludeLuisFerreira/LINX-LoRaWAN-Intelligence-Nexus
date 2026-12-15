@@ -132,11 +132,52 @@ def test_binds_edge_queue_to_tenant_exchange():
     assert queue.auto_delete is False
     assert queue.declared is True
     assert [exchange.name for exchange in FakeExchange.instances] == [
-        "linx.telemetry.app-1"
+        "linx.telemetry.app-1",
+        "linx.events",
     ]
     assert FakeExchange.instances[0].exchange_type == "topic"
     assert FakeExchange.instances[0].durable is True
-    assert queue.bindings == [("linx.telemetry.app-1", "application.app-1.#")]
+    assert FakeExchange.instances[1].exchange_type == "topic"
+    assert FakeExchange.instances[1].durable is True
+    assert queue.bindings == [
+        ("linx.telemetry.app-1", "application.app-1.#"),
+        ("linx.events", "tenant.app-1.canonical"),
+    ]
+
+
+def test_decodes_canonical_event_contract():
+    canonical_app = "3a4b5c6d-1e2f-4a5b-8c7d-9e0f1a2b3c4d"
+    body = json.dumps(
+        {
+            "event": "uplink",
+            "event_id": "8f14e45f-ceea-467a-8a36-dedd4bea2543",
+            "provider": "ttn",
+            "app_id": canonical_app,
+            "dev_eui": "aabbcc",
+            "timestamp": "2026-12-12T10:00:00Z",
+            "payload_raw": "AQIDBA==",
+            "decoded": {"temperature": 21.5},
+            "radio": {"rssi": -90, "snr": 7.5},
+            "network_connection_id": ("11111111-1111-4111-8111-111111111111"),
+        }
+    ).encode()
+
+    app_id, item = consumer.decode_envelope(
+        f"tenant.{canonical_app}.canonical", body
+    )
+
+    assert app_id == canonical_app
+    assert item.dev_eui == "aabbcc"
+    assert item.event_type == "up"
+    assert item.rssi == -90
+    assert item.snr == 7.5
+    assert item.envelope_id == "8f14e45f-ceea-467a-8a36-dedd4bea2543"
+    assert item.payload == {
+        "temperature": 21.5,
+        "payload_raw": "AQIDBA==",
+        "provider": "ttn",
+        "network_connection_id": "11111111-1111-4111-8111-111111111111",
+    }
 
 
 async def test_lifespan_handler_only_fans_out_without_store_write(
@@ -199,9 +240,15 @@ async def test_lifespan_handler_only_fans_out_without_store_write(
         def stop(self):
             self.stopped = True
 
+    async def fake_ensure_webhook_schema(*args, **kwargs):
+        return None
+
     monkeypatch.setattr(main, "TelemetryStore", FakeStore)
     monkeypatch.setattr(main, "Fanout", FakeFanout)
     monkeypatch.setattr(main, "TelemetryConsumer", FakeConsumer)
+    monkeypatch.setattr(
+        main, "ensure_webhook_schema", fake_ensure_webhook_schema
+    )
 
     app = FastAPI()
     app.state.settings = _settings(app_id="app-a")

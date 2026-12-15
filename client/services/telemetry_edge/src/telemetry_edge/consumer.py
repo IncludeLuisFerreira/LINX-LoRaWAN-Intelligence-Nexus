@@ -216,12 +216,15 @@ def declare_topology(
     queue_name: str,
     exchange_name: str,
     binding_key: str,
+    canonical_exchange_name: str = "linx.events",
+    canonical_binding_key: str | None = None,
 ) -> Any:
-    """Declara a fila durável do edge do tenant e o seu exchange.
+    """Declara a fila durável do edge do tenant e os exchanges consumidos.
 
     A fila é durável e não auto-deletável: mensagens de telemetria não podem
-    ser perdidas quando o consumidor reinicia. O binding é fixo no exchange do
-    próprio tenant (``application.{app_id}.#``).
+    ser perdidas quando o consumidor reinicia. Ela recebe tanto o contrato
+    legado (``application.{app_id}.#`` no exchange do tenant) quanto o
+    canônico (``tenant.{app_id}.canonical`` em ``linx.events``).
     """
     exchange = amqp.Exchange(
         channel,
@@ -230,9 +233,18 @@ def declare_topology(
         durable=True,
     )
     exchange.declare()
+    canonical_exchange = amqp.Exchange(
+        channel,
+        canonical_exchange_name,
+        exchange_type="topic",
+        durable=True,
+    )
+    canonical_exchange.declare()
     queue = amqp.Queue(channel, queue_name, durable=True, auto_delete=False)
     queue.declare()
     queue.bind(exchange, routing_key=binding_key)
+    if canonical_binding_key is not None:
+        queue.bind(canonical_exchange, routing_key=canonical_binding_key)
     return queue
 
 
@@ -271,6 +283,8 @@ class TelemetryConsumer:
             queue_name=self._settings.edge_queue_name,
             exchange_name=self._settings.rabbit_exchange,
             binding_key=self._settings.edge_binding_key,
+            canonical_exchange_name=self._settings.canonical_exchange,
+            canonical_binding_key=self._settings.canonical_binding_key,
         )
         return self._queue
 

@@ -1,9 +1,11 @@
+import threading
+import time
 from typing import Any
 
 import pika
 import pytest
 
-from telemetry_consumer.pika_compat import Channel, Queue
+from telemetry_consumer.pika_compat import Channel, Queue, consume_many
 
 
 class Frame:
@@ -29,10 +31,20 @@ class FakePikaChannel:
         pass
 
     def basic_consume(self, **kwargs) -> str:
-        return "consumer-tag"
+        self._callbacks = getattr(self, "_callbacks", {})
+        self._callbacks[kwargs["queue"]] = kwargs["on_message_callback"]
+        return f"consumer-tag-{kwargs['queue']}"
 
     def basic_cancel(self, tag: str) -> None:
         self.cancelled.append(tag)
+
+    def deliver(self, queue_name: str, body: bytes) -> None:
+        callback = self._callbacks[queue_name]
+        method = pika.spec.Basic.Deliver(
+            delivery_tag=1, routing_key="application.app.device.d.up"
+        )
+        properties = pika.BasicProperties()
+        callback(self, method, properties, body)
 
     def confirm_delivery(self, callback) -> None:
         self.confirm_callback = callback
@@ -115,4 +127,32 @@ def test_consume_raises_when_channel_closes() -> None:
     raw.is_open = False
 
     with pytest.raises(ConnectionError, match="fechado"):
+        next(generator)
+
+
+def test_consume_many_interleaves_both_queues_and_stops() -> None:
+    raw = FakePikaChannel()
+    channel = Channel(raw, None)
+    first = Queue(channel, "q1")
+    second = Queue(channel, "q2")
+    generator = consume_many([first, second], no_ack=False, prefetch=10)
+
+    def deliver_when_registered() -> None:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            callbacks = getattr(raw, "_callbacks", {})
+            if "q1" in callbacks and "q2" in callbacks:
+                raw.deliver("q2", b"from-q2")
+                raw.deliver("q1", b"from-q1")
+                return
+            time.sleep(0.01)
+
+    worker = threading.Thread(target=deliver_when_registered, daemon=True)
+    worker.start()
+    assert next(generator).body == b"from-q2"
+    assert next(generator).body == b"from-q1"
+    worker.join(timeout=2)
+    first.stop_consuming()
+    second.stop_consuming()
+    with pytest.raises(StopIteration):
         next(generator)

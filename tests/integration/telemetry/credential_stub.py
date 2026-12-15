@@ -11,11 +11,9 @@ import json
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-APP_ID = os.environ.get("APP_ID", "integration-app")
+APP_ID = os.environ.get("APP_ID", "3a4b5c6d-1e2f-4a5b-8c7d-9e0f1a2b3c4d")
 TOKEN = os.environ.get("EXTERNAL_READ_TOKEN", "it-external-read-token")
-CREDENTIAL_PATH = (
-    f"/internal/v1/applications/{APP_ID}/telemetry-read-credential"
-)
+CREDENTIAL_PATH = f"/internal/v1/applications/{APP_ID}/telemetry-read-credential"
 PAYLOAD = json.dumps(
     {
         "enabled": True,

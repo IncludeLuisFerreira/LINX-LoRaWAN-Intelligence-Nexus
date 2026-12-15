@@ -274,6 +274,42 @@ class Queue:
             self._consumer_tag = None
 
 
+def consume_many(
+    queues: list[Queue],
+    *,
+    no_ack: bool = False,
+    prefetch: int | None = None,
+) -> Iterator[Delivery]:
+    """Consome múltiplas filas do mesmo canal em um único iterador.
+
+    O callback de cada fila empilha no mesmo ``queue.Queue``, evitando dois
+    geradores bloqueantes no mesmo thread.
+    """
+    if not queues:
+        return
+    raw = queues[0].channel._channel
+    if prefetch:
+        raw.basic_qos(prefetch_count=prefetch)
+    messages: queue.Queue[Delivery] = queue.Queue()
+
+    def on_message(channel, method, properties, body) -> None:
+        messages.put(Delivery(channel, method, properties, body))
+
+    for item in queues:
+        item._consumer_tag = raw.basic_consume(
+            queue=item.name,
+            on_message_callback=on_message,
+            auto_ack=no_ack,
+        )
+    while not all(item._stop.is_set() for item in queues):
+        if queues[0].channel.closed:
+            raise ConnectionError("canal RabbitMQ fechado")
+        try:
+            yield messages.get(timeout=0.1)
+        except queue.Empty:
+            continue
+
+
 class Delivery:
     def __init__(self, channel, method, properties, body: bytes) -> None:
         self._channel = channel

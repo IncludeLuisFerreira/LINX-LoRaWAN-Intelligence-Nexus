@@ -137,6 +137,14 @@ class ConsumerSettings(BaseSettings):
         return f"application.{self.app_id}.#"
 
     @property
+    def canonical_exchange(self) -> str:
+        return "linx.events"
+
+    @property
+    def canonical_binding_key(self) -> str:
+        return f"tenant.{self.app_id}.canonical"
+
+    @property
     def store_dsn(self) -> str:
         user = quote_plus(self.db_user)
         password = quote_plus(self.db_password)
