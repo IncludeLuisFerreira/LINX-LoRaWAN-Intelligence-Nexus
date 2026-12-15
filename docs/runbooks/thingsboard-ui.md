@@ -45,3 +45,35 @@ por tenant (`APP_ID` do `telemetry_edge` local) e pela credencial da aplicação
   `timescaledb-central` (fora da implantação).
 - O token nunca aparece em listagens, logs ou respostas de atualização; apenas
   criação/rotação o devolvem uma vez.
+
+## Limpeza de brokers já atualizados
+
+O `routing` deixou de declarar a fila durável central
+`linx.telemetry.central` e os bindings antigos, mas o RabbitMQ não remove
+filas/bindings pré-existentes durante um upgrade. Execute uma vez após
+atualizar (idempotente; pode repetir com segurança):
+
+```bash
+# Via CLI do broker (container do RabbitMQ):
+rabbitmqctl delete_queue linx.telemetry.central
+
+# Ou pela API de gestão (vhost / codificado como %2F):
+curl -fsS -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASSWORD" \
+  -X DELETE \
+  "$RABBITMQ_MANAGEMENT_URL/api/queues/%2F/linx.telemetry.central"
+```
+
+A exclusão da fila remove os bindings de entrada (exchanges
+`linx.telemetry.<app_id>` com `application.<app_id>.#` e `linx.events` com
+`tenant.*.canonical`). Se houver bindings órfãos apontando para uma fila já
+removida, remova-os pelo `rabbitmqadmin`/API de gestão após conferir:
+
+```bash
+rabbitmqctl list_queues name | grep '^linx.telemetry.central$' || true
+rabbitmqctl list_bindings | grep 'linx.telemetry.central' || true
+```
+
+Confirme que ambos os comandos não retornam mais entradas. O tráfego ativo do
+tenant usa apenas `linx.telemetry.<app_id>`, `linx.telemetry.{app_id}.canonical`
+(ingestão canônica) e `linx.telemetry.edge.<app_id>`; não há mais consumidor
+central.

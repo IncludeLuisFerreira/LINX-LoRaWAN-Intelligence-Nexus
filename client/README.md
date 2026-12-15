@@ -23,7 +23,10 @@ ChirpStack → Mosquitto → routing
 ```
 
 O `telemetry_consumer` declara o exchange, a fila `linx.telemetry.<APP_ID>`
-(binding `application.<APP_ID>.#`), a DLX `...dlx` e a DLQ `...dlq` do tenant.
+(binding `application.<APP_ID>.#`), a fila canônica
+`linx.telemetry.<APP_ID>.canonical` (binding `tenant.<APP_ID>.canonical` em
+`linx.events`), a DLX `...dlx` e a DLQ `...dlq` do tenant. Ingestão externa
+(canônica) e ChirpStack convergem para o mesmo store local e fan-out.
 Envelopes válidos são persistidos de forma idempotente e difundidos aos
 WebSockets; payload inválido ou retries esgotados vão para a DLQ. Toda mensagem
 recebe `ack` somente após sucesso ou confirmação da DLQ.
@@ -80,7 +83,9 @@ Detalhes: [`tenant_app/README.md`](https://github.com/IncludeLuisFerreira/LINX-L
 ## Banco de dados
 
 Schema idempotente em `db/schema.sql`, montado em
-`/docker-entrypoint-initdb.d` do TimescaleDB:
+`/docker-entrypoint-initdb.d` do TimescaleDB (volumes novos). Em bancos já
+existentes o `telemetry_edge` aplica no startup uma migração idempotente das
+tabelas `webhook_endpoints`/`webhook_deliveries`.
 
 | Coluna | Tipo | Descrição |
 | ------ | ---- | --------- |
@@ -124,11 +129,16 @@ cp .env.example .env
 docker compose up --build
 ```
 
-O compose sobe `timescaledb`, `telemetry_consumer`, `frontend` e a borda
-`frontend-tls`. Variáveis obrigatórias no `.env`: `APP_ID`, `RABBIT_URL`,
-`DB_USER`, `DB_PASSWORD`, `DB_NAME`, `TELEMETRY_SERVICE_TOKEN`,
-`JWT_PUBLIC_KEY` e `BACKEND_URL`; para HTTPS, `FRONTEND_DOMAIN`, `LE_EMAIL` e
-`LE_STAGING`.
+O compose sobe `timescaledb`, `telemetry_consumer`, `telemetry_edge`, `redis`,
+`frontend` e `frontend-tls`. O `telemetry_edge` também publica o alias DNS
+`telemetry-edge-<APP_ID>` na rede `linx-network`, usado pelo template padrão
+`TELEMETRY_EDGE_URL_TEMPLATE=http://telemetry-edge-{app_id}:8000` do
+`control_api` para rotear webhooks/API externa por aplicação (sobrescreva o
+template no deploy se o DNS do edge for diferente). Variáveis obrigatórias no
+`.env`: `APP_ID`, `RABBIT_URL`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`,
+`TELEMETRY_SERVICE_TOKEN`, `JWT_PUBLIC_KEY`, `EDGE_SERVICE_TOKEN`,
+`CONTROL_API_URL`, `EXT_REDIS_URL`, `EXT_BACKEND_URL` e `BACKEND_URL`; para
+HTTPS, `FRONTEND_DOMAIN`, `LE_EMAIL` e `LE_STAGING`.
 
 > `depends_on: condition: service_healthy` exige Docker Compose V2; não é
 > compatível com `docker stack deploy` (Swarm).
