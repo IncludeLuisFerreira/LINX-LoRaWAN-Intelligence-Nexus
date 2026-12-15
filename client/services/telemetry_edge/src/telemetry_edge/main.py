@@ -21,6 +21,10 @@ from fastapi.responses import JSONResponse
 from telemetry_edge import config as config_module
 from telemetry_edge.config import ConsumerSettings
 from telemetry_edge.consumer import TelemetryConsumer
+from telemetry_edge.credential_cache import CredentialCache
+from telemetry_edge.external_telemetry import (
+    router as external_telemetry_router,
+)
 from telemetry_edge.fanout import Fanout
 from telemetry_edge.history import router as history_router
 from telemetry_edge.store import TelemetryStore
@@ -96,6 +100,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         batch_size=app_settings.webhook_retry_batch_size,
         poll_interval=app_settings.webhook_retry_poll_seconds,
     )
+    credential_cache = CredentialCache(app_settings)
     webhook_task = asyncio.create_task(
         webhook_worker.run(),
         name="telemetry-edge-webhooks",
@@ -104,10 +109,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         retry_executor.run(),
         name="telemetry-edge-webhook-retries",
     )
+    credential_task = asyncio.create_task(
+        credential_cache.run(),
+        name="telemetry-edge-credential-sync",
+    )
     consumer = TelemetryConsumer(app_settings, handle)
     app.state.store = store
     app.state.fanout = fanout
     app.state.consumer = consumer
+    app.state.credential_cache = credential_cache
     app.state.webhook_repository = webhook_repository
     app.state.webhook_admin_repository = webhook_admin_repository
     app.state.webhook_delivery_service = delivery_service
@@ -125,9 +135,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         consumer.stop()
         webhook_task.cancel()
         retry_task.cancel()
+        credential_task.cancel()
         await asyncio.gather(
             webhook_task,
             retry_task,
+            credential_task,
             return_exceptions=True,
         )
         await delivery_service.close()
@@ -179,6 +191,9 @@ def register_routes(application: FastAPI) -> None:
     for prefix in (INTERNAL_PREFIX, EXTERNAL_PREFIX):
         application.include_router(stream_router, prefix=prefix)
         application.include_router(history_router, prefix=prefix)
+    application.include_router(
+        external_telemetry_router, prefix=EXTERNAL_PREFIX
+    )
     application.include_router(webhook_admin_router)
 
 

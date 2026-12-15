@@ -119,6 +119,9 @@ services:
       # Destino do proxy /ws/ do nginx (WebSocket de telemetria). O browser
       # envia ?ticket=; o nginx não injeta token de serviço.
       - WS_BACKEND_URL=${WS_BACKEND_URL:-http://telemetry_consumer:8000}
+      # Destino do proxy /ext/ (endpoint externo do telemetry_edge do tenant).
+      # Preserva o Authorization do cliente; o nginx não injeta token.
+      - EXT_BACKEND_URL=${EXT_BACKEND_URL:-http://telemetry_edge:8000/api/v1/ext/v1/}
       # Origem liberada na CSP connect-src para o Auth0.
       - AUTH0_DOMAIN=${AUTH0_DOMAIN:-*.auth0.com}
     # Sem publicação direta: o dashboard só é alcançado pela borda TLS.

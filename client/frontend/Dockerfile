@@ -57,6 +57,9 @@ ENV BACKEND_URL=http://127.0.0.1:8000
 # Destino do proxy /ws/ (WebSocket de telemetria).
 ENV WS_BACKEND_URL=http://127.0.0.1:8000
 
+# Destino do proxy /ext/ (endpoint externo do telemetry_edge do tenant).
+ENV EXT_BACKEND_URL=http://127.0.0.1:8000/api/v1/ext/v1/
+
 # Origem do Auth0 liberada na CSP (connect-src). O default cobre qualquer
 # tenant Auth0; sobrescreva com o domínio exato (ou custom domain) do ambiente.
 ARG AUTH0_CSP_DOMAIN=*.auth0.com
