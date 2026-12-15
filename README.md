@@ -93,9 +93,9 @@ LINX/
 ├── linx_core/     # Plano de controle (REST FastAPI + gRPC) e bordas de integração
 │   ├── shared/    #   biblioteca comum (linx_shared)
 │   └── services/  #   identity_api, control_api, docker_provisioner, jobs_worker,
-│                  #   jobs_status_worker, integration_edge, telemetry_edge, notifications_api
+│                  #   jobs_status_worker, integration_edge, notifications_api
 ├── middleware/    # Roteamento de uplinks (routing) + agente por tenant (client_agent)
-├── client/        # Ambiente do cliente (frontend + telemetry_consumer + tenant_app + TimescaleDB)
+├── client/        # Ambiente do cliente (frontend + telemetry_consumer + telemetry_edge + tenant_app + TimescaleDB)
 ├── infra/         # ChirpStack v4, broker base, Kubernetes (kustomize) e Terraform
 ├── proto/         # Contratos gRPC compartilhados (AgentBridge + DockerProvisioner)
 ├── scripts/       # Bootstrap, geração de stubs/certs, guardas de CI e backup
@@ -117,9 +117,8 @@ contratos):
   [`docker_provisioner`](linx_core/services/docker_provisioner/README.md),
   [`jobs_worker`](linx_core/services/jobs_worker/README.md),
   [`jobs_status_worker`](linx_core/services/jobs_status_worker/README.md),
-  [`notifications_api`](linx_core/services/notifications_api/README.md),
-  [`integration_edge`](linx_core/services/integration_edge/README.md) e
-  [`telemetry_edge`](linx_core/services/telemetry_edge/README.md).
+  [`notifications_api`](linx_core/services/notifications_api/README.md) e
+  [`integration_edge`](linx_core/services/integration_edge/README.md).
 - Middleware — [`routing`](middleware/services/routing/README.md) e
   [`client_agent`](middleware/services/client_agent/README.md).
 - Ambiente do cliente — [`telemetry_consumer`](client/services/telemetry_consumer/README.md)

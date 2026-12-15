@@ -71,10 +71,9 @@ Variáveis principais: `LINX_NETWORK`, `LINX_FRONTEND_PORT` (8088),
 `LINX_DEV_STATE_DIR`, `DEV_ADMIN_EMAIL`, `DEV_ADMIN_PASSWORD`,
 `VITE_DEV_LOGIN`.
 
-Limitações conhecidas do stack local: `integration_edge` e `telemetry_edge`
-dependem de `timescaledb-central`, que ainda não existe em nenhum compose;
-criar credenciais de integração pela UI funciona, mas `/api/v1/ext/v1/*` não é
-atendido localmente.
+Limitações conhecidas do stack local: `integration_edge` não sobe; o
+`telemetry_edge` roda por tenant no stack `client/` (TimescaleDB local) e
+responde ao endpoint externo `GET /ext/telemetry` pela borda TLS do dashboard.
 
 ## Testes das ferramentas
 

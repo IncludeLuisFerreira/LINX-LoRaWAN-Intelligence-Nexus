@@ -10,7 +10,6 @@ resources:
   - identity-api.yaml
   - control-api.yaml
   - integration-edge.yaml
-  - telemetry-edge.yaml
   - api-gateway.yaml
   - docker-provisioner.yaml
   - frontend.yaml

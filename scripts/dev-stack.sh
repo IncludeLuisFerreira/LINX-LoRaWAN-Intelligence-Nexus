@@ -23,7 +23,7 @@
 #
 # Limitações conhecidas (ver docs/superpowers/specs/2026-12-12-dev-stack-local-auth-design.md):
 # - integration_edge NÃO sobe (API externa não é necessária para o caminho
-#   local de boards). telemetry_edge SOBE com o timescaledb-central do core.
+#   local). O telemetry_edge roda por tenant no stack client/.
 # - O histórico REST do dashboard passa pelo control_api (proxy autenticado
 #   que injeta o X-Service-Token do consumer); o token é espelhado de
 #   client/.env para linx_core/.env em sync_telemetry_proxy_env.
@@ -665,16 +665,15 @@ dev_up() {
   compose_base up -d --wait --wait-timeout 180 rabbitmq
 
   info "Subindo o plano de controle (identity_api, control_api, gateway, workers)"
-  # integration_edge fica de fora; telemetry_edge sobe junto com o
-  # timescaledb-central (caminho central #367) para a saída de boards.
+  # integration_edge fica de fora; o telemetry_edge roda no stack client/.
   compose_core rm -sf integration_edge >/dev/null 2>&1 || true
   compose_core up -d --build --wait --wait-timeout 420 \
     db redis identity_api control_api notifications_api docker_provisioner \
-    jobs_worker jobs_status_worker gateway telemetry_edge
+    jobs_worker jobs_status_worker gateway
 
-  info "Subindo o stack do cliente (TimescaleDB, telemetry_consumer, routing, frontend)"
+  info "Subindo o stack do cliente (TimescaleDB, telemetry_consumer, telemetry_edge, routing, frontend)"
   VITE_DEV_LOGIN="$VITE_DEV_LOGIN" compose_client up -d --build --wait \
-    --wait-timeout 420 timescaledb telemetry_consumer frontend routing
+    --wait-timeout 420 timescaledb telemetry_consumer telemetry_edge frontend routing
   # O `up` do infra recria os init one-shot do Mosquitto, e o broker reinicia;
   # o routing pode ficar com o cliente MQTT velho sem reconectar. Recriá-lo
   # garante a inscrição no tópico de uplinks antes de dev-simulate/dev-smoke.
@@ -704,8 +703,8 @@ dev_up() {
   Aviso: VITE_DEV_LOGIN=true é só para desenvolvimento local; nunca publique
   uma imagem do frontend com essa flag.
 
-  Limitação: integration_edge não sobe (API externa); telemetry_edge sobe
-  no core para boards. Veja 'make help'.
+  Limitação: integration_edge não sobe (API externa); o telemetry_edge do
+  tenant sobe no stack client/. Veja 'make help'.
 EOF
 }
 
@@ -756,11 +755,10 @@ dev_logs() {
         ;;
       rabbitmq) compose_base logs -f --tail=100 rabbitmq ;;
       db | identity_api | control_api | gateway | notifications_api | \
-        docker_provisioner | jobs_worker | jobs_status_worker | \
-        telemetry_edge | timescaledb-central)
+        docker_provisioner | jobs_worker | jobs_status_worker)
         compose_core logs -f --tail=100 "$service"
         ;;
-      timescaledb | telemetry_consumer | frontend | routing)
+      timescaledb | telemetry_consumer | telemetry_edge | frontend | routing)
         compose_client logs -f --tail=100 "$service"
         ;;
       *) die "serviço desconhecido: $service" ;;
@@ -912,7 +910,7 @@ dev_smoke() {
     failures=$((failures + 1))
   fi
 
-  check telemetry_edge "http://127.0.0.1:8013/healthz"
+  check telemetry_edge "http://127.0.0.1:8014/healthz"
 
   dev_simulate
   [ "$failures" -eq 0 ] ||

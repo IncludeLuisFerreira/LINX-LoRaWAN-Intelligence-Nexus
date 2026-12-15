@@ -1,6 +1,7 @@
 # Borda pública da API externa (#367). O api-gateway roteia
 # /api/v1/ext/ para cá; o edge aplica auth por API key, escopo, rate limit
-# e auditoria, e faz proxy para control-api/telemetry-edge.
+# e auditoria, e faz proxy para o control-api e para o telemetry-edge do
+# tenant resolvido por aplicação no control-api.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,8 +32,6 @@ spec:
           env:
             - name: CONTROL_API_URL
               value: http://control-api.linx.svc.cluster.local:8000
-            - name: TELEMETRY_EDGE_URL
-              value: http://telemetry-edge.linx.svc.cluster.local:8000
             # Redis dedicado ao cache de credenciais/rate limit (DB 2).
             - name: EXT_REDIS_URL
               value: redis://redis.linx.svc.cluster.local:6379/2

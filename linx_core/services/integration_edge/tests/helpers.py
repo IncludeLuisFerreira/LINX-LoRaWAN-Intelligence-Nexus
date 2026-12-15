@@ -91,3 +91,31 @@ class FailingUpstreamClient(FakeUpstreamClient):
     async def send(self, request, stream: bool = False):
         self.requests.append(request)
         raise httpx.ConnectError("upstream down")
+
+
+class TenantRoutingClient(FakeUpstreamClient):
+    """Resolve a URL do tenant no control_api e registra a chamada do proxy."""
+
+    def __init__(
+        self,
+        tenant_urls: dict[str, str],
+        response: FakeResponse | None = None,
+        lookup_status: int = 200,
+    ) -> None:
+        super().__init__(response)
+        self.tenant_urls = tenant_urls
+        self.lookup_status = lookup_status
+        self.lookups: list[httpx.Request] = []
+
+    async def get(self, url, headers=None, timeout=None):
+        request = httpx.Request("GET", url, headers=headers)
+        self.lookups.append(request)
+        if self.lookup_status != 200:
+            return httpx.Response(
+                self.lookup_status, json={"detail": "unavailable"}
+            )
+        app_id = str(url).split("/applications/", 1)[1].split("/", 1)[0]
+        return httpx.Response(
+            200,
+            json={"telemetry_edge_url": self.tenant_urls[app_id]},
+        )

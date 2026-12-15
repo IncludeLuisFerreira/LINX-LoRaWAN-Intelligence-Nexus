@@ -43,9 +43,9 @@ jobs:
           ! echo "$out" | grep -q "jobs-status-worker-leader-election"
           # Control API e gateway de rotas (/api -> identity/control).
           echo "$out" | grep -q "name: control-api"
-          # API externa (#367): edge público e caminho central de telemetria.
+          # API externa (#367): edge público (telemetria roda por tenant no client/).
           echo "$out" | grep -q "name: integration-edge"
-          echo "$out" | grep -q "name: telemetry-edge"
+          ! echo "$out" | grep -q "name: telemetry-edge"
           echo "$out" | grep -q "api/v1/ext/"
           echo "$out" | grep -q "name: api-gateway"
           echo "$out" | grep -q "name: chirpstack"

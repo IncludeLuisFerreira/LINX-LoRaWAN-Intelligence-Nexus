@@ -201,19 +201,19 @@ Sucesso: `204 No Content`. Dispositivo inexistente: `404`.
 
 ## 3. Consulta histórica de telemetria
 
-A consulta histórica é servida pelo store central (TimescaleDB). Use-a para
+A consulta histórica é servida pelo `telemetry_edge` do tenant, que lê o
+TimescaleDB local da aplicação (não existe mais store central). Use-a para
 backfill, relatórios e replay; para tempo real use o stream SSE (§4).
 
 Telemetria ingerida pela API externa (providers TTN, Everynet e generic via
 `POST /api/v1/ingest/v1/{provider_type}/{connection_id}`) e pelo caminho
-ChirpStack chega ao mesmo store,
-stream e webhooks: o `telemetry-edge` assina tanto os exchanges por aplicação
-quanto o exchange canônico `linx.events` (`tenant.{app_id}.canonical`). O
+ChirpStack chega ao mesmo store local, stream e webhooks do tenant: o
+`telemetry_consumer` persiste a ingestão no TimescaleDB local e o
+`telemetry_edge` do tenant consome uma fila própria (cópia do exchange
+`linx.telemetry.{app_id}`) apenas para fan-out ao vivo (SSE/webhooks). O
 `payload` dos eventos canônicos traz o `decoded` do provider mais as chaves de
 proveniência `payload_raw`, `provider` e `network_connection_id`; `event_type`
 segue o mesmo vocabulário do caminho ChirpStack (`up`, `join`, `status`).
-Eventos repetidos nos dois caminhos são deduplicados quando `(app_id, dev_eui,
-timestamp, event_type)` coincidem.
 
 ### 3.1 Endpoints e parâmetros
 
@@ -747,10 +747,15 @@ recursos de outra aplicação.
 - A API key não é aceita em query string; para SSE no browser use somente o
   ticket efêmero.
 
-## 10. Saída para ThingsBoard
+## 10. Leitura de telemetria pelo ThingsBoard
 
-Além da API externa de entrada, o LINX publica a telemetria coletada em boards
-IoT. A configuração é por aplicação (UI em **Integrações → Integração
-ThingsBoard** ou rota JWT `board-integrations`) e o envio usa a Device HTTP API
-do ThingsBoard. Detalhes, contrato e troubleshooting:
-[Integração de saída com o ThingsBoard](../integracoes/thingsboard.md).
+O ThingsBoard consome a telemetria por um endpoint de leitura dedicado de cada
+tenant: `GET https://<FRONTEND_DOMAIN>/ext/telemetry`, autenticado com
+`Authorization: Bearer <token>` gerado na UI em **Integrações → Integração
+ThingsBoard** (rota JWT `board-integrations`). O token é exibido uma única vez
+e pode ser rotacionado/revogado; a leitura fica isolada por aplicação no
+`telemetry_edge` local do tenant, que lê o TimescaleDB do próprio tenant.
+
+Não há mais envio outbound (`POST` na Device HTTP API), `device_tokens` nem
+histórico de entregas para o ThingsBoard. Detalhes, contrato, parâmetros e
+troubleshooting: [Integração com o ThingsBoard](../integracoes/thingsboard.md).

@@ -1,8 +1,8 @@
 # integration_edge
 
 Borda pública da **API externa headless** do LINX. Autentica API keys, aplica
-escopo e rate limit, registra auditoria e faz proxy para o `control_api` e o
-`telemetry_edge`. Não acessa banco nem broker.
+escopo e rate limit, registra auditoria e faz proxy para o `control_api` e para
+o `telemetry_edge` do tenant de cada aplicação. Não acessa banco nem broker.
 
 ## Transporte e porta
 
@@ -43,10 +43,10 @@ Todas exigem API key, exceto o stream com ticket (ver abaixo).
 | `PATCH` | `/apps/{app_id}/webhooks/{webhook_id}` | `webhooks:write` | control_api |
 | `DELETE` | `/apps/{app_id}/webhooks/{webhook_id}` | `webhooks:write` | control_api |
 | `GET` | `/apps/{app_id}/webhooks/{webhook_id}/deliveries` | `webhooks:read` | control_api |
-| `GET` | `/apps/{app_id}/telemetry` | `telemetry:read` | telemetry_edge |
-| `GET` | `/apps/{app_id}/devices/{dev_eui}/telemetry` | `telemetry:read` | telemetry_edge |
-| `POST` | `/apps/{app_id}/stream/tickets` | `telemetry:read` | telemetry_edge |
-| `GET` | `/apps/{app_id}/stream` | `telemetry:read` **ou** ticket | telemetry_edge |
+| `GET` | `/apps/{app_id}/telemetry` | `telemetry:read` | telemetry_edge do tenant |
+| `GET` | `/apps/{app_id}/devices/{dev_eui}/telemetry` | `telemetry:read` | telemetry_edge do tenant |
+| `POST` | `/apps/{app_id}/stream/tickets` | `telemetry:read` | telemetry_edge do tenant |
+| `GET` | `/apps/{app_id}/stream` | `telemetry:read` **ou** ticket | telemetry_edge do tenant |
 
 ### SSE e ticket efêmero
 
@@ -71,11 +71,18 @@ API key ──> auth.py ──(cache Redis / POST control_api /internal/v1/api-c
               ▼
         escopo da credencial (403)
               ▼
-        proxy.py ──> control_api /internal/v1/... ou telemetry_edge /internal/v1/...
+        proxy.py ──> control_api /internal/v1/...
+              │        └─ GET /applications/{app_id}/telemetry-edge-url
+              │           (resolução da URL do edge do tenant)
+              ├──> telemetry_edge do tenant /internal/v1/...
               │
               └── headers internos: X-Edge-Service-Token, X-Linx-App-Id,
                   X-Linx-Credential-Id, X-Linx-Request-Id, X-Linx-Client-IP
 ```
+
+Em produção a URL do `telemetry_edge` nunca é global: o edge resolve
+`ApplicationInstance.telemetry_edge_url` da aplicação via rota interna do
+`control_api` (autenticada com `X-Edge-Service-Token`/`X-Linx-App-Id`).
 
 Headers de identidade enviados pelo cliente (`Authorization`, `Cookie`,
 `X-Edge-Service-Token`, `X-Linx-*`) são sempre descartados e substituídos.
@@ -100,9 +107,9 @@ completos. Falha de auditoria não derruba a resposta.
 
 | Variável | Descrição | Default |
 | -------- | --------- | ------- |
-| `CONTROL_API_URL` | Backend REST interno. | `http://control_api:8000` |
-| `TELEMETRY_EDGE_URL` | Backend de telemetria/SSE. | `http://telemetry_edge:8000` |
-| `EDGE_SERVICE_TOKEN` | Token enviado ao `control_api`/`telemetry_edge` (≥ 32 chars, distinto dos demais). | obrigatório |
+| `CONTROL_API_URL` | Backend REST interno e resolução da URL do edge do tenant. | `http://control_api:8000` |
+| `TELEMETRY_EDGE_URL_FALLBACK` | Fallback explícito apenas para testes/ferramentas locais; vazio em produção. | *(vazio)* |
+| `EDGE_SERVICE_TOKEN` | Token enviado ao `control_api` e ao `telemetry_edge` do tenant (≥ 32 chars, distinto dos demais). | obrigatório |
 | `EXT_REDIS_URL` | Redis de cache e rate limit (DB 2 no Compose). | `redis://redis:6379/2` |
 | `EXT_CACHE_TTL_SECONDS` | TTL do cache de credencial. | `30` |
 | `EXT_API_RATE_LIMIT_DEFAULT` | Limite por credencial (`60/minute`). | `60/minute` |
@@ -124,9 +131,10 @@ poetry -C services/integration_edge run pytest
 
 ## Relações com outros serviços
 
-- **control_api**: validação de credenciais, auditoria e backend das rotas
-  REST internas.
-- **telemetry_edge**: histórico, tickets e SSE.
+- **control_api**: validação de credenciais, auditoria, backend das rotas
+  REST internas e resolução da URL do edge de cada aplicação.
+- **telemetry_edge (por tenant)**: histórico, tickets e SSE, roteados pela URL
+  da aplicação informada pelo `control_api`.
 - **Redis**: cache de credencial e rate limit.
 - **gateway**: encaminha `/api/v1/ext/` para cá, com buffering desligado e
   timeouts longos para o SSE.
