@@ -71,10 +71,16 @@ SERVICES = (
     "rabbitmq",
     "timescaledb",
     "telemetry_consumer",
+    "telemetry_edge",
+    "redis",
+    "credential_stub",
     "routing",
 )
 
 CONSUMER_HTTP = os.environ.get("IT_CONSUMER_HTTP", "http://127.0.0.1:8011")
+TELEMETRY_EDGE_HTTP = os.environ.get(
+    "IT_TELEMETRY_EDGE_HTTP", "http://127.0.0.1:8014"
+)
 
 
 def _read_env(path: str) -> dict[str, str]:
@@ -111,6 +117,9 @@ AMQP_URL = os.environ.get("IT_AMQP_URL") or (
 )
 DB_USER = _ENV.get("DB_USER", "tenant")
 DB_NAME = _ENV.get("DB_NAME", "tenantdb")
+EXTERNAL_READ_TOKEN = os.environ.get(
+    "IT_EXTERNAL_READ_TOKEN"
+) or _ENV.get("EXTERNAL_READ_TOKEN", "it-external-read-token")
 
 UP_TIMEOUT = os.environ.get("IT_UP_TIMEOUT", "300")
 

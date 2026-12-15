@@ -63,6 +63,76 @@ services:
     networks:
       - linx-network
 
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - linx-network
+
+  credential_stub:
+    image: python:3.12-slim
+    environment:
+      - APP_ID=${APP_ID}
+      - EXTERNAL_READ_TOKEN=${EXTERNAL_READ_TOKEN:?EXTERNAL_READ_TOKEN must be set}
+    volumes:
+      - ./credential_stub.py:/credential_stub.py:ro
+    command: ["python", "/credential_stub.py"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - linx-network
+
+  telemetry_edge:
+    build:
+      context: ../../..
+      dockerfile: client/services/telemetry_edge/Dockerfile
+    restart: unless-stopped
+    environment:
+      - APP_ID=${APP_ID}
+      - RABBIT_URL=amqp://${RABBITMQ_ADMIN_USER}:${RABBITMQ_ADMIN_PASSWORD}@rabbitmq:5672/%2f
+      - EXT_REDIS_URL=redis://redis:6379/0
+      - DB_HOST=timescaledb
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - EDGE_SERVICE_TOKEN=${EDGE_SERVICE_TOKEN:?EDGE_SERVICE_TOKEN must be set}
+      - STREAM_TICKET_SECRET=${STREAM_TICKET_SECRET:?STREAM_TICKET_SECRET must be set}
+      - CONTROL_API_URL=http://credential_stub:8080
+    ports:
+      - "127.0.0.1:8014:8000"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      credential_stub:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - linx-network
+
   routing:
     build:
       context: ../../..

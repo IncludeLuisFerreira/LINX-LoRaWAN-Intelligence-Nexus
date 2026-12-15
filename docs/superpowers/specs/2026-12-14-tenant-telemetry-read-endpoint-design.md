@@ -202,3 +202,26 @@ não misturados à limpeza.
 7. Webhooks são configurados e entregues pelo `telemetry_edge` do tenant, com
    estado no banco local; o `telemetry_edge` central e o `timescaledb-central`
    não fazem parte mais da implantação ativa.
+
+## Status de implementação
+
+Decisões implementadas na branch `feat/tenant-telemetry-read-endpoint`:
+
+- [x] Fluxo outbound de boards (adapters, worker, entregas, `device_tokens`)
+  removido e migration preserva `board_integrations` desabilitadas.
+- [x] `telemetry_edge` por tenant com histórico/SSE, webhooks no TimescaleDB
+  local, endpoint externo `GET /api/v1/ext/v1/telemetry` e proxy nginx
+  dedicado `/ext/` preservando `Authorization`.
+- [x] Credencial de leitura gerada/rotacionada/revogada pelo `control_api`,
+  exibida uma única vez e sincronizada pelo cache local do edge (TTL 30s).
+- [x] `telemetry_edge` central e `timescaledb-central` removidos da
+  implantação e do caminho ativo; `integration_edge` resolve o edge por app.
+- [x] UI do card ThingsBoard gera endpoint/token e gerencia rotação, estado e
+  exclusão; tela de entregas removida.
+
+Cobertura ponta-a-ponta: contrato HTTP em
+`client/services/telemetry_edge/tests/test_e2e_contract.py` (forma
+`{items, next_cursor}`, filtro `dev_eui`, paginação keyset, isolamento de app,
+erros `401/403/422/503` e roteamento nginx/compose) e fluxo real com
+consumer/TimescaleDB/edge em
+`tests/integration/telemetry/test_tenant_endpoint_contract.py`.

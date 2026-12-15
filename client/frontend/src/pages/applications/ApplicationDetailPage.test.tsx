@@ -100,7 +100,9 @@ describe('ApplicationDetailPage', () => {
     );
 
     expect(await screen.findByText('Integração ThingsBoard')).toBeTruthy();
-    expect(await screen.findByText('Nenhuma integração')).toBeTruthy();
+    expect(
+      await screen.findByText('Nenhum endpoint gerado'),
+    ).toBeTruthy();
   });
   it('renders the app and shows an empty device state', async () => {
     const { tenantId, appId, appName } = await firstTenantAndApp();
