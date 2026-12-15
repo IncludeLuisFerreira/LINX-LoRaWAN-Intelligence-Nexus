@@ -9,8 +9,20 @@ export interface BoardIntegration {
   kind: BoardKind;
   enabled: boolean;
   config: Record<string, unknown>;
+  token_prefix: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface BoardIntegrationCreated extends BoardIntegration {
+  token: string;
+  endpoint_path: string;
+}
+
+export interface BoardIntegrationToken {
+  token: string;
+  token_prefix: string;
+  endpoint_path: string;
 }
 
 export interface CreateBoardIntegrationInput {
@@ -26,12 +38,9 @@ function boardPath(tenantId: string, appId: string): string {
   return `/tenant/${tenantId}/applications/${appId}/board-integrations`;
 }
 
-/** Integrações de board por aplicação (shell do fluxo de leitura). */
+/** Integrações de board por aplicação (endpoint de leitura de telemetria). */
 export const boardIntegrationService = {
-  list: (
-    tenantId: string,
-    appId: string,
-  ): Promise<BoardIntegration[]> =>
+  list: (tenantId: string, appId: string): Promise<BoardIntegration[]> =>
     fetchAllPages(async (skip, limit) => {
       const response = await api.get<BoardIntegration[]>(
         boardPath(tenantId, appId),
@@ -44,10 +53,21 @@ export const boardIntegrationService = {
     tenantId: string,
     appId: string,
     input: CreateBoardIntegrationInput,
-  ): Promise<BoardIntegration> => {
-    const response = await api.post<BoardIntegration>(
+  ): Promise<BoardIntegrationCreated> => {
+    const response = await api.post<BoardIntegrationCreated>(
       boardPath(tenantId, appId),
       input,
+    );
+    return response.data;
+  },
+
+  rotateToken: async (
+    tenantId: string,
+    appId: string,
+    id: string,
+  ): Promise<BoardIntegrationToken> => {
+    const response = await api.post<BoardIntegrationToken>(
+      `${boardPath(tenantId, appId)}/${id}/rotate-token`,
     );
     return response.data;
   },
