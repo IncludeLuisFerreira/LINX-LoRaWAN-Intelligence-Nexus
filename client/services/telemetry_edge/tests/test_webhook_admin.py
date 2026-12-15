@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import asyncio
+import os
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from telemetry_edge import webhook_admin as webhook_admin_module
 from telemetry_edge.config import ConsumerSettings
 from telemetry_edge.main import create_app
+from telemetry_edge.webhook_admin import SqlAlchemyWebhookAdminRepository
 from telemetry_edge.webhook_delivery import DeliveryRecord
+from telemetry_edge.webhook_dispatch import (
+    WebhookDeliveryModel,
+    WebhookEndpointModel,
+    _async_database_url,
+)
 
 EDGE_TOKEN = "test-edge-token"
 BASE_URL = "http://tenant-edge.test"
@@ -385,3 +397,240 @@ async def test_create_defaults_events_and_enabled(context):
     assert response.status_code == 201
     assert response.json()["events"] == ["up"]
     assert response.json()["enabled"] is True
+
+
+def _candidate_database_urls():
+    for variable in (
+        "TELEMETRY_TEST_DATABASE_URL",
+        "TELEMETRY_STORE_URL",
+        "DATABASE_URL",
+    ):
+        value = (os.getenv(variable) or "").strip()
+        if value:
+            yield value
+    yield "postgresql://linx:ci-db-pass@localhost:55432/linx"
+    yield "postgresql://tenant:tenantpass@localhost:5433/telemetry"
+    yield "postgresql://linx:ci-db-pass@localhost:5432/linx"
+
+
+@asynccontextmanager
+async def _sqlalchemy_repository():
+    raw_url = None
+    admin_engine = None
+    for candidate in _candidate_database_urls():
+        engine = create_async_engine(_async_database_url(candidate))
+        try:
+            async with asyncio.timeout(3):
+                async with engine.begin() as connection:
+                    await connection.execute(text("SELECT 1"))
+        except Exception:
+            await engine.dispose()
+            continue
+        raw_url = candidate
+        admin_engine = engine
+        break
+    if raw_url is None or admin_engine is None:
+        pytest.skip(
+            "Postgres indisponível para o teste de integração do repositório"
+        )
+
+    schema = f"webhook_admin_test_{uuid4().hex[:10]}"
+    original_factory = webhook_admin_module.create_async_engine
+
+    def _scoped_factory(url: str, **kwargs):
+        connect_args = dict(kwargs.pop("connect_args", None) or {})
+        server_settings = dict(connect_args.get("server_settings") or {})
+        server_settings["search_path"] = schema
+        connect_args["server_settings"] = server_settings
+        return original_factory(url, connect_args=connect_args, **kwargs)
+
+    data_engine = create_async_engine(
+        _async_database_url(raw_url),
+        connect_args={"server_settings": {"search_path": schema}},
+    )
+    repository = SqlAlchemyWebhookAdminRepository(raw_url)
+    try:
+        async with admin_engine.begin() as connection:
+            await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        async with data_engine.begin() as connection:
+            await connection.run_sync(WebhookEndpointModel.metadata.create_all)
+        webhook_admin_module.create_async_engine = _scoped_factory
+        await repository.connect()
+        yield repository, data_engine
+    finally:
+        webhook_admin_module.create_async_engine = original_factory
+        await repository.close()
+        await data_engine.dispose()
+        async with admin_engine.begin() as connection:
+            await connection.execute(
+                text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            )
+        await admin_engine.dispose()
+
+
+async def test_sqlalchemy_repository_crud_in_local_tables():
+    app_a = uuid4()
+    app_b = uuid4()
+    async with _sqlalchemy_repository() as (repository, _data_engine):
+        first = await repository.create_endpoint(
+            application_id=app_a,
+            url="https://example.test/first",
+            secret=b"first-secret",
+            events=["up"],
+            enabled=True,
+        )
+        second = await repository.create_endpoint(
+            application_id=app_a,
+            url="https://example.test/second",
+            secret=b"second-secret",
+            events=["up", "down"],
+            enabled=True,
+        )
+        other = await repository.create_endpoint(
+            application_id=app_b,
+            url="https://example.test/other",
+            secret=b"other-secret",
+            events=["up"],
+            enabled=True,
+        )
+
+        assert first.id != second.id
+        assert first.application_id == app_a
+        assert first.created_at is not None
+        assert first.updated_at is not None
+
+        loaded = await repository.get_endpoint(app_a, first.id)
+        assert loaded is not None
+        assert loaded.secret == b"first-secret"
+        assert await repository.get_endpoint(app_b, first.id) is None
+
+        listed = await repository.list_endpoints(app_a, skip=0, limit=100)
+        assert [item.id for item in listed] == [first.id, second.id]
+        paged = await repository.list_endpoints(app_a, skip=1, limit=1)
+        assert [item.id for item in paged] == [second.id]
+        assert [
+            item.id
+            for item in await repository.list_endpoints(
+                app_b, skip=0, limit=100
+            )
+        ] == [other.id]
+
+        assert (
+            await repository.update_endpoint(
+                app_b, first.id, {"enabled": False}
+            )
+            is None
+        )
+        updated = await repository.update_endpoint(
+            app_a,
+            first.id,
+            {
+                "url": "https://example.test/updated",
+                "events": ["down"],
+                "enabled": False,
+            },
+        )
+        assert updated is not None
+        assert updated.url == "https://example.test/updated"
+        assert updated.events == ["down"]
+        assert updated.enabled is False
+        assert updated.secret == b"first-secret"
+        assert updated.updated_at >= updated.created_at
+
+        assert await repository.delete_endpoint(app_b, first.id) is False
+        assert await repository.delete_endpoint(app_a, first.id) is True
+        assert await repository.get_endpoint(app_a, first.id) is None
+        assert await repository.delete_endpoint(app_a, first.id) is False
+
+
+async def test_sqlalchemy_repository_filters_deliveries():
+    app_a = uuid4()
+    app_b = uuid4()
+    async with _sqlalchemy_repository() as (repository, data_engine):
+        first = await repository.create_endpoint(
+            application_id=app_a,
+            url="https://example.test/first",
+            secret=b"first-secret",
+            events=["up"],
+            enabled=True,
+        )
+        second = await repository.create_endpoint(
+            application_id=app_a,
+            url="https://example.test/second",
+            secret=b"second-secret",
+            events=["up"],
+            enabled=True,
+        )
+        other = await repository.create_endpoint(
+            application_id=app_b,
+            url="https://example.test/other",
+            secret=b"other-secret",
+            events=["up"],
+            enabled=True,
+        )
+        base = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+        async with AsyncSession(data_engine) as session:
+            session.add_all(
+                [
+                    WebhookDeliveryModel(
+                        webhook_id=first.id,
+                        application_id=app_a,
+                        event_id=uuid4(),
+                        event_type="up",
+                        status="success",
+                        attempts=1,
+                        last_status_code=200,
+                        created_at=base,
+                        completed_at=base,
+                    ),
+                    WebhookDeliveryModel(
+                        webhook_id=first.id,
+                        application_id=app_a,
+                        event_id=uuid4(),
+                        event_type="up",
+                        status="failed",
+                        attempts=2,
+                        last_status_code=503,
+                        created_at=base + timedelta(seconds=5),
+                    ),
+                    WebhookDeliveryModel(
+                        webhook_id=second.id,
+                        application_id=app_a,
+                        event_id=uuid4(),
+                        event_type="up",
+                        status="success",
+                        attempts=1,
+                        created_at=base,
+                    ),
+                    WebhookDeliveryModel(
+                        webhook_id=other.id,
+                        application_id=app_b,
+                        event_id=uuid4(),
+                        event_type="up",
+                        status="success",
+                        attempts=1,
+                        created_at=base,
+                    ),
+                ]
+            )
+            await session.commit()
+
+        deliveries = await repository.list_deliveries(
+            app_a, first.id, skip=0, limit=10
+        )
+        assert len(deliveries) == 2
+        assert [item.status for item in deliveries] == ["failed", "success"]
+        assert all(item.webhook_id == first.id for item in deliveries)
+        assert all(item.application_id == app_a for item in deliveries)
+        assert [item.id for item in deliveries] == sorted(
+            [item.id for item in deliveries], reverse=True
+        )
+
+        paged = await repository.list_deliveries(
+            app_a, first.id, skip=1, limit=1
+        )
+        assert [item.status for item in paged] == ["success"]
+        assert (
+            await repository.list_deliveries(app_b, first.id, skip=0, limit=10)
+            == []
+        )
