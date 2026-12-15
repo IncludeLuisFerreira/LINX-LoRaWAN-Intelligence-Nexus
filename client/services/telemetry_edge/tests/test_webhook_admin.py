@@ -18,9 +18,13 @@ from telemetry_edge import webhook_admin as webhook_admin_module
 from telemetry_edge.config import ConsumerSettings
 from telemetry_edge.main import create_app
 from telemetry_edge.webhook_admin import SqlAlchemyWebhookAdminRepository
-from telemetry_edge.webhook_delivery import DeliveryRecord
+from telemetry_edge.webhook_delivery import (
+    DeliveryRecord,
+    WebhookDeliveryService,
+)
 from telemetry_edge.webhook_dispatch import (
     WebhookDeliveryModel,
+    WebhookDispatcher,
     WebhookEndpointModel,
     _async_database_url,
 )
@@ -69,6 +73,15 @@ class FakeAdminRepository:
             }
         )
         return endpoint
+
+    async def list_enabled(
+        self, application_id: UUID
+    ) -> list[WebhookEndpoint]:
+        return [
+            endpoint
+            for endpoint in self.endpoints.values()
+            if endpoint.application_id == application_id and endpoint.enabled
+        ]
 
     async def list_endpoints(
         self, application_id: UUID, *, skip: int, limit: int
@@ -397,6 +410,70 @@ async def test_create_defaults_events_and_enabled(context):
     assert response.status_code == 201
     assert response.json()["events"] == ["up"]
     assert response.json()["enabled"] is True
+
+
+class _DeliveryRepository:
+    def __init__(self) -> None:
+        self.records: dict[tuple[UUID, UUID], DeliveryRecord] = {}
+
+    async def find(
+        self, webhook_id: UUID, event_id: UUID
+    ) -> DeliveryRecord | None:
+        return self.records.get((webhook_id, event_id))
+
+    async def save(self, record: DeliveryRecord) -> DeliveryRecord:
+        if record.id is None:
+            record = DeliveryRecord(
+                **{
+                    **record.__dict__,
+                    "id": len(self.records) + 1,
+                }
+            )
+        self.records[(record.webhook_id, record.event_id)] = record
+        return record
+
+
+async def test_api_created_webhook_is_delivered_by_tenant_worker(context):
+    app_id, application, repository = context
+    async with await _client(application) as client:
+        created = await client.post(
+            "/internal/v1/webhooks",
+            headers=_headers(app_id),
+            json={"url": "https://integrator.test/hook", "events": ["up"]},
+        )
+    assert created.status_code == 201, created.text
+    webhook = created.json()
+
+    delivered: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        delivered.append(request)
+        return httpx.Response(200, json={"ok": True}, request=request)
+
+    service = WebhookDeliveryService(
+        _DeliveryRepository(),
+        transport=httpx.MockTransport(handler),
+    )
+    dispatcher = WebhookDispatcher(repository, service)
+    try:
+        result = await dispatcher.dispatch(
+            str(app_id),
+            {
+                "app_id": str(app_id),
+                "dev_eui": "aabbcc",
+                "event_type": "up",
+                "payload": {"temperature": 21.5},
+                "timestamp": "2026-12-12T12:00:00Z",
+                "envelope_id": str(uuid4()),
+            },
+        )
+    finally:
+        await service.close()
+
+    assert result == 1
+    assert len(delivered) == 1
+    assert str(delivered[0].url) == webhook["url"]
+    assert delivered[0].headers["X-Linx-Event"] == "up"
 
 
 def _candidate_database_urls():

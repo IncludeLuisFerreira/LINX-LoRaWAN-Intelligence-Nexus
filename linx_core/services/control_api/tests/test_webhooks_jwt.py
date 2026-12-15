@@ -534,8 +534,9 @@ def test_proxy_uses_application_tenant_edge_url(
 
 
 def test_missing_telemetry_edge_url_returns_503(
-    edge, db_session: Session, jwt_private_key: str
+    edge, db_session: Session, jwt_private_key: str, monkeypatch
 ):
+    monkeypatch.setattr(settings, "telemetry_edge_url_template", "")
     tenant, application = _tenant_app(db_session, edge_url=None)
     headers = _headers(jwt_private_key, admin=True)
 
@@ -555,8 +556,9 @@ def test_missing_telemetry_edge_url_returns_503(
 
 
 def test_null_telemetry_edge_url_returns_503(
-    edge, db_session: Session, jwt_private_key: str
+    edge, db_session: Session, jwt_private_key: str, monkeypatch
 ):
+    monkeypatch.setattr(settings, "telemetry_edge_url_template", "")
     tenant, application = _tenant_app(db_session, edge_url=None)
     db_session.add(
         ApplicationInstance(app_id=application.id, telemetry_edge_url=None)
@@ -568,6 +570,24 @@ def test_null_telemetry_edge_url_returns_503(
 
     assert response.status_code == 503
     assert edge.requests == []
+
+
+def test_null_telemetry_edge_url_uses_deterministic_template(
+    edge, db_session: Session, jwt_private_key: str
+):
+    tenant, application = _tenant_app(db_session, edge_url=None)
+    db_session.add(
+        ApplicationInstance(app_id=application.id, telemetry_edge_url=None)
+    )
+    db_session.commit()
+    headers = _headers(jwt_private_key, admin=True)
+
+    response = client.get(_path(tenant, application), headers=headers)
+
+    assert response.status_code == 200
+    assert edge.requests[0].url.host == f"telemetry-edge-{application.id}"
+    assert edge.requests[0].url.port == 8000
+    assert edge.requests[0].url.path == "/internal/v1/webhooks"
 
 
 def test_edge_network_error_returns_502(
@@ -635,8 +655,9 @@ def test_internal_telemetry_edge_url_rejects_other_app_header(
 
 
 def test_internal_telemetry_edge_url_503_when_not_configured(
-    edge, db_session: Session
+    edge, db_session: Session, monkeypatch
 ):
+    monkeypatch.setattr(settings, "telemetry_edge_url_template", "")
     _tenant, application = _tenant_app(db_session, edge_url=None)
     url = f"/internal/v1/applications/{application.id}/telemetry-edge-url"
 
