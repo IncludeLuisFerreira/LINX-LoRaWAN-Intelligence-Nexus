@@ -82,12 +82,17 @@ services:
       - DB_NAME=${DB_NAME}
       - EDGE_SERVICE_TOKEN=${EDGE_SERVICE_TOKEN:?EDGE_SERVICE_TOKEN must be set}
       - CONTROL_API_URL=${CONTROL_API_URL:-http://control_api:8000}
+      - STREAM_TICKET_SECRET=${STREAM_TICKET_SECRET:-}
     # Porta canônica do telemetry_edge do tenant (loopback). Interno: 8000.
     ports:
       - "127.0.0.1:8014:8000"
     networks:
-      - default
-      - linx-network
+      default:
+      linx-network:
+        aliases:
+          # URL determinística usada pelo control_api/integration_edge:
+          # http://telemetry-edge-<APP_ID>:8000
+          - telemetry-edge-${APP_ID}
     depends_on:
       timescaledb:
         condition: service_healthy

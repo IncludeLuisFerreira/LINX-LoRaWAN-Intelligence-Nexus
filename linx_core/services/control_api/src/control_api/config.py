@@ -81,6 +81,9 @@ class ControleSettings(Settings):
     ext_cache_ttl_seconds: int = 30
     ext_api_rate_limit_default: str = "60/minute"
     ext_rate_limit_fail_open: bool = False
+    # Template determinístico do telemetry_edge por aplicação. Cada stack do
+    # client/ sobe o serviço com alias DNS `telemetry-edge-<APP_ID>`.
+    telemetry_edge_url_template: str = "http://telemetry-edge-{app_id}:8000"
 
     @field_validator("environment", mode="before")
     @classmethod
@@ -269,6 +272,18 @@ class ControleSettings(Settings):
             raise ValueError("value must be greater than zero")
         return value
 
+    @field_validator("telemetry_edge_url_template")
+    @classmethod
+    def _normalize_telemetry_edge_url_template(cls, value: str) -> str:
+        return (value or "").strip().rstrip("/")
+
+    def telemetry_edge_url_for_app(self, app_id: uuid.UUID) -> str:
+        """Deriva a URL do edge do tenant a partir do template configurado."""
+        template = self.telemetry_edge_url_template
+        if not template:
+            return ""
+        return template.format(app_id=str(app_id)).rstrip("/")
+
 
 settings = ControleSettings()  # type: ignore[call-arg]
 
@@ -281,6 +296,8 @@ def _tenant_edge_base_url(db: Session, app_id: uuid.UUID) -> str:
     base_url = (
         (instance.telemetry_edge_url if instance is not None else None) or ""
     ).strip()
+    if not base_url:
+        base_url = settings.telemetry_edge_url_for_app(app_id)
     base_url = base_url.rstrip("/")
     if not base_url:
         raise HTTPException(
