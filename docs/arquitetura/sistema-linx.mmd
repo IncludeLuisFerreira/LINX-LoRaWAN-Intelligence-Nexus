@@ -9,6 +9,7 @@ flowchart TB
         USER["Usuário (browser)&#10;dashboard React"]
         DEV["Dispositivo / sensor&#10;LoRaWAN + gateway"]
         INT["Integrador / sistema externo&#10;(API externa #367)"]
+        TB["ThingsBoard&#10;(GET /ext/telemetry)"]
         WEBHOOK["Endpoint webhook&#10;(sistema do integrador)"]
         IDP["Provedores externos&#10;Auth0 · Cognito"]
     end
@@ -17,7 +18,8 @@ flowchart TB
     subgraph CLIENT["Ambiente isolado por aplicação (client/)"]
         TLS["frontend-tls&#10;nginx 80/443"]
         FE["frontend&#10;React 19 + nginx interno"]
-        TC["telemetry_consumer&#10;FastAPI :8011 (REST + WS)"]
+        TC["telemetry_consumer&#10;FastAPI :8011 (ingestão + REST/WS)"]
+        TE["telemetry_edge&#10;(tenant) :8014&#10;histórico · SSE · GET /ext/telemetry · webhooks"]
         TSAPP["timescaledb&#10;(por-app, hypertable telemetry)"]
         TENANT["tenant_app&#10;(imagem mínima provisionada)"]
     end
@@ -43,27 +45,21 @@ flowchart TB
         CTAPI["control_api&#10;:8002 + gRPC :50051"]
         NOTIF["notifications_api&#10;(interno)"]
         IE["integration_edge&#10;:8012"]
-        TE["telemetry_edge&#10;:8013"]
         DP["docker_provisioner&#10;gRPC :50052"]
         JW["jobs_worker&#10;(RabbitMQ)"]
         JSW["jobs_status_worker&#10;(RabbitMQ)"]
         DBP["db&#10;Postgres principal"]
-        RED["redis&#10;(cache / rate-limit / fan-out)"]
+        RED["redis&#10;(cache / rate-limit)"]
     end
 
     %% ================= MENSAGERIA =================
     subgraph MSG["Mensageria central (RabbitMQ)"]
-        EX["exchange topic&#10;linx.telemetry"]
+        EX["exchange topic&#10;linx.telemetry.{APP_ID}"]
         QAPP["fila linx.telemetry.&lt;APP_ID&gt;&#10;(binding application.&lt;APP_ID&gt;.#)"]
         QDLQ["fila linx.telemetry.&lt;APP_ID&gt;.dlq"]
-        QCENT["fila linx.telemetry.central&#10;(binding #)"]
+        QEDGE["fila linx.telemetry.edge.&lt;APP_ID&gt;&#10;(fan-out do tenant)"]
         QAUD["fila linx.telemetry.audit&#10;(binding #, sem consumidor)"]
         QJOB["filas de jobs&#10;linx.jobs.provisioning&#10;events · status"]
-    end
-
-    %% ================= LACUNA DE AMBIENTE =================
-    subgraph GAP["Dependência ausente no ambiente local"]
-        TSC["timescaledb-central&#10;(NÃO existe em nenhum compose)"]
     end
 
     %% ================= AUTENTICAÇÃO E SESSÃO =================
@@ -113,31 +109,32 @@ flowchart TB
     IDAPI -->|"emite ticket type=ws"| FE
     TC -->|"valida ticket (JWT_PUBLIC_KEY)"| IDAPI
 
-    %% ================= TELEMETRIA CENTRAL + EXTERNA (#367) =================
-    EX -.->|"binding #"| QCENT
+    %% ================= TELEMETRIA POR TENANT (edge local) =================
+    EX -.->|"binding # (cópia)"| QEDGE
     EX -.->|"binding #"| QAUD
-    QCENT -.->|"consumo agregado"| TE
-    TE -->|"store central + dedup"| TSC
-    TE -->|"fan-out por app DB3"| RED
-    TE -->|"webhook endpoints/deliveries (WEBHOOK_DB_URL)"| DBP
-    TE -->|"valida credencial (control_api)"| CTAPI
-    TE -.->|"entrega webhook (HMAC + retry)"| WEBHOOK
+    QEDGE -.->|"consumo (fan-out, sem gravar)"| TE
+    TE -->|"SELECT hypertable telemetry"| TSAPP
+    TE -->|"valida credencial de leitura (sync /internal/v1)"| CTAPI
+    TE -.->|"webhook (HMAC + retry)"| WEBHOOK
 
-    %% API externa (integrador)
+    %% Endpoint externo do tenant (ThingsBoard)
+    TB -->|"HTTPS GET /ext/telemetry&#10;Authorization: Bearer token"| TLS
+    TLS -->|"location /ext/ (proxy_preserva Authorization)"| TE
+
+    %% API externa do plano de controle (integrador)
     INT -->|"REST /api/v1/ext/v1/*"| GW
     GW -->|"^~ /api/v1/ext/ (proxy_buffering off)"| IE
     IE -->|"auth/cache/rate-limit DB2"| RED
     IE -->|"/internal/v1/* (apps, devices, alerts, downlinks, webhooks)"| CTAPI
-    IE -->|"telemetria (histórico) + stream/tickets"| TE
+    IE -->|"resolve telemetry-edge-url por app"| CTAPI
+    IE -->|"proxy telemetria/SSE para o edge do tenant"| TE
     IE -.->|"SSE pass-through /stream"| INT
 
     %% ================= ESTILOS =================
     classDef edge fill:#1f2937,stroke:#111,color:#fff
     classDef store fill:#fef3c7,stroke:#f59e0b,color:#111
     classDef async fill:#e0f2fe,stroke:#0284c7,color:#111
-    classDef gap fill:#fee2e2,stroke:#ef4444,color:#111,stroke-dasharray:5 5
 
     class TLS,FE,GW,IDAPI,CTAPI,IE,TE,NOTIF,DP,JW,JSW,ROUT,TC,CS edge
     class DBP,TSAPP,PGIOT,RED,RGIOT,TENANT store
-    class MOSQ,EX,QAPP,QDLQ,QCENT,QAUD,QJOB,DYN async
-    class TSC gap
+    class MOSQ,EX,QAPP,QDLQ,QEDGE,QAUD,QJOB,DYN async

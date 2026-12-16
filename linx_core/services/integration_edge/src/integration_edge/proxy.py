@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 EXT_PREFIX = "/api/v1/ext/v1"
 BACKEND_CONTROL = "control_api"
 BACKEND_TELEMETRY = "telemetry_edge"
+TENANT_EDGE_URL_PATH = "/internal/v1/applications/{app_id}/telemetry-edge-url"
 
 EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
 CREDENTIAL_ID_HEADER = "X-Linx-Credential-Id"
@@ -69,18 +70,102 @@ _DROP_RESPONSE_HEADERS = frozenset(
 )
 
 
-def backend_base_url(backend: str) -> str:
+def backend_base_url(backend: str, *, telemetry_edge_url: str = "") -> str:
     if backend == BACKEND_CONTROL:
         return settings.control_api_url.rstrip("/")
     if backend == BACKEND_TELEMETRY:
-        return settings.telemetry_edge_url.rstrip("/")
+        if not telemetry_edge_url.strip():
+            raise ValueError("tenant telemetry_edge_url is required")
+        return telemetry_edge_url.strip().rstrip("/")
     raise ValueError(f"unknown backend: {backend}")
 
 
-def build_upstream_url(request: Request, backend: str) -> str:
+async def resolve_telemetry_edge_url(
+    request: Request,
+    credential: dict[str, Any] | None,
+    *,
+    client: httpx.AsyncClient,
+) -> str:
+    """Resolve a URL do telemetry_edge do tenant da aplicação da requisição.
+
+    O fallback de configuração existe apenas para testes/ferramentas locais e
+    fica vazio em produção, onde a resolução é sempre por aplicação no
+    ``control_api``.
+    """
+    fallback = settings.telemetry_edge_url_fallback.strip().rstrip("/")
+    if fallback:
+        return fallback
+
+    app_id = (
+        credential.get("application_id") if credential is not None else None
+    )
+    if not app_id:
+        app_id = request.path_params.get("app_id")
+    if not app_id:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Upstream service unavailable",
+        )
+
+    url = (
+        f"{settings.control_api_url.rstrip('/')}"
+        + TENANT_EDGE_URL_PATH.format(app_id=app_id)
+    )
+    try:
+        response = await client.get(
+            url,
+            headers={
+                EDGE_SERVICE_TOKEN_HEADER: settings.edge_service_token,
+                APP_ID_HEADER: str(app_id),
+            },
+            timeout=settings.upstream_timeout_seconds,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "tenant telemetry edge resolution unavailable: %s",
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Upstream service unavailable",
+        ) from exc
+
+    if response.status_code != 200:
+        logger.warning(
+            "tenant telemetry edge resolution failed: status=%s",
+            response.status_code,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telemetry edge unavailable",
+        )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telemetry edge unavailable",
+        ) from exc
+    tenant_url = (
+        payload.get("telemetry_edge_url")
+        if isinstance(payload, dict)
+        else None
+    )
+    if not isinstance(tenant_url, str) or not tenant_url.strip():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telemetry edge unavailable",
+        )
+    return tenant_url.strip().rstrip("/")
+
+
+def build_upstream_url(
+    request: Request, backend: str, *, telemetry_edge_url: str = ""
+) -> str:
     path = request.url.path
     suffix = path[len(EXT_PREFIX) :] if path.startswith(EXT_PREFIX) else path
-    url = f"{backend_base_url(backend)}/internal/v1{suffix}"
+    base_url = backend_base_url(backend, telemetry_edge_url=telemetry_edge_url)
+    url = f"{base_url}/internal/v1{suffix}"
     query = request.url.query
     if query:
         url = f"{url}?{query}"
@@ -160,7 +245,14 @@ async def proxy(
 
     headers = build_request_headers(request, credential, request_id)
     body = await request.body()
-    url = build_upstream_url(request, backend)
+    telemetry_edge_url = ""
+    if backend == BACKEND_TELEMETRY:
+        telemetry_edge_url = await resolve_telemetry_edge_url(
+            request, credential, client=client
+        )
+    url = build_upstream_url(
+        request, backend, telemetry_edge_url=telemetry_edge_url
+    )
     timeout = (
         httpx.Timeout(settings.upstream_timeout_seconds, read=None)
         if streaming

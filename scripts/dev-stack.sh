@@ -23,7 +23,7 @@
 #
 # Limitações conhecidas (ver docs/superpowers/specs/2026-12-12-dev-stack-local-auth-design.md):
 # - integration_edge NÃO sobe (API externa não é necessária para o caminho
-#   local de boards). telemetry_edge SOBE com o timescaledb-central do core.
+#   local). O telemetry_edge roda por tenant no stack client/.
 # - O histórico REST do dashboard passa pelo control_api (proxy autenticado
 #   que injeta o X-Service-Token do consumer); o token é espelhado de
 #   client/.env para linx_core/.env em sync_telemetry_proxy_env.
@@ -225,7 +225,7 @@ require_env_files() {
 
 check_ports() {
   command -v ss >/dev/null 2>&1 || return 0
-  local ports="8080 8090 8883 5672 15672 8000 8001 8002 5432 5433 8011 $FRONTEND_PORT"
+  local ports="8080 8090 8883 5672 15672 8000 8001 8002 5432 5433 8011 8014 $FRONTEND_PORT"
   local busy owned port conflicts=""
   busy="$(ss -ltnH 2>/dev/null | awk '{print $4}' |
     sed -n 's/.*:\([0-9]\{2,5\}\)$/\1/p' | sort -u)"
@@ -398,9 +398,21 @@ PY
 )"
   ensure_key "$CLIENT_ENV" BACKEND_URL "http://gateway:8000"
   ensure_key "$CLIENT_ENV" WS_BACKEND_URL "http://telemetry_consumer:8000"
+  ensure_key "$CLIENT_ENV" CONTROL_API_URL "http://control_api:8000"
+  ensure_key "$CLIENT_ENV" EXT_REDIS_URL "redis://redis:6379/0"
+  ensure_key "$CLIENT_ENV" EXT_BACKEND_URL \
+    "http://telemetry_edge:8000/api/v1/ext/v1/"
   force_key "$CLIENT_ENV" RABBIT_URL "$rabbit_url"
   force_key "$CLIENT_ENV" JWT_PUBLIC_KEY "$JWT_PUBLIC_ESC"
   ensure_secret "$CLIENT_ENV" TELEMETRY_SERVICE_TOKEN
+  local edge_service_token
+  edge_service_token="$(env_get "$CORE_ENV" EDGE_SERVICE_TOKEN || true)"
+  if is_placeholder "$edge_service_token"; then
+    ensure_secret "$CORE_ENV" EDGE_SERVICE_TOKEN
+    edge_service_token="$(env_get "$CORE_ENV" EDGE_SERVICE_TOKEN || true)"
+  fi
+  force_key "$CLIENT_ENV" EDGE_SERVICE_TOKEN "$edge_service_token"
+  ensure_secret "$CLIENT_ENV" STREAM_TICKET_SECRET
   ensure_key "$CLIENT_ENV" APP_ID "app-abc123"
   resolve_dev_db_password
 }
@@ -529,7 +541,6 @@ services:
       - RABBIT_URL=__RABBIT_URL__
       - RABBIT_EXCHANGE_PREFIX=linx.telemetry
       - RABBIT_AUDIT_QUEUE=linx.telemetry.audit
-      - RABBIT_CENTRAL_QUEUE=linx.telemetry.central
     volumes:
       - __CA__:/mosquitto/certs/ca.crt:ro
     networks:
@@ -665,16 +676,15 @@ dev_up() {
   compose_base up -d --wait --wait-timeout 180 rabbitmq
 
   info "Subindo o plano de controle (identity_api, control_api, gateway, workers)"
-  # integration_edge fica de fora; telemetry_edge sobe junto com o
-  # timescaledb-central (caminho central #367) para a saída de boards.
+  # integration_edge fica de fora; o telemetry_edge roda no stack client/.
   compose_core rm -sf integration_edge >/dev/null 2>&1 || true
   compose_core up -d --build --wait --wait-timeout 420 \
     db redis identity_api control_api notifications_api docker_provisioner \
-    jobs_worker jobs_status_worker gateway telemetry_edge
+    jobs_worker jobs_status_worker gateway
 
-  info "Subindo o stack do cliente (TimescaleDB, telemetry_consumer, routing, frontend)"
+  info "Subindo o stack do cliente (TimescaleDB, telemetry_consumer, telemetry_edge, routing, frontend)"
   VITE_DEV_LOGIN="$VITE_DEV_LOGIN" compose_client up -d --build --wait \
-    --wait-timeout 420 timescaledb telemetry_consumer frontend routing
+    --wait-timeout 420 timescaledb telemetry_consumer telemetry_edge frontend routing
   # O `up` do infra recria os init one-shot do Mosquitto, e o broker reinicia;
   # o routing pode ficar com o cliente MQTT velho sem reconectar. Recriá-lo
   # garante a inscrição no tópico de uplinks antes de dev-simulate/dev-smoke.
@@ -704,8 +714,8 @@ dev_up() {
   Aviso: VITE_DEV_LOGIN=true é só para desenvolvimento local; nunca publique
   uma imagem do frontend com essa flag.
 
-  Limitação: integration_edge não sobe (API externa); telemetry_edge sobe
-  no core para boards. Veja 'make help'.
+  Limitação: integration_edge não sobe (API externa); o telemetry_edge do
+  tenant sobe no stack client/. Veja 'make help'.
 EOF
 }
 
@@ -756,11 +766,10 @@ dev_logs() {
         ;;
       rabbitmq) compose_base logs -f --tail=100 rabbitmq ;;
       db | identity_api | control_api | gateway | notifications_api | \
-        docker_provisioner | jobs_worker | jobs_status_worker | \
-        telemetry_edge | timescaledb-central)
+        docker_provisioner | jobs_worker | jobs_status_worker)
         compose_core logs -f --tail=100 "$service"
         ;;
-      timescaledb | telemetry_consumer | frontend | routing)
+      timescaledb | telemetry_consumer | telemetry_edge | frontend | routing)
         compose_client logs -f --tail=100 "$service"
         ;;
       *) die "serviço desconhecido: $service" ;;
@@ -912,7 +921,7 @@ dev_smoke() {
     failures=$((failures + 1))
   fi
 
-  check telemetry_edge "http://127.0.0.1:8013/healthz"
+  check telemetry_edge "http://127.0.0.1:8014/healthz"
 
   dev_simulate
   [ "$failures" -eq 0 ] ||

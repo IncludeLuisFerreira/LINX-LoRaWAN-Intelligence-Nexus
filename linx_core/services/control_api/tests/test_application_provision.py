@@ -99,6 +99,30 @@ def test_create_application_creates_pending_instance(db_session):
     assert instance.container_id is None
     assert instance.port is None
     assert instance.provisioned_at is None
+    assert instance.telemetry_edge_url == (
+        f"http://telemetry-edge-{app_id}:8000"
+    )
+
+
+def test_created_application_resolves_provisioned_edge_url(db_session):
+    """Fluxo real: criação grava a URL determinística sem seed manual."""
+    tenant_id = _create_tenant()
+    app_id = _create_application(tenant_id)
+
+    response = client.get(
+        f"/internal/v1/applications/{app_id}/telemetry-edge-url",
+        headers={
+            "X-Edge-Service-Token": (
+                "test-edge-service-token-0123456789abcdef"
+            ),
+            "X-Linx-App-Id": app_id,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "telemetry_edge_url": f"http://telemetry-edge-{app_id}:8000"
+    }
 
 
 def test_auto_provisioning_job_is_reused_by_provision_endpoint(db_session):

@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api, services/integration_edge, services/telemetry_edge]
+        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api, services/integration_edge]
     defaults:
       run:
         working-directory: linx_core
@@ -70,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api, services/integration_edge, services/telemetry_edge]
+        package: [shared, services/identity_api, services/control_api, services/docker_provisioner, services/jobs_worker, services/jobs_status_worker, services/notifications_api, services/integration_edge]
     services:
       postgres:
         image: postgres:15-alpine
@@ -94,24 +94,9 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-      timescaledb:
-        image: timescale/timescaledb:2.13.1-pg14
-        env:
-          POSTGRES_USER: tenant
-          POSTGRES_PASSWORD: tenantpass
-          POSTGRES_DB: telemetry
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -U tenant -d telemetry"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     env:
       DATABASE_URL: postgresql+psycopg://linx:ci-db-pass@localhost:5432/linx
       EXT_REDIS_URL: redis://localhost:6379/0
-      TELEMETRY_STORE_URL: postgresql://tenant:tenantpass@localhost:5433/telemetry
-      WEBHOOK_DB_URL: postgresql+psycopg://linx:ci-db-pass@localhost:5432/linx
     defaults:
       run:
         working-directory: linx_core
@@ -137,7 +122,6 @@ jobs:
           poetry -C services/jobs_status_worker install
           poetry -C services/notifications_api install
           poetry -C services/integration_edge install
-          poetry -C services/telemetry_edge install
 
       - name: Apply migrations
         run: poetry -C services/identity_api run alembic -c ../../alembic.ini upgrade head

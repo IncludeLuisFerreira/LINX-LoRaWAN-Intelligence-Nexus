@@ -2,7 +2,7 @@
 
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 
-from linx_shared.models import Base, BoardDelivery, BoardIntegration
+from linx_shared.models import Base, BoardIntegration
 
 
 def _table(name):
@@ -34,14 +34,5 @@ def test_board_integration_table_shape():
     }
 
 
-def test_board_delivery_table_shape():
-    assert BoardDelivery.__tablename__ == "board_deliveries"
-    table = _table("board_deliveries")
-    assert table is BoardDelivery.__table__
-    assert isinstance(table.c.integration_id.type, PGUUID)
-    assert "uq_board_deliveries_integration_event" in {
-        c.name for c in table.constraints
-    }
-    assert "ck_board_deliveries_status" in {c.name for c in table.constraints}
-    integration_fk = next(iter(table.c.integration_id.foreign_keys))
-    assert integration_fk.target_fullname == "board_integrations.id"
+def test_board_delivery_table_is_not_registered():
+    assert "board_deliveries" not in Base.metadata.tables

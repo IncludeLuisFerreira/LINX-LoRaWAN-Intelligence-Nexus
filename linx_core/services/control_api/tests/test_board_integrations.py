@@ -7,10 +7,21 @@ import jwt
 from fastapi.testclient import TestClient
 from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.models.application import Application
+from linx_shared.models.board_integration import BoardIntegration
 from linx_shared.models.tenant import Tenant
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from control_api.config import settings
 from control_api.main import app
+from control_api.telemetry_read_credentials import (
+    decrypt_credentials,
+    hash_read_token,
+)
+
+EDGE_HEADERS = {
+    "X-Edge-Service-Token": settings.edge_service_token,
+}
 
 client = TestClient(app)
 
@@ -57,32 +68,65 @@ def _path(tenant: Tenant, application: Application) -> str:
     )
 
 
-def test_create_masks_tokens_and_lists_device_euis(
-    db_session, jwt_private_key
-):
+def test_create_returns_shell_integration(db_session, jwt_private_key):
     tenant, application = _tenant_app(db_session)
     headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
 
     resp = client.post(
         _path(tenant, application),
         headers=headers,
-        json={
-            "kind": "thingsboard",
-            "config": {"base_url": "https://tb.test", "mode": "device_token"},
-            "credentials": {"device_tokens": {"aabbcc": "secret-token"}},
-        },
+        json={"kind": "thingsboard"},
     )
     assert resp.status_code == 201, resp.text
     body = resp.json()
-    assert body["has_credentials"] is True
-    assert body["device_euis"] == ["aabbcc"]
     assert body["kind"] == "thingsboard"
-    assert "secret-token" not in resp.text
+    assert body["enabled"] is True
+    assert body["config"] == {}
+    assert body["endpoint_path"] == "/ext/telemetry"
+    assert body["token"].startswith("linx_brd_")
+    assert body["token_prefix"] == body["token"][:17]
+    assert "token_hash" not in body
+    assert "credentials" not in body
+    assert "has_credentials" not in body
+    assert "device_euis" not in body
 
     listing = client.get(_path(tenant, application), headers=headers)
     assert listing.status_code == 200, listing.text
-    assert "secret-token" not in listing.text
-    assert listing.json()[0]["has_credentials"] is True
+    listed = listing.json()
+    assert len(listed) == 1
+    assert "token" not in listed[0]
+    assert "token_hash" not in listed[0]
+    assert "endpoint_path" not in listed[0]
+    assert listed[0]["token_prefix"] == body["token_prefix"]
+
+    integration = db_session.scalar(
+        select(BoardIntegration).where(
+            BoardIntegration.application_id == application.id
+        )
+    )
+    assert integration is not None
+    assert body["token"].encode() not in integration.credentials_encrypted
+    stored = decrypt_credentials(integration.credentials_encrypted)
+    assert stored == {
+        "token_hash": hash_read_token(body["token"]),
+        "token_prefix": body["token_prefix"],
+    }
+    assert "device_tokens" not in stored
+
+
+def test_create_rejects_outbound_fields(db_session, jwt_private_key):
+    tenant, application = _tenant_app(db_session)
+    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
+    for field, value in (
+        ("config", {"base_url": "https://tb.test"}),
+        ("credentials", {"device_tokens": {"aabbcc": "secret-token"}}),
+    ):
+        resp = client.post(
+            _path(tenant, application),
+            headers=headers,
+            json={"kind": "thingsboard", field: value},
+        )
+        assert resp.status_code == 422, resp.text
 
 
 def test_create_rejects_unknown_kind(db_session, jwt_private_key):
@@ -90,7 +134,7 @@ def test_create_rejects_unknown_kind(db_session, jwt_private_key):
     resp = client.post(
         _path(tenant, application),
         headers=_headers(jwt_private_key, tenant_id=tenant.id, admin=True),
-        json={"kind": "other", "config": {}},
+        json={"kind": "other"},
     )
     assert resp.status_code == 422
 
@@ -108,7 +152,7 @@ def test_other_tenant_gets_404(db_session, jwt_private_key):
 def test_duplicate_kind_conflicts(db_session, jwt_private_key):
     tenant, application = _tenant_app(db_session)
     headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
-    payload = {"kind": "thingsboard", "config": {"base_url": "https://tb"}}
+    payload = {"kind": "thingsboard"}
 
     assert (
         client.post(
@@ -124,7 +168,7 @@ def test_duplicate_kind_conflicts(db_session, jwt_private_key):
     )
 
 
-def test_patch_without_credentials_preserves_token(
+def test_patch_enabled_and_rejects_outbound_fields(
     db_session, jwt_private_key
 ):
     tenant, application = _tenant_app(db_session)
@@ -132,82 +176,172 @@ def test_patch_without_credentials_preserves_token(
     created = client.post(
         _path(tenant, application),
         headers=headers,
-        json={
-            "kind": "thingsboard",
-            "config": {"base_url": "https://tb"},
-            "credentials": {"device_tokens": {"aabbcc": "tok"}},
-        },
-    ).json()
-
-    patched = client.patch(
-        f"{_path(tenant, application)}/{created['id']}",
-        headers=headers,
-        json={"enabled": False},
-    )
-    assert patched.status_code == 200, patched.text
-    assert patched.json()["enabled"] is False
-    assert patched.json()["has_credentials"] is True
-
-
-def test_deliveries_accept_non_v4_event_id(db_session, jwt_private_key):
-    from uuid import UUID, uuid5
-
-    from linx_shared.models.board_delivery import BoardDelivery
-
-    tenant, application = _tenant_app(db_session)
-    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
-    created = client.post(
-        _path(tenant, application),
-        headers=headers,
-        json={"kind": "thingsboard", "config": {"base_url": "https://tb"}},
-    ).json()
-
-    event_id = uuid5(UUID(int=0), "fallback-event")
-    db_session.add(
-        BoardDelivery(
-            integration_id=UUID(created["id"]),
-            application_id=application.id,
-            event_id=event_id,
-            event_type="up",
-            status="success",
-            attempts=1,
-        )
-    )
-    db_session.commit()
-
-    resp = client.get(
-        f"{_path(tenant, application)}/{created['id']}/deliveries",
-        headers=headers,
-    )
-    assert resp.status_code == 200, resp.text
-    assert resp.json()[0]["event_id"] == str(event_id)
-
-
-def test_patch_merges_and_removes_device_tokens(db_session, jwt_private_key):
-    tenant, application = _tenant_app(db_session)
-    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
-    created = client.post(
-        _path(tenant, application),
-        headers=headers,
-        json={
-            "kind": "thingsboard",
-            "config": {"base_url": "https://tb"},
-            "credentials": {"device_tokens": {"a": "t1", "b": "t2"}},
-        },
+        json={"kind": "thingsboard"},
     ).json()
     url = f"{_path(tenant, application)}/{created['id']}"
 
-    merged = client.patch(
-        url,
-        headers=headers,
-        json={"credentials": {"device_tokens": {"b": "t2b", "c": "t3"}}},
-    )
-    assert merged.status_code == 200, merged.text
-    assert merged.json()["device_euis"] == ["a", "b", "c"]
+    patched = client.patch(url, headers=headers, json={"enabled": False})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["enabled"] is False
 
-    removed = client.patch(
-        url, headers=headers, json={"remove_device_euis": ["a"]}
+    for field, value in (
+        ("config", {"base_url": "https://tb.test"}),
+        ("credentials", {"device_tokens": {"aabbcc": "tok"}}),
+        ("remove_device_euis", ["aabbcc"]),
+    ):
+        resp = client.patch(url, headers=headers, json={field: value})
+        assert resp.status_code == 422, resp.text
+
+
+def test_delete_removes_integration_and_deliveries_route_is_gone(
+    db_session, jwt_private_key
+):
+    tenant, application = _tenant_app(db_session)
+    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
+    created = client.post(
+        _path(tenant, application),
+        headers=headers,
+        json={"kind": "thingsboard"},
+    ).json()
+    url = f"{_path(tenant, application)}/{created['id']}"
+
+    deliveries = client.get(f"{url}/deliveries", headers=headers)
+    assert deliveries.status_code == 404
+
+    removed = client.delete(url, headers=headers)
+    assert removed.status_code == 204, removed.text
+    assert client.get(_path(tenant, application), headers=headers).json() == []
+
+
+def test_rotate_token_invalidates_previous_hash(db_session, jwt_private_key):
+    tenant, application = _tenant_app(db_session)
+    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
+    created = client.post(
+        _path(tenant, application),
+        headers=headers,
+        json={"kind": "thingsboard"},
+    ).json()
+    url = f"{_path(tenant, application)}/{created['id']}"
+
+    rotated = client.post(f"{url}/rotate-token", headers=headers)
+    assert rotated.status_code == 200, rotated.text
+    body = rotated.json()
+    assert set(body) == {"token", "token_prefix", "endpoint_path"}
+    assert body["token"].startswith("linx_brd_")
+    assert body["token"] != created["token"]
+    assert body["endpoint_path"] == "/ext/telemetry"
+    assert body["token_prefix"] == body["token"][:17]
+
+    listed = client.get(_path(tenant, application), headers=headers).json()
+    assert listed[0]["token_prefix"] == body["token_prefix"]
+    assert "token" not in listed[0]
+
+    internal_url = (
+        f"/internal/v1/applications/{application.id}"
+        "/telemetry-read-credential"
     )
-    assert removed.status_code == 200, removed.text
-    assert removed.json()["device_euis"] == ["b", "c"]
-    assert "t2b" not in removed.text and "t3" not in removed.text
+    synced = client.get(
+        internal_url,
+        headers={
+            **EDGE_HEADERS,
+            "X-Linx-App-Id": str(application.id),
+        },
+    )
+    assert synced.status_code == 200, synced.text
+    assert synced.json() == {
+        "enabled": True,
+        "token_hash": hash_read_token(body["token"]),
+        "token_prefix": body["token_prefix"],
+    }
+    assert synced.json()["token_hash"] != hash_read_token(created["token"])
+
+
+def test_internal_credential_route_scoped_to_header_app(
+    db_session, jwt_private_key
+):
+    tenant, application = _tenant_app(db_session)
+    _, other_application = _tenant_app(db_session, name="Other")
+    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
+    created = client.post(
+        _path(tenant, application),
+        headers=headers,
+        json={"kind": "thingsboard"},
+    ).json()
+
+    internal_url = (
+        f"/internal/v1/applications/{application.id}"
+        "/telemetry-read-credential"
+    )
+    own = client.get(
+        internal_url,
+        headers={
+            **EDGE_HEADERS,
+            "X-Linx-App-Id": str(application.id),
+        },
+    )
+    assert own.status_code == 200, own.text
+    assert own.json()["token_hash"] == hash_read_token(created["token"])
+
+    other = client.get(
+        internal_url,
+        headers={
+            **EDGE_HEADERS,
+            "X-Linx-App-Id": str(other_application.id),
+        },
+    )
+    assert other.status_code == 404
+
+    missing_header = client.get(internal_url, headers=EDGE_HEADERS)
+    assert missing_header.status_code == 404
+
+    missing_app = client.get(
+        f"/internal/v1/applications/{uuid4()}/telemetry-read-credential",
+        headers={
+            **EDGE_HEADERS,
+            "X-Linx-App-Id": str(uuid4()),
+        },
+    )
+    assert missing_app.status_code == 404
+
+    unauthorized = client.get(
+        internal_url,
+        headers={"X-Linx-App-Id": str(application.id)},
+    )
+    assert unauthorized.status_code == 401
+
+
+def test_internal_credential_route_disabled_and_missing_integration(
+    db_session, jwt_private_key
+):
+    tenant, application = _tenant_app(db_session)
+    headers = _headers(jwt_private_key, tenant_id=tenant.id, admin=True)
+    internal_url = (
+        f"/internal/v1/applications/{application.id}"
+        "/telemetry-read-credential"
+    )
+    edge_headers = {
+        **EDGE_HEADERS,
+        "X-Linx-App-Id": str(application.id),
+    }
+
+    absent = client.get(internal_url, headers=edge_headers)
+    assert absent.status_code == 200, absent.text
+    assert absent.json() == {
+        "enabled": False,
+        "token_hash": None,
+        "token_prefix": None,
+    }
+
+    created = client.post(
+        _path(tenant, application),
+        headers=headers,
+        json={"kind": "thingsboard"},
+    ).json()
+    url = f"{_path(tenant, application)}/{created['id']}"
+    disabled = client.patch(url, headers=headers, json={"enabled": False})
+    assert disabled.status_code == 200, disabled.text
+
+    state = client.get(internal_url, headers=edge_headers)
+    assert state.status_code == 200, state.text
+    assert state.json()["enabled"] is False
+    assert state.json()["token_hash"] == hash_read_token(created["token"])

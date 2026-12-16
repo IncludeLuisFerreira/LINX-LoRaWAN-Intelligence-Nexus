@@ -4,26 +4,34 @@ Chamadas apenas pelo integration-edge, sob ``/internal/v1``. A identidade é
 revalidada no banco por ``get_revalidated_credential``; o ``app_id`` do path
 precisa coincidir com o da credencial, qualquer divergência responde ``404``.
 
-O segredo do webhook é gerado aqui e devolvido **apenas** na criação; a
-listagem e as demais respostas nunca expõem a coluna ``secret``.
+O estado dos webhooks vive no ``telemetry_edge`` do tenant. Estas rotas mantêm
+o contrato interno e encaminham as operações via HTTP para o edge do app,
+autenticadas por ``X-Edge-Service-Token`` + ``X-Linx-App-Id``; nenhuma linha
+de webhook é gravada no Postgres central.
 """
 
 from __future__ import annotations
 
-import secrets
 import uuid
 from datetime import datetime
+from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
-from linx_shared.models.webhook_delivery import WebhookDelivery
-from linx_shared.models.webhook_endpoint import WebhookEndpoint
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from control_api.config import _tenant_edge_base_url, settings
+from control_api.edge_proxy import (
+    WEBHOOKS_PATH,
+    json_body,
+    proxy_request,
+    validate,
+    validate_list,
+)
 from control_api.require_scope import require_edge_token, require_scope
 
 router = APIRouter(
@@ -86,11 +94,8 @@ class WebhookDeliveryResponse(BaseModel):
     completed_at: datetime | None
 
 
-def _not_found(detail: str) -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=detail,
-    )
+def _get_edge_client() -> httpx.Client:
+    return httpx.Client(timeout=settings.telemetry_timeout_seconds)
 
 
 def _ensure_app(credential: ApiCredential, app_id: uuid.UUID) -> None:
@@ -102,19 +107,29 @@ def _ensure_app(credential: ApiCredential, app_id: uuid.UUID) -> None:
         )
 
 
-def _load_webhook(
-    db: Session, app_id: uuid.UUID, webhook_id: uuid.UUID
-) -> WebhookEndpoint:
-    """Carrega o webhook somente se ele pertence ao app do path."""
-    webhook = db.scalar(
-        select(WebhookEndpoint).where(
-            WebhookEndpoint.id == webhook_id,
-            WebhookEndpoint.application_id == app_id,
-        )
+def _proxy(
+    method: str,
+    path: str,
+    *,
+    app_id: uuid.UUID,
+    db: Session,
+    expected_status: int,
+    json: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    not_found_detail: str = "Webhook not found!",
+) -> httpx.Response:
+    base_url = _tenant_edge_base_url(db, app_id)
+    return proxy_request(
+        method,
+        f"{base_url}{path}",
+        app_id=app_id,
+        edge_service_token=settings.edge_service_token,
+        client_factory=_get_edge_client,
+        expected_status=expected_status,
+        json=json,
+        params=params,
+        not_found_detail=not_found_detail,
     )
-    if webhook is None:
-        raise _not_found("Webhook not found!")
-    return webhook
 
 
 @router.post(
@@ -129,24 +144,16 @@ def create_webhook(
     credential: ApiCredential = Depends(require_scope("webhooks:write")),
 ) -> WebhookEndpointCreated:
     _ensure_app(credential, app_id)
-
-    secret = secrets.token_urlsafe(32)
-    webhook = WebhookEndpoint(
-        application_id=app_id,
-        credential_id=credential.id,
-        url=payload.url,
-        secret=secret.encode("utf-8"),
-        events=payload.events,
-        enabled=payload.enabled,
+    response = _proxy(
+        "POST",
+        WEBHOOKS_PATH,
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_201_CREATED,
+        json=payload.model_dump(),
+        not_found_detail="Application not found!",
     )
-    db.add(webhook)
-    db.commit()
-    db.refresh(webhook)
-
-    return WebhookEndpointCreated(
-        **WebhookEndpointResponse.model_validate(webhook).model_dump(),
-        secret=secret,
-    )
+    return validate(WebhookEndpointCreated, json_body(response))
 
 
 @router.get(
@@ -162,13 +169,16 @@ def list_webhooks(
     credential: ApiCredential = Depends(require_scope("webhooks:read")),
 ):
     _ensure_app(credential, app_id)
-    return db.scalars(
-        select(WebhookEndpoint)
-        .where(WebhookEndpoint.application_id == app_id)
-        .order_by(WebhookEndpoint.created_at, WebhookEndpoint.id)
-        .offset(skip)
-        .limit(limit)
-    ).all()
+    response = _proxy(
+        "GET",
+        WEBHOOKS_PATH,
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_200_OK,
+        params={"skip": skip, "limit": limit},
+        not_found_detail="Application not found!",
+    )
+    return validate_list(WebhookEndpointResponse, json_body(response))
 
 
 @router.patch(
@@ -184,19 +194,20 @@ def update_webhook(
     credential: ApiCredential = Depends(require_scope("webhooks:write")),
 ):
     _ensure_app(credential, app_id)
-    webhook = _load_webhook(db, app_id, webhook_id)
-
     changes = {
         key: value
         for key, value in payload.model_dump(exclude_unset=True).items()
         if value is not None
     }
-    for key, value in changes.items():
-        setattr(webhook, key, value)
-
-    db.commit()
-    db.refresh(webhook)
-    return webhook
+    response = _proxy(
+        "PATCH",
+        f"{WEBHOOKS_PATH}/{webhook_id}",
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_200_OK,
+        json=changes,
+    )
+    return validate(WebhookEndpointResponse, json_body(response))
 
 
 @router.delete(
@@ -210,10 +221,13 @@ def delete_webhook(
     credential: ApiCredential = Depends(require_scope("webhooks:write")),
 ):
     _ensure_app(credential, app_id)
-    webhook = _load_webhook(db, app_id, webhook_id)
-
-    db.delete(webhook)
-    db.commit()
+    _proxy(
+        "DELETE",
+        f"{WEBHOOKS_PATH}/{webhook_id}",
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_204_NO_CONTENT,
+    )
     return None
 
 
@@ -231,15 +245,12 @@ def list_webhook_deliveries(
     credential: ApiCredential = Depends(require_scope("webhooks:read")),
 ):
     _ensure_app(credential, app_id)
-    # Garante que o webhook pertence ao app do path (senão 404).
-    _load_webhook(db, app_id, webhook_id)
-    return db.scalars(
-        select(WebhookDelivery)
-        .where(
-            WebhookDelivery.webhook_id == webhook_id,
-            WebhookDelivery.application_id == app_id,
-        )
-        .order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
-        .offset(skip)
-        .limit(limit)
-    ).all()
+    response = _proxy(
+        "GET",
+        f"{WEBHOOKS_PATH}/{webhook_id}/deliveries",
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_200_OK,
+        params={"skip": skip, "limit": limit},
+    )
+    return validate_list(WebhookDeliveryResponse, json_body(response))

@@ -20,6 +20,7 @@ import subprocess
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote
 
@@ -32,17 +33,13 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from websockets.sync.client import connect as ws_connect
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-INFRA_BASE_COMPOSE = os.path.join(
-    ROOT, "infra", "docker-compose.base.yml"
-)
+ROOT = Path(HERE).resolve().parents[2]
+INFRA_BASE_COMPOSE = os.path.join(ROOT, "infra", "docker-compose.base.yml")
 STACK_COMPOSE = os.path.join(HERE, "docker-compose.stack.yml")
 INFRA_COMPOSE = os.path.join(ROOT, "infra", "docker-compose.yml")
 TEST_ENV_FILE = os.path.join(HERE, "test.env")
 BOOTSTRAP_NETWORK = os.path.join(ROOT, "scripts", "bootstrap-network.sh")
-GEN_MOSQUITTO_CERTS = os.path.join(
-    ROOT, "infra", "scripts", "gen-mosquitto-certs.sh"
-)
+GEN_MOSQUITTO_CERTS = os.path.join(ROOT, "infra", "scripts", "gen-mosquitto-certs.sh")
 
 # Chave RSA efêmera (#325): a suíte assina tickets `type=ws` e injeta a pública
 # no telemetry_consumer via compose. Nada é escrito em disco nem commitado.
@@ -71,10 +68,14 @@ SERVICES = (
     "rabbitmq",
     "timescaledb",
     "telemetry_consumer",
+    "telemetry_edge",
+    "redis",
+    "credential_stub",
     "routing",
 )
 
 CONSUMER_HTTP = os.environ.get("IT_CONSUMER_HTTP", "http://127.0.0.1:8011")
+TELEMETRY_EDGE_HTTP = os.environ.get("IT_TELEMETRY_EDGE_HTTP", "http://127.0.0.1:8014")
 
 
 def _read_env(path: str) -> dict[str, str]:
@@ -102,7 +103,7 @@ SERVICE_TOKEN = (
     or _ENV.get("SERVICE_TOKEN", "test-token")
 )
 
-APP_ID = _ENV.get("APP_ID", "integration-app")
+APP_ID = _ENV.get("APP_ID", "3a4b5c6d-1e2f-4a5b-8c7d-9e0f1a2b3c4d")
 AMQP_PORT = _ENV.get("RABBITMQ_AMQP_PORT", "5672")
 MGMT_PORT = _ENV.get("RABBITMQ_MGMT_PORT", "15672")
 AMQP_URL = os.environ.get("IT_AMQP_URL") or (
@@ -111,12 +112,13 @@ AMQP_URL = os.environ.get("IT_AMQP_URL") or (
 )
 DB_USER = _ENV.get("DB_USER", "tenant")
 DB_NAME = _ENV.get("DB_NAME", "tenantdb")
+EXTERNAL_READ_TOKEN = os.environ.get("IT_EXTERNAL_READ_TOKEN") or _ENV.get(
+    "EXTERNAL_READ_TOKEN", "it-external-read-token"
+)
 
 UP_TIMEOUT = os.environ.get("IT_UP_TIMEOUT", "300")
 
-RABBIT_MGMT = os.environ.get(
-    "IT_RABBIT_MGMT", f"http://127.0.0.1:{MGMT_PORT}"
-)
+RABBIT_MGMT = os.environ.get("IT_RABBIT_MGMT", f"http://127.0.0.1:{MGMT_PORT}")
 MGMT_USER = _ENV.get("RABBITMQ_ADMIN_USER", "linx")
 MGMT_PASS = _ENV.get("RABBITMQ_ADMIN_PASSWORD", "changeme")
 DLQ_NAME = f"linx.telemetry.{APP_ID}.dlq"
@@ -310,9 +312,7 @@ def stack() -> Iterator[None]:
         print(infra_up.stdout)
         print(infra_up.stderr)
         _dump_infra_logs()
-        pytest.exit(
-            "falha ao subir o mosquitto do stack infra", returncode=1
-        )
+        pytest.exit("falha ao subir o mosquitto do stack infra", returncode=1)
 
     up = compose(
         "up",
@@ -484,6 +484,53 @@ def publish_amqp() -> Any:
             return not returned
         finally:
             connection.close()
+
+    return _publish
+
+
+_CANONICAL_PUBLISH_SCRIPT = """
+import os
+from linx_shared.messaging.pika_adapter import PikaPublisher
+from linx_shared.messaging.publisher import CanonicalEventPublisher
+from linx_shared.schemas.canonical_event import CanonicalUplinkEvent
+
+event = CanonicalUplinkEvent.model_validate_json(
+    os.environ["CANONICAL_EVENT_JSON"]
+)
+publisher = CanonicalEventPublisher(PikaPublisher(os.environ["RABBIT_URL"]))
+try:
+    publisher.publish(event)
+finally:
+    publisher.close()
+"""
+
+
+@pytest.fixture
+def publish_canonical() -> Any:
+    """Publica via CanonicalEventPublisher real em ``linx.events``.
+
+    É o mesmo publisher usado pela rota de ingestão externa
+    (``control_api.routes.ingest``), inclusive com declaração de topologia em
+    ``tenant.{app_id}.canonical``.
+    """
+
+    def _publish(event: dict[str, Any]) -> bool:
+        result = compose(
+            "exec",
+            "-T",
+            "-e",
+            f"CANONICAL_EVENT_JSON={json.dumps(event)}",
+            "telemetry_consumer",
+            "python",
+            "-c",
+            _CANONICAL_PUBLISH_SCRIPT,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                "falha ao publicar evento canônico: " + (result.stderr or result.stdout)
+            )
+        return True
 
     return _publish
 

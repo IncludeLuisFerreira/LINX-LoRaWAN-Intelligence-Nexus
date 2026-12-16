@@ -17,7 +17,12 @@ from linx_shared.db.base_class import Base
 
 
 class BoardIntegration(Base):
-    """Integração de saída de uma aplicação com um board IoT."""
+    """Registro da integração de uma aplicação com um board IoT.
+
+    Após a remoção do fluxo outbound, linhas antigas permanecem como shell
+    desabilitado (``enabled=False``, ``config={}``, sem credenciais) até o
+    novo fluxo de leitura gerar sua própria credencial.
+    """
 
     __tablename__ = "board_integrations"
 

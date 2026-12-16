@@ -2,41 +2,48 @@
 
 Contrapartida protegida por access token das rotas internas do integration-edge
 (``routes/webhooks.py``). O ``app_id`` do path precisa pertencer ao
-``tenant_id``; qualquer divergência responde ``404``. O webhook também precisa
-pertencer ao app.
+``tenant_id``; qualquer divergência responde ``404``.
 
-O segredo é gerado aqui e devolvido **apenas** na criação; a listagem, a
-atualização e as entregas nunca expõem a coluna ``secret``.
+O estado dos webhooks vive no ``telemetry_edge`` do tenant. Estas rotas mantêm
+o contrato JWT externo e encaminham as operações via HTTP para o edge do app,
+autenticadas por ``X-Edge-Service-Token`` + ``X-Linx-App-Id``. O segredo só é
+repassado na resposta de criação; listagens e entregas nunca o expõem.
 """
 
 from __future__ import annotations
 
-import secrets
 import uuid
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
-from linx_shared.models.webhook_delivery import WebhookDelivery
-from linx_shared.models.webhook_endpoint import WebhookEndpoint
-from sqlalchemy import select
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from control_api.auth import require_access_token
 from control_api.authorization import ensure_tenant_access
+from control_api.config import _tenant_edge_base_url, settings
 from control_api.routes.webhooks import (
     WebhookDeliveryResponse,
     WebhookEndpointCreate,
     WebhookEndpointCreated,
     WebhookEndpointResponse,
     WebhookEndpointUpdate,
-    _load_webhook,
 )
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Webhook"])
+
+EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
+APP_ID_HEADER = "X-Linx-App-Id"
+WEBHOOKS_PATH = "/internal/v1/webhooks"
+
+
+def _get_edge_client() -> httpx.Client:
+    return httpx.Client(timeout=settings.telemetry_timeout_seconds)
 
 
 def _require_tenant(db: Session, tenant_id: uuid.UUID) -> None:
@@ -59,6 +66,99 @@ def _require_application(
     return application
 
 
+def _edge_headers(app_id: uuid.UUID) -> dict[str, str]:
+    return {
+        EDGE_SERVICE_TOKEN_HEADER: settings.edge_service_token,
+        APP_ID_HEADER: str(app_id),
+    }
+
+
+def _response_detail(response: httpx.Response, fallback: str) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return fallback
+    if isinstance(body, dict) and isinstance(body.get("detail"), str):
+        return body["detail"]
+    return fallback
+
+
+def _proxy(
+    method: str,
+    url: str,
+    *,
+    app_id: uuid.UUID,
+    expected_status: int,
+    json: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+    not_found_detail: str = "Webhook not found!",
+) -> httpx.Response:
+    try:
+        with _get_edge_client() as client:
+            response = client.request(
+                method,
+                url,
+                json=json,
+                params=params,
+                headers=_edge_headers(app_id),
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Telemetry edge unavailable",
+        ) from exc
+
+    if response.status_code == expected_status:
+        return response
+    if response.status_code == status.HTTP_404_NOT_FOUND:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=_response_detail(response, not_found_detail),
+        )
+    if response.status_code in (
+        status.HTTP_400_BAD_REQUEST,
+        status.HTTP_409_CONFLICT,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ):
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=_response_detail(response, "Invalid webhook request"),
+        )
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail="Telemetry edge error",
+    )
+
+
+def _json_body(response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Telemetry edge invalid response",
+        ) from exc
+
+
+def _validate(model: Any, data: Any) -> Any:
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Telemetry edge invalid response",
+        ) from exc
+
+
+def _validate_list(model: Any, data: Any) -> list[Any]:
+    if not isinstance(data, list):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Telemetry edge invalid response",
+        )
+    return [_validate(model, item) for item in data]
+
+
 @router.post(
     "/{tenant_id}/applications/{app_id}/webhooks",
     status_code=status.HTTP_201_CREATED,
@@ -75,23 +175,16 @@ def create_webhook(
     ensure_tenant_access(principal, tenant_id, write=True)
     _require_application(db, tenant_id, app_id)
 
-    secret = secrets.token_urlsafe(32)
-    webhook = WebhookEndpoint(
-        application_id=app_id,
-        credential_id=None,
-        url=payload.url,
-        secret=secret.encode("utf-8"),
-        events=payload.events,
-        enabled=payload.enabled,
+    base_url = _tenant_edge_base_url(db, app_id)
+    response = _proxy(
+        "POST",
+        f"{base_url}{WEBHOOKS_PATH}",
+        app_id=app_id,
+        expected_status=status.HTTP_201_CREATED,
+        json=payload.model_dump(),
+        not_found_detail="Application not found!",
     )
-    db.add(webhook)
-    db.commit()
-    db.refresh(webhook)
-
-    return WebhookEndpointCreated(
-        **WebhookEndpointResponse.model_validate(webhook).model_dump(),
-        secret=secret,
-    )
+    return _validate(WebhookEndpointCreated, _json_body(response))
 
 
 @router.get(
@@ -111,13 +204,16 @@ def list_webhooks(
     ensure_tenant_access(principal, tenant_id)
     _require_application(db, tenant_id, app_id)
 
-    return db.scalars(
-        select(WebhookEndpoint)
-        .where(WebhookEndpoint.application_id == app_id)
-        .order_by(WebhookEndpoint.created_at, WebhookEndpoint.id)
-        .offset(skip)
-        .limit(limit)
-    ).all()
+    base_url = _tenant_edge_base_url(db, app_id)
+    response = _proxy(
+        "GET",
+        f"{base_url}{WEBHOOKS_PATH}",
+        app_id=app_id,
+        expected_status=status.HTTP_200_OK,
+        params={"skip": skip, "limit": limit},
+        not_found_detail="Application not found!",
+    )
+    return _validate_list(WebhookEndpointResponse, _json_body(response))
 
 
 @router.patch(
@@ -136,19 +232,21 @@ def update_webhook(
     _require_tenant(db, tenant_id)
     ensure_tenant_access(principal, tenant_id, write=True)
     _require_application(db, tenant_id, app_id)
-    webhook = _load_webhook(db, app_id, webhook_id)
 
     changes = {
         key: value
         for key, value in payload.model_dump(exclude_unset=True).items()
         if value is not None
     }
-    for key, value in changes.items():
-        setattr(webhook, key, value)
-
-    db.commit()
-    db.refresh(webhook)
-    return webhook
+    base_url = _tenant_edge_base_url(db, app_id)
+    response = _proxy(
+        "PATCH",
+        f"{base_url}{WEBHOOKS_PATH}/{webhook_id}",
+        app_id=app_id,
+        expected_status=status.HTTP_200_OK,
+        json=changes,
+    )
+    return _validate(WebhookEndpointResponse, _json_body(response))
 
 
 @router.delete(
@@ -165,10 +263,14 @@ def delete_webhook(
     _require_tenant(db, tenant_id)
     ensure_tenant_access(principal, tenant_id, write=True)
     _require_application(db, tenant_id, app_id)
-    webhook = _load_webhook(db, app_id, webhook_id)
 
-    db.delete(webhook)
-    db.commit()
+    base_url = _tenant_edge_base_url(db, app_id)
+    _proxy(
+        "DELETE",
+        f"{base_url}{WEBHOOKS_PATH}/{webhook_id}",
+        app_id=app_id,
+        expected_status=status.HTTP_204_NO_CONTENT,
+    )
     return None
 
 
@@ -189,15 +291,13 @@ def list_webhook_deliveries(
     _require_tenant(db, tenant_id)
     ensure_tenant_access(principal, tenant_id)
     _require_application(db, tenant_id, app_id)
-    _load_webhook(db, app_id, webhook_id)
 
-    return db.scalars(
-        select(WebhookDelivery)
-        .where(
-            WebhookDelivery.webhook_id == webhook_id,
-            WebhookDelivery.application_id == app_id,
-        )
-        .order_by(WebhookDelivery.created_at.desc(), WebhookDelivery.id)
-        .offset(skip)
-        .limit(limit)
-    ).all()
+    base_url = _tenant_edge_base_url(db, app_id)
+    response = _proxy(
+        "GET",
+        f"{base_url}{WEBHOOKS_PATH}/{webhook_id}/deliveries",
+        app_id=app_id,
+        expected_status=status.HTTP_200_OK,
+        params={"skip": skip, "limit": limit},
+    )
+    return _validate_list(WebhookDeliveryResponse, _json_body(response))

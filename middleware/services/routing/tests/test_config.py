@@ -47,6 +47,7 @@ def test_settings_defaults(monkeypatch):
     assert settings.max_payload_bytes == 65536
     assert settings.rabbit_connect_max_attempts == 5
     assert settings.rabbit_connect_backoff_seconds == 1.0
+    assert "rabbit_central_queue" not in RoutingSettings.model_fields
 
 
 def test_settings_override(monkeypatch):

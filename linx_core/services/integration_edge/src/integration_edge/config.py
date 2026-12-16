@@ -25,7 +25,10 @@ class Settings(SharedSettings):
     )
 
     control_api_url: str = "http://control_api:8000"
-    telemetry_edge_url: str = "http://telemetry_edge:8000"
+    # Fallback explícito para testes/ferramentas locais. Em produção a URL do
+    # telemetry_edge é resolvida por aplicação no control_api
+    # (/internal/v1/applications/{app_id}/telemetry-edge-url).
+    telemetry_edge_url_fallback: str = ""
     edge_service_token: str = Field(default="", repr=False)
     ext_redis_url: str = "redis://redis:6379/2"
     ext_cache_ttl_seconds: int = 30

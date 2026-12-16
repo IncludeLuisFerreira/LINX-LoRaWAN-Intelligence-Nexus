@@ -93,8 +93,8 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 | `routing`                       | `rabbitmq` (exchange `linx.telemetry.{app_id}`) | AMQP            | `5672`  | Publicar envelope normalizado (routing key por tópico) | por uplink    |
 | `rabbitmq` (fila do tenant)     | `telemetry_consumer`             | AMQP                  | `5672`  | Entregar envelope na fila `linx.telemetry.{app_id}` (credencial do tenant) | por evento    |
 | `telemetry_consumer`            | `timescaledb`                    | PostgreSQL (`asyncpg`)| `5432`  | `INSERT` idempotente e `SELECT` na hypertable `telemetry` | por evento / leitura |
-| `telemetry_edge`                | `timescaledb-central` + Redis    | PostgreSQL + Redis    | `5432`/`6379` | Store central, SSE, webhooks e fila de boards | contínuo |
-| `telemetry_edge` (worker de boards) | ThingsBoard                  | HTTP/REST (Device API)| configurável | `POST /api/v1/{device_token}/telemetry` por device | por evento/lote |
+| `telemetry_edge` (por tenant)   | `timescaledb` + Redis do tenant  | PostgreSQL + Redis    | `5432`/`6379` | Histórico, SSE, webhooks e `GET /ext/telemetry` lendo o banco local | contínuo |
+| ThingsBoard                     | `telemetry_edge` (tenant)        | HTTP/REST (GET)       | `443` (borda TLS) | `GET https://<FRONTEND_DOMAIN>/ext/telemetry` com token dedicado `Bearer` | sob demanda |
 | `control_api` / `identity_api` | `db`                             | PostgreSQL            | `5432`  | Ler/escrever o plano de controle                       | contínuo      |
 | Clientes na rede do Compose     | `telemetry_consumer`             | HTTP/REST + WebSocket | `8000` (interna) | Histórico (`GET /telemetry`) e stream (`WS /ws/telemetry/{app_id}`) | sob demanda / contínuo |
 | Frontend / clientes externos    | `gateway`                        | HTTP/REST             | `8000` (host) | `/api/v1/auth` e `/api/v1/tenant/{id}/invite` → `identity_api`; `/api/v1/rules`, `/api/v1/device-profile`, `/api/v1/devices`, `/api/v1/tenant` (CRUD/members), `/api/v1/tenant/{id}/applications` e `/api/v1/tenant/{id}/jobs` → `control_api`; resto → `identity_api` | sob demanda   |

@@ -45,18 +45,11 @@ linx_core/
 │   │   ├── Dockerfile
 │   │   ├── src/notifications_api/  # main.py + telegram.py + email.py + dispatch.py
 │   │   └── tests/
-│   ├── integration_edge/      # borda da API externa → :8000 (host 8012)
-│   │   ├── pyproject.toml
-│   │   ├── Dockerfile
-│   │   ├── docker-entrypoint.sh
-│   │   ├── src/integration_edge/  # main.py + auth.py + proxy.py + cache.py
-│   │   └── tests/
-│   └── telemetry_edge/        # stream/store/fan-out de telemetria → :8000 (host 8013)
+│   └── integration_edge/      # borda da API externa → :8000 (host 8012)
 │       ├── pyproject.toml
 │       ├── Dockerfile
 │       ├── docker-entrypoint.sh
-│       ├── migrations/        # 0001_telemetry.sql (TimescaleDB)
-│       ├── src/telemetry_edge/  # main.py + consumer.py + store.py + stream.py
+│       ├── src/integration_edge/  # main.py + auth.py + proxy.py + cache.py
 │       └── tests/
 │
 ├── gateway/                   # nginx da borda (/:8000 no host)
@@ -274,8 +267,9 @@ resultado por canal; falha de um canal não impede o outro.
 Borda pública da **API externa headless** (`/api/v1/ext/v1`). Valida
 `Authorization: Bearer linx_live_...` contra o `control_api`, cacheia a
 credencial no Redis, aplica escopo e rate limit por credencial, garante o
-isolamento de aplicação e faz proxy para o `control_api` e o `telemetry_edge`
-preservando SSE. Também envia o log de auditoria em lote para
+isolamento de aplicação e faz proxy para o `control_api` e para o
+`telemetry_edge` de cada tenant (URL resolvida por aplicação no
+`control_api`), preservando SSE. Também envia o log de auditoria em lote para
 `/internal/v1/api-request-logs`. Não acessa banco nem broker.
 
 | Método | Rota | Uso |
@@ -292,24 +286,12 @@ preservando SSE. Também envia o log de auditoria em lote para
 Doc completo em
 [`services/integration_edge/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/integration_edge/README.md).
 
-### [`telemetry_edge`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/telemetry_edge/README.md) (REST/SSE — porta 8000 interna, host 8013)
+### `telemetry_edge` (por tenant)
 
-Caminho central de telemetria. Consome a fila agregada do RabbitMQ, grava no
-TimescaleDB central com deduplicação, faz fan-out por app no Redis e serve
-SSE, histórico paginado e tickets de stream. Entrega webhooks assinados
-(HMAC-SHA256) com retry exponencial, usando o Postgres principal para
-configuração e estado das entregas.
-
-| Método | Rota (`/internal/v1` e `/api/v1/ext/v1`) | Uso |
-| :----: | ---------------------------------------- | --- |
-| `GET` | `/apps/{app_id}/stream` | SSE ao vivo; `Last-Event-ID` faz backfill. |
-| `POST` | `/apps/{app_id}/stream/tickets` | Ticket JWT HS256 de curta duração. |
-| `GET` | `/apps/{app_id}/telemetry` | Histórico da aplicação. |
-| `GET` | `/apps/{app_id}/devices/{dev_eui}/telemetry` | Histórico do device. |
-
-Health em `/healthz`; readiness em `/readyz` (verifica o store). Doc completo
-em
-[`services/telemetry_edge/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/telemetry_edge/README.md).
+O antigo serviço central de telemetria deste pacote foi descomissionado (sem
+store central `timescaledb-central`). Cada tenant sobe seu próprio
+`telemetry_edge` no stack `client/`, lendo o TimescaleDB local e servindo
+histórico, SSE, webhooks e o endpoint externo `GET /ext/telemetry`.
 
 ### [`docker_provisioner`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/docker_provisioner/README.md) (gRPC — porta 50052)
 
@@ -519,7 +501,6 @@ poetry -C services/jobs_worker install
 poetry -C services/jobs_status_worker install
 poetry -C services/notifications_api install
 poetry -C services/integration_edge install
-poetry -C services/telemetry_edge install
 ```
 
 Antes de subir os workers em modo host, inicie um RabbitMQ acessível em
@@ -549,7 +530,6 @@ poetry -C services/jobs_worker run python -m jobs_worker.main
 poetry -C services/jobs_status_worker run python -m jobs_status_worker.main
 poetry -C services/notifications_api run uvicorn notifications_api.main:app --port 8001
 poetry -C services/integration_edge run uvicorn integration_edge.main:app --port 8012
-poetry -C services/telemetry_edge run uvicorn telemetry_edge.main:app --port 8013
 ```
 
 > `poetry -C <serviço>` executa o comando com o diretório de trabalho do
@@ -583,7 +563,6 @@ poetry -C services/jobs_worker run pytest    # exige Postgres; RabbitMQ é fake 
 poetry -C services/jobs_status_worker run pytest  # exige Postgres; RabbitMQ é fake nos testes
 poetry -C services/notifications_api run pytest  # sem Postgres; HTTP/SMTP são fakes
 poetry -C services/integration_edge run pytest  # Redis fake; backends HTTP são fakes
-poetry -C services/telemetry_edge run pytest    # usa fakes de broker/store/Redis/HTTP
 ```
 
 ## Banco de dados e migrações
@@ -649,15 +628,15 @@ bash scripts/gen_proto.sh
 
 ## Docker / Deploy
 
-O `docker-compose.yml` sobe doze serviços: `db` (Postgres), `redis`,
-`rabbitmq`, `identity_api`, `control_api`, `notifications_api`,
-`integration_edge`, `telemetry_edge`, `gateway`, `docker_provisioner`,
-`jobs_worker` e `jobs_status_worker`. O `jobs_worker` depende do Postgres
+O `docker-compose.yml` sobe dez serviços: `db` (Postgres), `redis`,
+`identity_api`, `control_api`, `notifications_api`, `integration_edge`,
+`gateway`, `docker_provisioner`, `jobs_worker` e `jobs_status_worker`
+(RabbitMQ vem da stack de infra). O `jobs_worker` depende do Postgres
 saudável, do RabbitMQ saudável e do provisioner iniciado; o
 `jobs_status_worker` depende do Postgres e do RabbitMQ saudáveis; o
-`identity_api` depende do Postgres e do Redis saudáveis. O `telemetry_edge`
-usa o TimescaleDB central e o broker da stack de infra; o `integration_edge`
-depende do `control_api`, do `telemetry_edge` e do Redis.
+`identity_api` depende do Postgres e do Redis saudáveis; o `integration_edge`
+depende do `control_api` e do Redis. O `telemetry_edge` roda por tenant no
+stack `client/` com o TimescaleDB local.
 
 ```bash
 # a partir da raiz: builda a imagem mínima usada no provisionamento
@@ -747,16 +726,11 @@ Resposta esperada (`200`):
 | `PROVISION_BIND_HOST` | Interface de bind da porta publicada.                          | `0.0.0.0`                       |
 | `PROVISION_NETWORK_PREFIX` | Prefixo da rede Docker por aplicação.                      | `linx-app`                      |
 | `PROVISION_CONTAINER_PORT` | Porta interna do container do tenant.                      | `8000`                          |
-| `EDGE_SERVICE_TOKEN` | Token do `integration_edge` aceito pelo `control_api`/`telemetry_edge` (≥ 32 chars, distinto dos demais). | *(obrigatório na API externa)* |
-| `EXT_REDIS_URL` | Redis de cache/rate limit do edge e de fan-out/retries/tickets da telemetria (DBs 2 e 3 no Compose). | `redis://redis:6379/2` |
+| `EDGE_SERVICE_TOKEN` | Token do `integration_edge` aceito pelo `control_api`/`telemetry_edge` do tenant (≥ 32 chars, distinto dos demais). | *(obrigatório na API externa)* |
+| `EXT_REDIS_URL` | Redis de cache/rate limit do edge (DB 2 no Compose). | `redis://redis:6379/2` |
 | `EXT_CACHE_TTL_SECONDS` | TTL do cache de credencial do `integration_edge`. | `30` |
 | `EXT_API_RATE_LIMIT_DEFAULT` | Limite por credencial da API externa. | `60/minute` |
 | `EXT_RATE_LIMIT_FAIL_OPEN` | Se `true`, Redis fora do edge libera tráfego; padrão fail-closed. | `false` |
-| `RABBIT_URL` | Broker consumido pelo `telemetry_edge` (stack de infra). | *(obrigatório na telemetria)* |
-| `CENTRAL_QUEUE_NAME` | Fila central de telemetria. | `linx.telemetry.central` |
-| `TELEMETRY_STORE_URL` | DSN do TimescaleDB central. | *(obrigatório na telemetria)* |
-| `WEBHOOK_DB_URL` | Postgres principal para webhooks do `telemetry_edge`. | *(obrigatório na telemetria)* |
-| `STREAM_TICKET_SECRET` | Segredo HMAC do ticket SSE; fallback `EDGE_SERVICE_TOKEN`. | *(vazio)* |
 
 > **JWT (#74):** gere um par RSA por ambiente com
 > `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt_private.pem`

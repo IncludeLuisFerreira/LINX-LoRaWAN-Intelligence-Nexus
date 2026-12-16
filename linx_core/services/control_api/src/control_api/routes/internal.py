@@ -13,13 +13,14 @@ import uuid
 from datetime import datetime
 
 from chirpstack_api import api
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.crypto import encrypt_app_key
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
 from linx_shared.models.application import Application
+from linx_shared.models.board_integration import BoardIntegration
 from linx_shared.models.device import Device
 from linx_shared.schemas.application import ApplicationResponse
 from linx_shared.schemas.device import (
@@ -38,12 +39,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from control_api.chirpstack import ChirpStackClient
-from control_api.config import settings
+from control_api.config import _tenant_edge_base_url, settings
 from control_api.dependencies import get_chirpstack_client
 from control_api.models import Alert, Rule
-from control_api.require_scope import require_edge_token, require_scope
+from control_api.require_scope import (
+    APP_ID_HEADER,
+    require_edge_token,
+    require_scope,
+)
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
 from control_api.services.device_service import expand_telemetry_fields
+from control_api.telemetry_read_credentials import decrypt_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +95,16 @@ class ExternalAlertResponse(BaseModel):
     notified: bool
 
 
+class TelemetryEdgeUrlResponse(BaseModel):
+    telemetry_edge_url: str
+
+
+class TelemetryReadCredentialResponse(BaseModel):
+    enabled: bool
+    token_hash: str | None
+    token_prefix: str | None
+
+
 def _not_found() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -118,6 +134,75 @@ def _delete_device_best_effort(
         logger.warning(
             "Failed to delete device %s in ChirpStack; continuing", dev_eui
         )
+
+
+@router.get(
+    "/applications/{app_id}/telemetry-edge-url",
+    status_code=status.HTTP_200_OK,
+    response_model=TelemetryEdgeUrlResponse,
+)
+def get_telemetry_edge_url(
+    app_id: UUID4,
+    db: Session = Depends(get_db),
+    x_linx_app_id: str | None = Header(default=None, alias=APP_ID_HEADER),
+) -> TelemetryEdgeUrlResponse:
+    """Resolve o edge do tenant para o integration-edge (auth de serviço)."""
+    if x_linx_app_id is not None:
+        try:
+            header_app_id = uuid.UUID(x_linx_app_id)
+        except (TypeError, ValueError):
+            raise _not_found()
+        if header_app_id != app_id:
+            raise _not_found()
+    if db.get(Application, app_id) is None:
+        raise _not_found()
+    return TelemetryEdgeUrlResponse(
+        telemetry_edge_url=_tenant_edge_base_url(db, app_id)
+    )
+
+
+@router.get(
+    "/applications/{app_id}/telemetry-read-credential",
+    status_code=status.HTTP_200_OK,
+    response_model=TelemetryReadCredentialResponse,
+)
+def get_telemetry_read_credential(
+    app_id: UUID4,
+    db: Session = Depends(get_db),
+    x_linx_app_id: str | None = Header(default=None, alias=APP_ID_HEADER),
+) -> TelemetryReadCredentialResponse:
+    """Sincroniza o hash/estado da credencial de leitura do tenant."""
+    if x_linx_app_id is None:
+        raise _not_found()
+    try:
+        header_app_id = uuid.UUID(x_linx_app_id)
+    except (TypeError, ValueError):
+        raise _not_found()
+    if header_app_id != app_id:
+        raise _not_found()
+    if db.get(Application, app_id) is None:
+        raise _not_found()
+
+    integration = db.scalar(
+        select(BoardIntegration)
+        .where(
+            BoardIntegration.application_id == app_id,
+            BoardIntegration.kind == "thingsboard",
+        )
+        .order_by(BoardIntegration.created_at, BoardIntegration.id)
+        .limit(1)
+    )
+    if integration is None:
+        return TelemetryReadCredentialResponse(
+            enabled=False, token_hash=None, token_prefix=None
+        )
+
+    credentials = decrypt_credentials(integration.credentials_encrypted)
+    return TelemetryReadCredentialResponse(
+        enabled=integration.enabled,
+        token_hash=credentials.get("token_hash"),
+        token_prefix=credentials.get("token_prefix"),
+    )
 
 
 @router.get(

@@ -23,6 +23,104 @@ REQUIRED_FIELDS = (
     "timestamp",
 )
 
+# Vocabulário canônico (#376) -> event_type usado no store/contratos.
+CANONICAL_EVENT_TYPES = {"uplink": "up", "join": "join", "status": "status"}
+
+
+def parse_canonical_routing_key(routing_key: str) -> str:
+    """Extrai o ``app_id`` de ``tenant.{app_id}.canonical``."""
+    parts = (routing_key or "").split(".")
+    if len(parts) != 3 or parts[0] != "tenant" or parts[2] != "canonical":
+        raise ValueError(f"routing key canônica inválida: {routing_key!r}")
+    if not parts[1]:
+        raise ValueError(f"routing key canônica inválida: {routing_key!r}")
+    return parts[1]
+
+
+def parse_canonical_envelope(
+    routing_key: str, data: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Converte ``CanonicalUplinkEvent`` no envelope padrão de ingestão.
+
+    Mantém o mesmo contrato consumido pelo handler/store do tenant. Qualquer
+    desvio do schema canônico rejeita a mensagem (retorna ``None``).
+    """
+    try:
+        app_id = parse_canonical_routing_key(routing_key)
+    except ValueError:
+        return None
+    if str(data.get("app_id") or "") != app_id:
+        return None
+
+    event = data.get("event")
+    if not isinstance(event, str) or event not in CANONICAL_EVENT_TYPES:
+        return None
+    event_type = CANONICAL_EVENT_TYPES[event]
+
+    dev_eui = data.get("dev_eui")
+    if not isinstance(dev_eui, str) or not dev_eui:
+        return None
+
+    payload_raw = data.get("payload_raw")
+    if not isinstance(payload_raw, str):
+        return None
+
+    decoded = data.get("decoded")
+    if decoded is not None and not isinstance(decoded, dict):
+        return None
+
+    radio = data.get("radio")
+    rssi: int | None = None
+    snr: float | None = None
+    if radio is not None:
+        if not isinstance(radio, dict):
+            return None
+        rssi = radio.get("rssi")
+        snr = radio.get("snr")
+        if rssi is not None and (
+            isinstance(rssi, bool) or not isinstance(rssi, int)
+        ):
+            return None
+        if snr is not None and (
+            isinstance(snr, bool) or not isinstance(snr, (int, float))
+        ):
+            return None
+
+    provider = data.get("provider")
+    if not isinstance(provider, str) or not provider:
+        return None
+    network_connection_id = data.get("network_connection_id")
+    if not isinstance(network_connection_id, str) or not (
+        network_connection_id
+    ):
+        return None
+
+    timestamp = data.get("timestamp")
+    if not isinstance(timestamp, str) or not timestamp:
+        return None
+    try:
+        datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+
+    payload: dict[str, Any] = dict(decoded) if decoded else {}
+    payload["payload_raw"] = payload_raw
+    payload["provider"] = provider
+    payload["network_connection_id"] = network_connection_id
+
+    envelope: dict[str, Any] = {
+        "app_id": app_id,
+        "dev_eui": dev_eui,
+        "event_type": event_type,
+        "payload": payload,
+        "timestamp": timestamp,
+        "rssi": rssi,
+        "snr": snr,
+    }
+    if data.get("event_id") is not None:
+        envelope["envelope_id"] = str(data["event_id"])
+    return envelope
+
 
 def _retry_delay(
     attempt: int, base_seconds: float, max_seconds: float
@@ -56,6 +154,8 @@ class RabbitConsumer:
         self._connection: Any = None
         self._exchange: Any = None
         self._queue: Any = None
+        self._canonical_exchange: Any = None
+        self._canonical_queue: Any = None
         self._dlx: Any = None
         self._dlq: Any = None
         self._thread: threading.Thread | None = None
@@ -93,9 +193,11 @@ class RabbitConsumer:
 
     def stop(self) -> None:
         self._stop_event.set()
-        if self._queue is not None:
+        for queue in (self._queue, self._canonical_queue):
+            if queue is None:
+                continue
             try:
-                self._queue.stop_consuming()
+                queue.stop_consuming()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("erro ao parar consumo: %s", exc)
         self.close()
@@ -121,6 +223,24 @@ class RabbitConsumer:
         self._queue.declare()
         self._queue.bind(
             self._exchange, routing_key=self._settings.binding_key
+        )
+        self._canonical_exchange = amqp.Exchange(
+            self._channel,
+            self._settings.canonical_exchange_name,
+            exchange_type="topic",
+            durable=True,
+        )
+        self._canonical_exchange.declare()
+        self._canonical_queue = amqp.Queue(
+            self._channel,
+            self._settings.canonical_queue_name,
+            durable=True,
+            auto_delete=False,
+        )
+        self._canonical_queue.declare()
+        self._canonical_queue.bind(
+            self._canonical_exchange,
+            routing_key=self._settings.canonical_binding_key,
         )
         self._dlx = amqp.Exchange(
             self._channel,
@@ -203,6 +323,8 @@ class RabbitConsumer:
             self._connection = None
             self._exchange = None
             self._queue = None
+            self._canonical_exchange = None
+            self._canonical_queue = None
             self._dlx = None
             self._dlq = None
 
@@ -214,12 +336,14 @@ class RabbitConsumer:
                     if not self.connect():
                         self._record_reconnect("falha ao conectar")
                         continue
-                if self._queue is None:
+                queues = [
+                    queue
+                    for queue in (self._queue, self._canonical_queue)
+                    if queue is not None
+                ]
+                if not queues:
                     continue
-                for message in self._queue.consume(
-                    no_ack=False,
-                    prefetch=self._settings.rabbit_prefetch_count,
-                ):
+                for message in self._consume(queues):
                     if self._stop_event.is_set():
                         break
                     self._handle_message(message)
@@ -233,9 +357,23 @@ class RabbitConsumer:
                     self._settings.rabbit_connect_backoff_seconds
                 )
 
+    def _consume(self, queues: list[Any]) -> Any:
+        if len(queues) == 1:
+            return queues[0].consume(
+                no_ack=False,
+                prefetch=self._settings.rabbit_prefetch_count,
+            )
+        return amqp.consume_many(
+            queues,
+            no_ack=False,
+            prefetch=self._settings.rabbit_prefetch_count,
+        )
+
     def _handle_message(self, message: Any) -> None:
         raw_body = message.body
-        envelope = self._parse(raw_body)
+        method = getattr(message, "_method", None)
+        routing_key = getattr(method, "routing_key", None)
+        envelope = self._parse(raw_body, routing_key)
         if envelope is None:
             logger.warning("payload inválido; enviando para a DLQ")
             if self._dead_letter(raw_body, "payload inválido"):
@@ -253,13 +391,17 @@ class RabbitConsumer:
         self._record_processed()
         message.ack()
 
-    def _parse(self, raw_body: Any) -> dict[str, Any] | None:
+    def _parse(
+        self, raw_body: Any, routing_key: str | None = None
+    ) -> dict[str, Any] | None:
         try:
             data = json.loads(raw_body)
         except (ValueError, TypeError):
             return None
         if not isinstance(data, dict):
             return None
+        if routing_key and routing_key.split(".", 1)[0] == "tenant":
+            return parse_canonical_envelope(routing_key, data)
         if any(field not in data for field in REQUIRED_FIELDS):
             return None
         return data

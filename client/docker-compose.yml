@@ -17,6 +17,17 @@ services:
     # Porta canônica do TimescaleDB por-app (loopback). Interno: 5432.
     ports:
       - "127.0.0.1:5433:5432"
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   telemetry_consumer:
     build:
       context: ..
@@ -65,6 +76,38 @@ services:
     depends_on:
       timescaledb:
         condition: service_healthy
+  telemetry_edge:
+    build:
+      context: ..
+      dockerfile: client/services/telemetry_edge/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - APP_ID=${APP_ID}
+      - RABBIT_URL=${RABBIT_URL}
+      - EXT_REDIS_URL=${EXT_REDIS_URL:-redis://redis:6379/0}
+      - DB_HOST=timescaledb
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - EDGE_SERVICE_TOKEN=${EDGE_SERVICE_TOKEN:?EDGE_SERVICE_TOKEN must be set}
+      - CONTROL_API_URL=${CONTROL_API_URL:-http://control_api:8000}
+      - STREAM_TICKET_SECRET=${STREAM_TICKET_SECRET:-}
+    # Porta canônica do telemetry_edge do tenant (loopback). Interno: 8000.
+    ports:
+      - "127.0.0.1:8014:8000"
+    networks:
+      default:
+      linx-network:
+        aliases:
+          # URL determinística usada pelo control_api/integration_edge:
+          # http://telemetry-edge-<APP_ID>:8000
+          - telemetry-edge-${APP_ID}
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
   frontend:
     build:
       context: ./frontend
@@ -91,6 +134,9 @@ services:
       # Destino do proxy /ws/ do nginx (WebSocket de telemetria). O browser
       # envia ?ticket=; o nginx não injeta token de serviço.
       - WS_BACKEND_URL=${WS_BACKEND_URL:-http://telemetry_consumer:8000}
+      # Destino do proxy /ext/ (endpoint externo do telemetry_edge do tenant).
+      # Preserva o Authorization do cliente; o nginx não injeta token.
+      - EXT_BACKEND_URL=${EXT_BACKEND_URL:-http://telemetry_edge:8000/api/v1/ext/v1/}
       # Origem liberada na CSP connect-src para o Auth0.
       - AUTH0_DOMAIN=${AUTH0_DOMAIN:-*.auth0.com}
     # Sem publicação direta: o dashboard só é alcançado pela borda TLS.
@@ -142,6 +188,7 @@ services:
 
 volumes:
   timescaledb_data:
+  redis_data:
 
 networks:
   linx-network:

@@ -185,7 +185,16 @@ def create_application(
         description=payload.description,
     )
     db.add(new_application)
-    db.add(ApplicationInstance(app_id=application_uuid, status="pending"))
+    db.add(
+        ApplicationInstance(
+            app_id=application_uuid,
+            status="pending",
+            telemetry_edge_url=settings.telemetry_edge_url_for_app(
+                application_uuid
+            )
+            or None,
+        )
+    )
     try:
         create_provisioning_job(
             db,

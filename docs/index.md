@@ -20,10 +20,9 @@ A conectividade LoRaWAN é provida pela rede de Gateways operada pela própria s
   - `jobs_worker/` — worker assíncrono de provisionamento e jobs (com eleição de líder no Kubernetes).
   - `jobs_status_worker/` — consumidor de eventos de status dos jobs.
   - `notifications_api/` — serviço interno de notificações (Telegram + SMTP).
-  - `integration_edge/` — borda da API externa headless, autenticada por credenciais de integração.
-  - `telemetry_edge/` — caminho central de telemetria: stream agregado, store e fan-out; inclui a saída para boards IoT (ThingsBoard).
+  - `integration_edge/` — borda da API externa headless, autenticada por credenciais de integração; resolve o `telemetry_edge` de cada tenant no `control_api`.
 - `middleware/` — Camada de middleware: `services/routing/` roteia uplinks MQTT do ChirpStack para a exchange RabbitMQ do tenant; `services/client_agent/` é o agente por tenant (health local, sem gRPC — `agent_bridge` deprecado na #336). A validação de credenciais do plano de controle fica no `identity_api` (`linx_core/`).
-- `client/` — Ambiente isolado do cliente: dashboard (`frontend/`), consumidor de telemetria (`services/telemetry_consumer/`) e TimescaleDB (`db/`).
+- `client/` — Ambiente isolado do cliente: dashboard (`frontend/`), consumidor de telemetria (`services/telemetry_consumer/`), borda de leitura por tenant (`services/telemetry_edge/`, incluindo o endpoint externo `GET /ext/telemetry`) e TimescaleDB (`db/`).
 - `infra/` — Infraestrutura base: stack ChirpStack v4 dockerizada (Network Server, Gateway Bridge, MQTT, PostgreSQL), manifests Kubernetes em `kubernetes/` e cluster K3s em Terraform em `terraform/`.
 - `proto/` — Contratos gRPC compartilhados (`linx_agent.proto` e `linx_docker_provisioner.proto`).
 
@@ -44,7 +43,6 @@ runbooks). Índice rápido:
 | `jobs_status_worker` | [linx_core/services/jobs_status_worker](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/jobs_status_worker/README.md) |
 | `notifications_api` | [linx_core/services/notifications_api](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/notifications_api/README.md) |
 | `integration_edge` | [linx_core/services/integration_edge](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/integration_edge/README.md) |
-| `telemetry_edge` | [linx_core/services/telemetry_edge](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/linx_core/services/telemetry_edge/README.md) |
 | `routing` | [middleware/services/routing](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/routing/README.md) |
 | `client_agent` | [middleware/services/client_agent](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/client_agent/README.md) |
 | `telemetry_consumer` | [client/services/telemetry_consumer](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/client/services/telemetry_consumer/README.md) |
@@ -69,8 +67,7 @@ LINX/
 │   │   ├── jobs_worker/        #   jobs assíncronos + eleição de líder
 │   │   ├── jobs_status_worker/ #   eventos de status dos jobs
 │   │   ├── notifications_api/  #   notificações (Telegram + SMTP)
-│   │   ├── integration_edge/   #   API externa headless
-│   │   └── telemetry_edge/     #   caminho central de telemetria
+│   │   └── integration_edge/   #   API externa headless
 │   └── shared/             #   biblioteca comum (linx_shared)
 ├── middleware/             # Middleware: agente por tenant + roteamento de uplinks
 │   └── services/
@@ -78,7 +75,7 @@ LINX/
 │       └── routing/        #   Roteamento de uplinks MQTT -> RabbitMQ
 ├── client/                 # Ambiente isolado do cliente (Docker)
 │   ├── frontend/           #   Dashboard web (React + Vite + TailwindCSS)
-│   ├── services/           #   telemetry_consumer (ingestão AMQP + REST/WS)
+│   ├── services/           #   telemetry_consumer (ingestão AMQP + REST/WS) e telemetry_edge (por tenant)
 │   └── db/                 #   Schema TimescaleDB
 ├── infra/                  # Infraestrutura base (Compose, Kubernetes e Terraform)
 │   ├── docker-compose.yml         # Stack completa ChirpStack v4

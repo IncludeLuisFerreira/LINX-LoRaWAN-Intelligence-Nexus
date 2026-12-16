@@ -1,348 +1,87 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   boardIntegrationService,
-  type BoardDelivery,
   type BoardIntegration,
-  type CreateBoardIntegrationInput,
-  type UpdateBoardIntegrationInput,
 } from '../../services/boardIntegration';
-import { deviceService, type DeviceOutput } from '../../services/device';
 import { getErrorMessage } from '../../services/api';
 import { useAsyncData } from '../../hooks/useAsyncData';
-import { formatDate } from '../../utils/format';
 import { Alert } from '../../components/ui/Alert';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState } from '../../components/ui/EmptyState';
-import { Input } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
 import { Spinner } from '../../components/ui/Spinner';
-import { Table, type Column } from '../../components/ui/Table';
 import { Plus, Trash } from '../../components/ui/icons';
+
+const DEFAULT_ENDPOINT_PATH = '/ext/telemetry';
 
 interface BoardIntegrationCardProps {
   tenantId: string;
   appId: string;
 }
 
-interface CardData {
-  integration: BoardIntegration | null;
-  devices: DeviceOutput[];
+interface RevealedToken {
+  token: string;
+  endpointPath: string;
+  title: string;
 }
 
-function isHttpUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === 'http:' || url.protocol === 'https:';
-  } catch {
-    return false;
-  }
+interface CopyButtonProps {
+  value: string;
+  label: string;
+  ariaLabel: string;
 }
 
-function deliveryColor(
-  status: BoardDelivery['status'],
-): 'green' | 'gray' | 'red' | 'blue' {
-  if (status === 'success') return 'green';
-  if (status === 'dead') return 'red';
-  if (status === 'failed') return 'blue';
-  return 'gray';
-}
+function CopyButton({ value, label, ariaLabel }: CopyButtonProps) {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  const timeoutRef = useRef<number | undefined>(undefined);
 
-interface FormModalProps {
-  integration: BoardIntegration | null;
-  devices: DeviceOutput[];
-  busy: boolean;
-  error: string;
-  onClose: () => void;
-  onCreate: (values: CreateBoardIntegrationInput) => void;
-  onUpdate: (values: UpdateBoardIntegrationInput) => void;
-}
-
-function IntegrationFormModal({
-  integration,
-  devices,
-  busy,
-  error,
-  onClose,
-  onCreate,
-  onUpdate,
-}: FormModalProps) {
-  const [baseUrl, setBaseUrl] = useState(integration?.config.base_url ?? '');
-  const [tokens, setTokens] = useState<Record<string, string>>({});
-  const [removals, setRemovals] = useState<string[]>([]);
-  const [validation, setValidation] = useState('');
-
-  const mapped = new Set(integration?.device_euis ?? []);
-  const removed = new Set(removals);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const url = baseUrl.trim();
-    if (!isHttpUrl(url)) {
-      setValidation('Informe uma URL HTTP(S) válida e alcançável pelo LINX.');
-      return;
-    }
-    const filled = Object.fromEntries(
-      Object.entries(tokens).filter(([, value]) => value.trim()),
-    );
-    if (integration === null && Object.keys(filled).length === 0) {
-      setValidation('Informe o token de ao menos um device.');
-      return;
-    }
-    setValidation('');
-
-    if (integration === null) {
-      onCreate({
-        kind: 'thingsboard',
-        config: { base_url: url, mode: 'device_token' },
-        credentials: { device_tokens: filled },
-        enabled: true,
-      });
-      return;
-    }
-
-    const update: UpdateBoardIntegrationInput = {
-      config: {
-        ...integration.config,
-        base_url: url,
-        mode: integration.config.mode ?? 'device_token',
-      },
-    };
-    if (Object.keys(filled).length > 0) {
-      update.credentials = { device_tokens: filled };
-    }
-    if (removals.length > 0) {
-      update.remove_device_euis = removals;
-    }
-    onUpdate(update);
-  }
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={integration ? 'Editar integração ThingsBoard' : 'Conectar ThingsBoard'}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
-            Cancelar
-          </Button>
-          <Button type="submit" form="board-integration-form" loading={busy}>
-            Salvar integração
-          </Button>
-        </>
+  useEffect(
+    () => () => {
+      if (timeoutRef.current !== undefined) {
+        window.clearTimeout(timeoutRef.current);
       }
-    >
-      <form
-        id="board-integration-form"
-        className="space-y-4"
-        onSubmit={submit}
-      >
-        {(validation || error) && (
-          <Alert variant="error">{validation || error}</Alert>
-        )}
-        <Input
-          label="URL do ThingsBoard"
-          name="base_url"
-          type="url"
-          placeholder="https://thingsboard.exemplo.com"
-          value={baseUrl}
-          onChange={(event) => setBaseUrl(event.target.value)}
-          disabled={busy}
-        />
-        <Alert variant="info">
-          Use a URL vista pelo LINX (dentro do Docker, ex.:{' '}
-          <code>http://tb-demo:9090</code>). O token é o access token do device
-          no ThingsBoard (Manage credentials) e não é exibido depois de salvo.
-        </Alert>
-
-        {devices.length === 0 ? (
-          <Alert variant="info">
-            Nenhum device cadastrado nesta aplicação. Cadastre o sensor antes
-            de configurar o ThingsBoard.
-          </Alert>
-        ) : (
-          <div className="space-y-3">
-            {devices.map((device) => {
-              const isMapped = mapped.has(device.dev_eui);
-              const isRemoved = removed.has(device.dev_eui);
-              if (isMapped && isRemoved) {
-                return (
-                  <div
-                    key={device.dev_eui}
-                    className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm"
-                  >
-                    <span>
-                      {device.dev_eui} — token será removido ao salvar
-                    </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="px-2 py-1 text-xs"
-                      onClick={() =>
-                        setRemovals((current) =>
-                          current.filter((eui) => eui !== device.dev_eui),
-                        )
-                      }
-                    >
-                      Cancelar remoção
-                    </Button>
-                  </div>
-                );
-              }
-              return (
-                <div key={device.dev_eui} className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-500">
-                      {device.dev_eui}
-                      {device.nickname ? ` · ${device.nickname}` : ''}
-                    </span>
-                    {isMapped && (
-                      <span className="flex items-center gap-2">
-                        <Badge color="green">token configurado</Badge>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="px-2 py-1 text-xs"
-                          aria-label={`Remover token ${device.dev_eui}`}
-                          onClick={() =>
-                            setRemovals((current) => [
-                              ...current,
-                              device.dev_eui,
-                            ])
-                          }
-                        >
-                          Remover token
-                        </Button>
-                      </span>
-                    )}
-                  </div>
-                  <Input
-                    label={
-                      isMapped
-                        ? `Novo token para ${device.dev_eui}`
-                        : `Token do device ${device.dev_eui}`
-                    }
-                    name={`token_${device.dev_eui}`}
-                    type="password"
-                    autoComplete="new-password"
-                    placeholder={
-                      isMapped ? 'Deixe em branco para manter' : 'access token'
-                    }
-                    value={tokens[device.dev_eui] ?? ''}
-                    onChange={(event) =>
-                      setTokens((current) => ({
-                        ...current,
-                        [device.dev_eui]: event.target.value,
-                      }))
-                    }
-                    disabled={busy}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </form>
-    </Modal>
+    },
+    [],
   );
-}
 
-interface DeliveriesModalProps {
-  tenantId: string;
-  appId: string;
-  integration: BoardIntegration;
-  onClose: () => void;
-}
+  function scheduleReset() {
+    timeoutRef.current = window.setTimeout(() => setStatus('idle'), 1500);
+  }
 
-function DeliveriesModal({
-  tenantId,
-  appId,
-  integration,
-  onClose,
-}: DeliveriesModalProps) {
-  const { data, error, loading, reload } = useAsyncData(
-    () => boardIntegrationService.listDeliveries(tenantId, appId, integration.id),
-    [tenantId, appId, integration.id],
-  );
-  const deliveries = data ?? [];
-
-  const columns: Column<BoardDelivery>[] = [
-    {
-      key: 'status',
-      header: 'Status',
-      render: (delivery) => (
-        <Badge color={deliveryColor(delivery.status)}>
-          {delivery.status}
-        </Badge>
-      ),
-    },
-    {
-      key: 'attempts',
-      header: 'Tentativas',
-      render: (delivery) => String(delivery.attempts),
-    },
-    {
-      key: 'http',
-      header: 'HTTP',
-      render: (delivery) =>
-        delivery.last_status_code === null
-          ? '—'
-          : String(delivery.last_status_code),
-    },
-    {
-      key: 'error',
-      header: 'Erro',
-      render: (delivery) => (
-        <span className="font-mono text-xs text-slate-600">
-          {delivery.last_error ?? '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'created_at',
-      header: 'Quando',
-      render: (delivery) => formatDate(delivery.created_at),
-    },
-  ];
+  async function copy() {
+    if (timeoutRef.current !== undefined) {
+      window.clearTimeout(timeoutRef.current);
+    }
+    if (!navigator.clipboard?.writeText) {
+      setStatus('error');
+      scheduleReset();
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      setStatus('copied');
+    } catch {
+      setStatus('error');
+    }
+    scheduleReset();
+  }
 
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Entregas para o ThingsBoard"
-      footer={<Button onClick={onClose}>Fechar</Button>}
+    <Button
+      type="button"
+      variant="secondary"
+      onClick={copy}
+      aria-label={ariaLabel}
     >
-      <div className="space-y-3">
-        <div className="flex justify-end">
-          <Button variant="secondary" onClick={reload} disabled={loading}>
-            Atualizar
-          </Button>
-        </div>
-        {error ? (
-          <Alert variant="error" onRetry={reload}>
-            {error}
-          </Alert>
-        ) : loading ? (
-          <div className="flex justify-center py-6">
-            <Spinner />
-          </div>
-        ) : deliveries.length === 0 ? (
-          <EmptyState
-            title="Nenhuma entrega ainda"
-            description="Publique telemetria do sensor para ver as entregas aqui."
-          />
-        ) : (
-          <Table
-            columns={columns}
-            rows={deliveries}
-            rowKey={(delivery) => String(delivery.id)}
-          />
-        )}
-      </div>
-    </Modal>
+      {status === 'copied'
+        ? 'Copiado!'
+        : status === 'error'
+          ? 'Falha ao copiar'
+          : label}
+    </Button>
   );
 }
 
@@ -350,33 +89,27 @@ export function BoardIntegrationCard({
   tenantId,
   appId,
 }: BoardIntegrationCardProps) {
-  const { data, error, loading, reload } = useAsyncData<CardData>(
-    async () => {
-      const [integrations, devices] = await Promise.all([
-        boardIntegrationService.list(tenantId, appId),
-        deviceService.listByApp(appId),
-      ]);
-      return {
-        integration:
-          integrations.find(
-            (integration) => integration.kind === 'thingsboard',
-          ) ?? null,
-        devices,
-      };
-    },
-    [tenantId, appId],
-  );
+  const { data, error, loading, reload } =
+    useAsyncData<BoardIntegration | null>(async () => {
+      const integrations = await boardIntegrationService.list(tenantId, appId);
+      return (
+        integrations.find(
+          (integration) => integration.kind === 'thingsboard',
+        ) ?? null
+      );
+    }, [tenantId, appId]);
 
-  const [formOpen, setFormOpen] = useState(false);
-  const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const [success, setSuccess] = useState('');
+  const [endpointPath, setEndpointPath] = useState(DEFAULT_ENDPOINT_PATH);
+  const [revealed, setRevealed] = useState<RevealedToken | null>(null);
+  const [rotating, setRotating] = useState(false);
   const [disabling, setDisabling] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const integration = data?.integration ?? null;
-  const devices = data?.devices ?? [];
+  const integration = data ?? null;
+  const endpointUrl = `${window.location.origin}${endpointPath}`;
 
   function startAction() {
     setActionError('');
@@ -384,12 +117,19 @@ export function BoardIntegrationCard({
     setBusy(true);
   }
 
-  async function create(values: CreateBoardIntegrationInput) {
+  async function create() {
     startAction();
     try {
-      await boardIntegrationService.create(tenantId, appId, values);
-      setFormOpen(false);
-      setSuccess('Integração criada. A telemetria começará a ser enviada.');
+      const created = await boardIntegrationService.create(tenantId, appId, {
+        kind: 'thingsboard',
+      });
+      setEndpointPath(created.endpoint_path || DEFAULT_ENDPOINT_PATH);
+      setRevealed({
+        token: created.token,
+        endpointPath: created.endpoint_path || DEFAULT_ENDPOINT_PATH,
+        title: 'Endpoint de leitura gerado',
+      });
+      setSuccess('Endpoint gerado.');
       reload();
     } catch (err) {
       setActionError(getErrorMessage(err));
@@ -398,24 +138,40 @@ export function BoardIntegrationCard({
     }
   }
 
-  async function update(values: UpdateBoardIntegrationInput) {
+  async function issueToken(title: string, successMessage: string) {
     if (!integration) return;
     startAction();
     try {
-      await boardIntegrationService.patch(
+      const result = await boardIntegrationService.rotateToken(
         tenantId,
         appId,
         integration.id,
-        values,
       );
-      setFormOpen(false);
-      setSuccess('Integração atualizada.');
+      setEndpointPath(result.endpoint_path || DEFAULT_ENDPOINT_PATH);
+      setRevealed({
+        token: result.token,
+        endpointPath: result.endpoint_path || DEFAULT_ENDPOINT_PATH,
+        title,
+      });
+      setRotating(false);
+      setSuccess(successMessage);
       reload();
     } catch (err) {
       setActionError(getErrorMessage(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function rotate() {
+    await issueToken(
+      'Credencial rotacionada',
+      'Credencial rotacionada. O token anterior foi revogado.',
+    );
+  }
+
+  async function generateForShell() {
+    await issueToken('Endpoint de leitura gerado', 'Endpoint gerado.');
   }
 
   async function toggleEnabled() {
@@ -445,6 +201,7 @@ export function BoardIntegrationCard({
     try {
       await boardIntegrationService.remove(tenantId, appId, integration.id);
       setDeleting(false);
+      setRevealed(null);
       setSuccess('Integração excluída.');
       reload();
     } catch (err) {
@@ -455,138 +212,194 @@ export function BoardIntegrationCard({
   }
 
   return (
-    <Card
-      title="Integração ThingsBoard"
-      action={
-        integration ? (
-          <Button onClick={() => setFormOpen(true)}>
-            <Plus className="h-4 w-4" />
-            Editar integração
-          </Button>
-        ) : (
-          <Button onClick={() => setFormOpen(true)}>
-            <Plus className="h-4 w-4" />
-            Conectar ThingsBoard
-          </Button>
-        )
-      }
-    >
-      <div className="space-y-3">
-        {actionError && <Alert variant="error">{actionError}</Alert>}
-        {success && <Alert variant="success">{success}</Alert>}
-        {error ? (
-          <Alert variant="error" onRetry={reload}>
-            {error}
-          </Alert>
-        ) : loading ? (
-          <div className="flex justify-center py-8">
-            <Spinner />
-          </div>
-        ) : integration === null ? (
-          <EmptyState
-            title="Nenhuma integração"
-            description={
-              'Para enviar a telemetria ao ThingsBoard: 1) crie um device no ' +
-              'ThingsBoard com o mesmo nome do dev_eui; 2) copie o access ' +
-              'token do device; 3) clique em "Conectar ThingsBoard".'
-            }
-          />
-        ) : (
-          <>
-            <dl className="grid gap-2 text-sm sm:grid-cols-2">
-              <div>
-                <dt className="text-xs text-slate-500">URL</dt>
-                <dd className="font-mono text-xs text-slate-800">
-                  {integration.config.base_url}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Status</dt>
-                <dd>
-                  <Badge color={integration.enabled ? 'green' : 'gray'}>
-                    {integration.enabled ? 'habilitada' : 'desabilitada'}
-                  </Badge>
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Devices com token</dt>
-                <dd className="text-slate-800">
-                  {integration.device_euis.length === 0
-                    ? 'nenhum'
-                    : integration.device_euis.join(', ')}
-                </dd>
-              </div>
-            </dl>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" onClick={() => setDeliveriesOpen(true)}>
-                Entregas
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  integration.enabled
-                    ? setDisabling(true)
-                    : void toggleEnabled()
-                }
-                loading={busy}
-              >
-                {integration.enabled ? 'Desabilitar' : 'Habilitar'}
-              </Button>
-              <Button
-                variant="ghost"
-                aria-label="Excluir integração"
-                onClick={() => setDeleting(true)}
-              >
-                <Trash className="h-4 w-4 text-red-500" />
-              </Button>
+    <>
+      <Card title="Integração ThingsBoard">
+        <div className="space-y-3">
+          {actionError && <Alert variant="error">{actionError}</Alert>}
+          {success && <Alert variant="success">{success}</Alert>}
+          {error ? (
+            <Alert variant="error" onRetry={reload}>
+              {error}
+            </Alert>
+          ) : loading ? (
+            <div className="flex justify-center py-8">
+              <Spinner />
             </div>
-          </>
-        )}
-      </div>
+          ) : integration === null ? (
+            <EmptyState
+              title="Nenhum endpoint gerado"
+              description="Gere o endpoint de leitura de telemetria desta aplicação para o ThingsBoard."
+              action={
+                <Button onClick={() => void create()} loading={busy}>
+                  <Plus className="h-4 w-4" />
+                  Gerar endpoint
+                </Button>
+              }
+            />
+          ) : (
+            <>
+              <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs text-slate-500">Status</dt>
+                  <dd>
+                    <Badge color={integration.enabled ? 'green' : 'gray'}>
+                      {integration.enabled ? 'habilitada' : 'desabilitada'}
+                    </Badge>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Credencial</dt>
+                  <dd>
+                    {integration.token_prefix ? (
+                      <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">
+                        {integration.token_prefix}
+                      </code>
+                    ) : (
+                      <span className="text-slate-500">
+                        Nenhuma credencial gerada
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-xs text-slate-500">
+                    Endpoint de leitura
+                  </dt>
+                  <dd className="mt-1 flex flex-wrap items-center gap-2">
+                    <code className="break-all rounded-lg bg-slate-100 px-2 py-1 font-mono text-xs text-slate-800">
+                      {endpointUrl}
+                    </code>
+                    <CopyButton
+                      value={endpointUrl}
+                      label="Copiar URL"
+                      ariaLabel="Copiar URL do endpoint"
+                    />
+                  </dd>
+                </div>
+              </dl>
+              <div className="flex flex-wrap gap-2">
+                {integration.token_prefix ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setActionError('');
+                      setRotating(true);
+                    }}
+                  >
+                    Rotacionar
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    onClick={() => void generateForShell()}
+                    loading={busy}
+                  >
+                    Gerar endpoint
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    if (integration.enabled) {
+                      setActionError('');
+                      setDisabling(true);
+                    } else {
+                      void toggleEnabled();
+                    }
+                  }}
+                  loading={busy}
+                >
+                  {integration.enabled ? 'Desabilitar' : 'Habilitar'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  aria-label="Excluir integração"
+                  onClick={() => {
+                    setActionError('');
+                    setDeleting(true);
+                  }}
+                >
+                  <Trash className="h-4 w-4 text-red-500" />
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
 
-      {formOpen && (
-        <IntegrationFormModal
-          integration={integration}
-          devices={devices}
-          busy={busy}
+        <ConfirmDialog
+          open={rotating}
+          title="Rotacionar credencial"
+          message="A credencial atual será revogada imediatamente e um novo token será exibido uma única vez. Continuar?"
+          confirmLabel="Rotacionar"
+          loading={busy}
           error={actionError}
-          onClose={() => {
-            setFormOpen(false);
-            setActionError('');
-          }}
-          onCreate={create}
-          onUpdate={update}
+          onConfirm={() => void rotate()}
+          onCancel={() => setRotating(false)}
         />
-      )}
 
-      {deliveriesOpen && integration && (
-        <DeliveriesModal
-          tenantId={tenantId}
-          appId={appId}
-          integration={integration}
-          onClose={() => setDeliveriesOpen(false)}
+        <ConfirmDialog
+          open={disabling}
+          title="Desabilitar integração"
+          message="O endpoint de leitura desta aplicação deixará de responder. Continuar?"
+          confirmLabel="Desabilitar"
+          loading={busy}
+          error={actionError}
+          onConfirm={() => void toggleEnabled()}
+          onCancel={() => setDisabling(false)}
         />
+
+        <ConfirmDialog
+          open={deleting}
+          title="Excluir integração"
+          message="O endpoint e a credencial de leitura desta aplicação serão removidos. Continuar?"
+          confirmLabel="Excluir"
+          loading={busy}
+          error={actionError}
+          onConfirm={() => void remove()}
+          onCancel={() => setDeleting(false)}
+        />
+      </Card>
+
+      {revealed && (
+        <Modal
+          open
+          onClose={() => setRevealed(null)}
+          title={revealed.title}
+          footer={<Button onClick={() => setRevealed(null)}>Concluir</Button>}
+        >
+          <div className="space-y-3">
+            <Alert variant="info">
+              Copie o token agora. Ele não será exibido novamente.
+            </Alert>
+            <div>
+              <p className="text-xs text-slate-500">URL do endpoint</p>
+              <code className="mt-1 block break-all rounded-lg bg-slate-100 px-3 py-2 font-mono text-xs text-slate-800">
+                {`${window.location.origin}${revealed.endpointPath}`}
+              </code>
+              <div className="mt-2">
+                <CopyButton
+                  value={`${window.location.origin}${revealed.endpointPath}`}
+                  label="Copiar URL"
+                  ariaLabel="Copiar URL do endpoint gerado"
+                />
+              </div>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Token</p>
+              <code className="mt-1 block break-all rounded-lg bg-slate-100 px-3 py-2 font-mono text-xs text-slate-800">
+                {revealed.token}
+              </code>
+              <div className="mt-2">
+                <CopyButton
+                  value={revealed.token}
+                  label="Copiar token"
+                  ariaLabel="Copiar token do endpoint"
+                />
+              </div>
+            </div>
+          </div>
+        </Modal>
       )}
-
-      <ConfirmDialog
-        open={disabling}
-        title="Desabilitar integração"
-        message="Novas telemetrias deixarão de ser enviadas ao ThingsBoard (efeito em até 30s). Continuar?"
-        confirmLabel="Desabilitar"
-        loading={busy}
-        onConfirm={toggleEnabled}
-        onCancel={() => setDisabling(false)}
-      />
-
-      <ConfirmDialog
-        open={deleting}
-        title="Excluir integração"
-        message="A integração e o histórico de entregas serão removidos. Continuar?"
-        confirmLabel="Excluir"
-        loading={busy}
-        onConfirm={remove}
-        onCancel={() => setDeleting(false)}
-      />
-    </Card>
+    </>
   );
 }

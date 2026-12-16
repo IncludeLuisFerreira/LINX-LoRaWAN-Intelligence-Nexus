@@ -10,8 +10,13 @@ from telemetry_consumer.consumer import RabbitConsumer
 
 
 class FakeMessage:
-    def __init__(self, body):
+    def __init__(self, body, routing_key=None):
         self.body = body
+        self._method = (
+            type("Method", (), {"routing_key": routing_key})()
+            if routing_key is not None
+            else None
+        )
         self.acked = False
         self.rejected = False
 
@@ -179,8 +184,11 @@ class FakeQueue:
     def __init__(self, channel, name, durable=False, auto_delete=False):
         self.channel = channel
         self.name = name
+        self.durable = durable
+        self.auto_delete = auto_delete
         self.declared = False
         self.bound = None
+        self.bindings = []
         self.stop_called = False
         self.messages = []
 
@@ -189,6 +197,7 @@ class FakeQueue:
 
     def bind(self, exchange, routing_key=None):
         self.bound = (exchange, routing_key)
+        self.bindings.append((exchange, routing_key))
 
     def consume(self, no_ack=False, prefetch=None):
         for message in self.messages:
@@ -210,8 +219,80 @@ def test_open_declares_topology(monkeypatch):
     assert consumer._queue.declared is True
     assert consumer._dlq.declared is True
     assert consumer._queue.bound[1] == "application.app-1.#"
+    assert consumer._canonical_queue.name == ("linx.telemetry.app-1.canonical")
+    assert consumer._canonical_queue.declared is True
+    assert consumer._canonical_exchange.name == "linx.events"
+    assert consumer._canonical_exchange.declared is True
+    assert consumer._canonical_queue.bound[1] == "tenant.app-1.canonical"
     assert consumer._dlq.name == "linx.telemetry.app-1.dlq"
     assert consumer._channel.confirms is True
+
+
+def test_canonical_message_is_normalized_and_persisted(monkeypatch):
+    captured = {}
+
+    async def handler(envelope):
+        captured["envelope"] = envelope
+        return True
+
+    settings = ConsumerSettings(app_id="app-1")
+    consumer = RabbitConsumer(settings, None, handler, channel=FakeChannel())
+    canonical = {
+        "event": "uplink",
+        "event_id": "8f14e45fceea167a5a36dedd4bea2543",
+        "provider": "ttn",
+        "app_id": "app-1",
+        "dev_eui": "aabbcc",
+        "timestamp": "2026-12-12T10:00:00Z",
+        "payload_raw": "AQIDBA==",
+        "decoded": {"temperature": 21.5},
+        "radio": {"rssi": -90, "snr": 7.5},
+        "network_connection_id": "11111111-1111-4111-8111-111111111111",
+    }
+    message = FakeMessage(
+        json.dumps(canonical).encode(),
+        routing_key="tenant.app-1.canonical",
+    )
+
+    consumer._handle_message(message)
+
+    assert message.acked is True
+    envelope = captured["envelope"]
+    assert envelope["app_id"] == "app-1"
+    assert envelope["dev_eui"] == "aabbcc"
+    assert envelope["event_type"] == "up"
+    assert envelope["payload"] == {
+        "temperature": 21.5,
+        "payload_raw": "AQIDBA==",
+        "provider": "ttn",
+        "network_connection_id": "11111111-1111-4111-8111-111111111111",
+    }
+    assert envelope["rssi"] == -90
+    assert envelope["snr"] == 7.5
+    assert envelope["envelope_id"] == canonical["event_id"]
+
+
+def test_malformed_canonical_message_goes_to_dlq():
+    channel = FakeChannel()
+    settings = ConsumerSettings(app_id="app-1")
+    consumer = RabbitConsumer(settings, None, _ok, channel=channel)
+    message = FakeMessage(
+        json.dumps(
+            {
+                "app_id": "other-app",
+                "event": "uplink",
+                "dev_eui": "aabbcc",
+                "timestamp": "2026-12-12T10:00:00Z",
+                "payload_raw": "",
+            }
+        ).encode(),
+        routing_key="tenant.app-1.canonical",
+    )
+
+    consumer._handle_message(message)
+
+    assert message.acked is True
+    assert channel.published[0][2] == "linx.telemetry.app-1.dlq"
 
 
 def test_connect_retries_then_fails():
@@ -473,3 +554,5 @@ def test_open_declares_dlx_and_binds_dlq(monkeypatch):
     assert consumer._dlx.name == "linx.telemetry.app-1.dlx"
     assert consumer._dlq.bound is not None
     assert consumer._dlq.bound[0].name == "linx.telemetry.app-1.dlx"
+    assert consumer._canonical_exchange.declared is True
+    assert consumer._canonical_queue.bound[1] == "tenant.app-1.canonical"

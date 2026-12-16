@@ -233,3 +233,15 @@ class ConsumerSettings(BaseSettings):
     @property
     def binding_key(self) -> str:
         return f"application.{self.app_id}.#"
+
+    @property
+    def canonical_exchange_name(self) -> str:
+        return "linx.events"
+
+    @property
+    def canonical_queue_name(self) -> str:
+        return f"linx.telemetry.{self.app_id}.canonical"
+
+    @property
+    def canonical_binding_key(self) -> str:
+        return f"tenant.{self.app_id}.canonical"

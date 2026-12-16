@@ -5,6 +5,8 @@ on:
     paths:
       - "tests/integration/**"
       - "client/services/telemetry_consumer/**"
+      - "client/services/telemetry_edge/**"
+      - "client/docker-compose.yml"
       - "linx_core/shared/**"
       - "middleware/services/routing/**"
       # TLS do Mosquitto (#81): qualquer mudanca em infra/ (composes,
@@ -20,6 +22,8 @@ on:
     paths:
       - "tests/integration/**"
       - "client/services/telemetry_consumer/**"
+      - "client/services/telemetry_edge/**"
+      - "client/docker-compose.yml"
       - "linx_core/shared/**"
       - "middleware/services/routing/**"
       # TLS do Mosquitto (#81): qualquer mudanca em infra/ (composes,
