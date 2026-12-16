@@ -62,14 +62,15 @@ def test_publisher_worker_does_not_ack_on_publish_failure():
     service.consumer.ack.assert_not_called()
 
 
-def test_publisher_worker_exits_on_stop_event_without_publishing():
+def test_publisher_worker_drains_queued_items_after_stop_requested():
     service = _service()
     service._stop_event.set()
-    service._q.put(_pending())
+    service._q.put(_pending(mid=55, qos=1))
 
     service._publisher_worker()
 
-    service.publisher.publish.assert_not_called()
+    service.publisher.publish.assert_called_once()
+    service.consumer.ack.assert_called_once_with(55, 1)
 
 
 def test_publisher_worker_exits_on_sentinel():

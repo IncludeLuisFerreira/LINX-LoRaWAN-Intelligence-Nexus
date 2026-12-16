@@ -70,12 +70,15 @@ class IngestService:
 
     def _publisher_worker(self) -> None:
         while True:
-            if self._stop_event.is_set():
+            # Shutdown só encerra o worker depois de esvaziar o que já foi
+            # lido do MQTT e enfileirado: enquanto houver itens, continua.
+            if self._stop_event.is_set() and self._q.empty():
                 return
             try:
                 pending = self._q.get(timeout=1.0)
             except queue.Empty:
                 continue
+            # Sentinela colocada pelo stop(): acorda o get() para terminar.
             if pending is None:
                 return
             uplink = pending.uplink
@@ -118,8 +121,13 @@ class IngestService:
         return True
 
     def stop(self) -> None:
-        self._stop_event.set()
+        # 1) Para de puxar novas leituras do broker MQTT.
         self.consumer.stop()
+        # 2) Marca o serviço como encerrando; nenhum produtor novo deve
+        #    enfileirar a partir daqui, então o worker drena o restante.
+        self._stop_event.set()
+        # 3) Sentinela acorda o worker depois que a fila já tiver sido
+        #    esvaziada (itens reais são processados antes do None).
         try:
             self._q.put_nowait(None)
         except queue.Full:
