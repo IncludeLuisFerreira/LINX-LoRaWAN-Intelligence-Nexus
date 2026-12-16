@@ -53,6 +53,12 @@ class ControleSettings(Settings):
     rule_sync_backoff_seconds: float = 10.0
     rule_sync_backoff_max_seconds: float = 3600.0
     rule_sync_claim_ttl_seconds: float = 30.0
+    downlink_worker_enabled: bool = True
+    downlink_worker_interval_seconds: float = 30.0
+    downlink_max_attempts: int = 3
+    downlink_backoff_seconds: float = 2.0
+    downlink_backoff_max_seconds: float = 30.0
+    downlink_claim_ttl_seconds: float = 30.0
     tenant_health_monitor_enabled: bool = False
     tenant_health_monitor_interval_seconds: float = 10.0
     tenant_health_monitor_timeout_seconds: float = 5.0
@@ -256,6 +262,10 @@ class ControleSettings(Settings):
         "rule_sync_backoff_seconds",
         "rule_sync_backoff_max_seconds",
         "rule_sync_claim_ttl_seconds",
+        "downlink_worker_interval_seconds",
+        "downlink_backoff_seconds",
+        "downlink_backoff_max_seconds",
+        "downlink_claim_ttl_seconds",
         "tenant_health_monitor_interval_seconds",
         "tenant_health_monitor_timeout_seconds",
         "tenant_health_monitor_down_threshold_seconds",
@@ -273,7 +283,11 @@ class ControleSettings(Settings):
     def _normalize_notifications_api_url(cls, value: str) -> str:
         return (value or "").strip().rstrip("/")
 
-    @field_validator("rule_sync_max_attempts", "tenant_agent_grpc_port")
+    @field_validator(
+        "rule_sync_max_attempts",
+        "downlink_max_attempts",
+        "tenant_agent_grpc_port",
+    )
     @classmethod
     def _validate_positive_int(cls, value: int) -> int:
         if value <= 0:
