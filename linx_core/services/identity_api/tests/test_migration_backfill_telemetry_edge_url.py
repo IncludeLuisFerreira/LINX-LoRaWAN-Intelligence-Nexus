@@ -51,7 +51,8 @@ def test_upgrade_backfills_null_or_blank_telemetry_edge_url(monkeypatch):
                     sa.text(
                         "INSERT INTO application (id, tenant_id, created_at, "
                         "updated_at, name, description, tags) VALUES "
-                        "(:id, :tenant_id, now(), now(), 'app-migration-test', "
+                        "(:id, :tenant_id, now(), now(), "
+                        "'app-migration-test', "
                         "'', '{}'::jsonb)"
                     ),
                     {"id": app_id, "tenant_id": tenant_id},
