@@ -52,7 +52,7 @@
   - `load_monitored_tenants(session: Session, *, default_host: str) -> list[MonitoredTenant]`.
   - `ContainerDownMonitor(session_factory, publisher, *, threshold_seconds=None, timeout_seconds=None, interval_seconds=None, host=None, now=None, probe=None)` com `check_once(*, now=None, tenants=None) -> None` e `async run_forever(stop_event: asyncio.Event) -> None`.
   - Campos novos em `ControleSettings`:
-    - `tenant_health_monitor_enabled: bool = True`
+    - `tenant_health_monitor_enabled: bool = False`
     - `tenant_health_monitor_interval_seconds: float = 10.0`
     - `tenant_health_monitor_timeout_seconds: float = 5.0`
     - `tenant_health_monitor_down_threshold_seconds: float = 60.0`
@@ -123,7 +123,7 @@ Add tests covering:
 - `test_publish_failure_is_retried_next_cycle` — publisher returns `False` at t=60 (state stays unpublished), then `True` at t=70 (publishes once); no duplicate on t=80.
 - `test_monitor_skips_non_running_and_missing_port_via_discovery` — create Tenant/Application rows and `ApplicationInstance` with `status="pending"`, `status="running", port=None`, `status="running", port=9000, host=None`, and `status="running", port=9001, host="explicit-host"`; `load_monitored_tenants` with `default_host="tenant-host"` returns only the two running/port rows, with hosts `tenant-host` and `explicit-host` respectively.
 - `test_state_is_pruned_when_tenant_removed` — after publishing for tenant A, call `check_once(tenants=[])`; then same app_id is not tracked (assert internally via behavior with `monitor._states` or by verifying a fresh tenant with same app_id can publish after 60s).
-- `test_settings_defaults_and_react_to_env` — instantiate `ControleSettings` using existing test env, assert defaults `enabled is True`, `interval == 10.0`, `timeout == 5.0`, `threshold == 60.0`, `host == "127.0.0.1"`; assert monitor can override values via constructor.
+- `test_settings_defaults_and_react_to_env` — instantiate `ControleSettings` using existing test env, assert defaults `enabled is False`, `interval == 10.0`, `timeout == 5.0`, `threshold == 60.0`, `host == "127.0.0.1"`; assert monitor can override values via constructor.
 - `test_monitor_encodes_topic_and_payload_contract` — assert `CONTAINER_DOWN_TOPIC == "linx/events/container_down"`, `MonitoredTenant(...).health_url` is `http://tenant-host:9000/health`, and publisher receives `str(app_id)`.
 
 For discovery tests use existing `db_session` fixture; insert `Tenant(name="T", description="")`, `Application(tenant_id=tenant.id, name="A")`, then `ApplicationInstance(app_id=app.id, status=..., host=..., port=...)`. Remember status values are lowercase.
@@ -144,7 +144,7 @@ def _normalize_tenant_health_monitor_host(cls, value: str) -> str:
     return (value or "").strip()
 ```
 
-Keep `tenant_health_monitor_enabled` boolean default `True`.
+Keep `tenant_health_monitor_enabled` boolean default `False` (opt-in).
 
 - [ ] **Step 4: Implement `control_api/container_monitor.py` core**
 
@@ -294,7 +294,7 @@ In `lifespan`:
 In `linx_core/docker-compose.yml`, under `control_api`:
 - Add `extra_hosts: ["host.docker.internal:host-gateway"]`.
 - Add environment entries:
-  - `TENANT_HEALTH_MONITOR_ENABLED=${TENANT_HEALTH_MONITOR_ENABLED:-true}`
+  - `TENANT_HEALTH_MONITOR_ENABLED=${TENANT_HEALTH_MONITOR_ENABLED:-false}`
   - `TENANT_HEALTH_MONITOR_INTERVAL_SECONDS=${TENANT_HEALTH_MONITOR_INTERVAL_SECONDS:-10}`
   - `TENANT_HEALTH_MONITOR_TIMEOUT_SECONDS=${TENANT_HEALTH_MONITOR_TIMEOUT_SECONDS:-5}`
   - `TENANT_HEALTH_MONITOR_DOWN_THRESHOLD_SECONDS=${TENANT_HEALTH_MONITOR_DOWN_THRESHOLD_SECONDS:-60}`

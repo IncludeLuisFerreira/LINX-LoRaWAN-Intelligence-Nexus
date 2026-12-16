@@ -161,10 +161,15 @@ TLS de `MOSQUITTO_ADMIN_*`. O evento é publicado uma vez por queda e o estado
 é resetado quando o tenant volta a responder `200`; sem `MOSQUITTO_ADMIN_HOST`
 o monitor não inicia.
 
-No Compose, `TENANT_HEALTH_MONITOR_HOST` defaults para `host.docker.internal`
-com `extra_hosts: host.docker.internal:host-gateway`; no modo host use
-`127.0.0.1`. Em Kubernetes/DinD o acesso às portas publicadas pode exigir
-configuração de rede própria.
+O monitor é opt-in (`TENANT_HEALTH_MONITOR_ENABLED=false` por padrão).
+As variáveis `TENANT_HEALTH_MONITOR_*` ficam no `.env` compartilhado
+(`linx_core/.env.example`), não em `control_api.env`: o bloco `environment`
+do Compose as interpola a partir do `.env`/shell, então valores apenas no
+`control_api.env` seriam ignorados. No Compose,
+`TENANT_HEALTH_MONITOR_HOST` defaults para `host.docker.internal` com
+`extra_hosts: host.docker.internal:host-gateway`; no modo host o default do
+código é `127.0.0.1`. Em Kubernetes/DinD o acesso às portas publicadas pode
+exigir configuração de rede própria; por isso o default é desligado.
 
 ## Fluxo de provisionamento
 

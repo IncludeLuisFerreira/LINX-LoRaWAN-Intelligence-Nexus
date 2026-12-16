@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -215,6 +216,8 @@ async def lifespan(_app: FastAPI):
                     )
                 except TimeoutError:
                     monitor_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await monitor_task
         finally:
             if notifier is not None:
                 notifier.close()

@@ -53,7 +53,7 @@ class ControleSettings(Settings):
     rule_sync_backoff_seconds: float = 10.0
     rule_sync_backoff_max_seconds: float = 3600.0
     rule_sync_claim_ttl_seconds: float = 30.0
-    tenant_health_monitor_enabled: bool = True
+    tenant_health_monitor_enabled: bool = False
     tenant_health_monitor_interval_seconds: float = 10.0
     tenant_health_monitor_timeout_seconds: float = 5.0
     tenant_health_monitor_down_threshold_seconds: float = 60.0

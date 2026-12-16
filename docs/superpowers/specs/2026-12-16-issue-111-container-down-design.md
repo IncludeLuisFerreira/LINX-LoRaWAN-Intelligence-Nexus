@@ -165,7 +165,7 @@ Novas variáveis em `control_api`:
 
 | Variável | Default | Descrição |
 | --- | --- | --- |
-| `TENANT_HEALTH_MONITOR_ENABLED` | `true` | Liga o monitor no lifespan (também exige `MOSQUITTO_ADMIN_HOST`). |
+| `TENANT_HEALTH_MONITOR_ENABLED` | `false` | Opt-in; liga o monitor no lifespan (também exige `MOSQUITTO_ADMIN_HOST`). |
 | `TENANT_HEALTH_MONITOR_INTERVAL_SECONDS` | `10.0` | Intervalo entre ciclos de checagem. |
 | `TENANT_HEALTH_MONITOR_TIMEOUT_SECONDS` | `5.0` | Timeout HTTP do `GET /health`. |
 | `TENANT_HEALTH_MONITOR_DOWN_THRESHOLD_SECONDS` | `60.0` | Tempo contínuo de falha para publicar `container_down`. |

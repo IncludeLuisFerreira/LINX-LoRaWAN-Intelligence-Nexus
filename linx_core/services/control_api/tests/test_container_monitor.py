@@ -301,6 +301,56 @@ def test_monitor_skips_non_running_and_missing_port_via_discovery(
     }
 
 
+def test_load_skips_tenant_without_resolvable_host(db_session, caplog):
+    tenant = Tenant(name="NoHost", description="")
+    db_session.add(tenant)
+    db_session.flush()
+    application = Application(tenant_id=tenant.id, name="no-host-app")
+    db_session.add(application)
+    db_session.flush()
+    db_session.add(
+        ApplicationInstance(
+            app_id=application.id,
+            status="running",
+            host="  ",
+            port=9000,
+        )
+    )
+    db_session.commit()
+
+    with caplog.at_level("WARNING", logger="control_api.container_monitor"):
+        tenants = load_monitored_tenants(db_session, default_host="")
+
+    assert tenants == []
+    assert str(application.id) in caplog.text
+
+
+def test_monitor_timestamps_failure_after_probe():
+    publisher = FakePublisher()
+    clock = FakeClock()
+    tenant = _tenant()
+    probe_calls = {"count": 0}
+
+    def probe(url, timeout):
+        probe_calls["count"] += 1
+        if probe_calls["count"] == 1:
+            clock.advance(100)
+        return False
+
+    monitor = _monitor(publisher, clock, probe)
+
+    monitor.check_once(tenants=[tenant])
+    assert monitor._states[str(tenant.app_id)].down_since == clock()
+
+    clock.advance(59)
+    monitor.check_once(tenants=[tenant])
+    assert publisher.published == []
+
+    clock.advance(1)
+    monitor.check_once(tenants=[tenant])
+    assert publisher.published == [str(tenant.app_id)]
+
+
 def test_state_is_pruned_when_tenant_removed():
     publisher = FakePublisher()
     clock = FakeClock()
@@ -335,7 +385,7 @@ def test_settings_defaults_and_react_to_env(monkeypatch):
     from control_api.config import ControleSettings
 
     settings = ControleSettings()
-    assert settings.tenant_health_monitor_enabled is True
+    assert settings.tenant_health_monitor_enabled is False
     assert settings.tenant_health_monitor_interval_seconds == 10.0
     assert settings.tenant_health_monitor_timeout_seconds == 5.0
     assert settings.tenant_health_monitor_down_threshold_seconds == 60.0
@@ -372,11 +422,20 @@ def test_monitor_encodes_topic_and_payload_contract():
 
 
 class _PublishInfo:
-    def __init__(self, published: bool) -> None:
+    def __init__(
+        self,
+        published: bool,
+        *,
+        rc: int = 0,
+        wait_error: str | None = None,
+    ) -> None:
         self._published = published
+        self.rc = rc
+        self.wait_error = wait_error
 
     def wait_for_publish(self, timeout=None) -> None:
-        return None
+        if self.wait_error is not None:
+            raise RuntimeError(self.wait_error)
 
     def is_published(self) -> bool:
         return self._published
@@ -434,6 +493,10 @@ class FakePahoClient:
         )
         if self.mode == "publish_timeout":
             return _PublishInfo(False)
+        if self.mode == "publish_wait_error":
+            return _PublishInfo(False, wait_error="timeout")
+        if self.mode == "publish_rc_error":
+            return _PublishInfo(False, rc=1)
         return _PublishInfo(True)
 
     def loop_stop(self) -> None:
@@ -454,6 +517,7 @@ def fake_paho(monkeypatch):
 
     client_module.Client = FakePahoClient
     client_module.CallbackAPIVersion = CallbackAPIVersion
+    client_module.MQTT_ERR_SUCCESS = 0
     mqtt_module.client = client_module
     paho.mqtt = mqtt_module
     monkeypatch.setitem(sys.modules, "paho", paho)
@@ -521,6 +585,20 @@ def test_publisher_returns_false_on_timeout_or_exception(fake_paho):
 
     fake_paho.mode = "connect_exception"
     assert _publisher().publish_container_down("app-1") is False
+
+
+def test_publisher_handles_paho_wait_error_and_rc_error(fake_paho, caplog):
+    fake_paho.mode = "publish_wait_error"
+    with caplog.at_level("ERROR", logger="control_api.container_monitor"):
+        assert _publisher().publish_container_down("app-1") is False
+    assert "MQTT publish failed" in caplog.text
+    assert fake_paho.instances[-1].loop_stopped is True
+
+    caplog.clear()
+    fake_paho.mode = "publish_rc_error"
+    with caplog.at_level("ERROR", logger="control_api.container_monitor"):
+        assert _publisher().publish_container_down("app-1") is False
+    assert "MQTT publish rc=1" in caplog.text
 
 
 def test_probe_health_only_200_is_healthy(monkeypatch):

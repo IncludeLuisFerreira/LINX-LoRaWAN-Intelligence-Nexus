@@ -6,6 +6,7 @@ import logging
 import secrets
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol
@@ -127,7 +128,24 @@ class PahoContainerDownPublisher:
                     qos=1,
                     retain=False,
                 )
-                info.wait_for_publish(timeout=self._timeout)
+                try:
+                    info.wait_for_publish(timeout=self._timeout)
+                except (RuntimeError, ValueError) as exc:
+                    logger.error(
+                        "MQTT publish failed topic=%s app_id=%s error=%s",
+                        CONTAINER_DOWN_TOPIC,
+                        app_id,
+                        exc,
+                    )
+                    return False
+                if info.rc != mqtt.MQTT_ERR_SUCCESS:
+                    logger.error(
+                        "MQTT publish rc=%s topic=%s app_id=%s",
+                        info.rc,
+                        CONTAINER_DOWN_TOPIC,
+                        app_id,
+                    )
+                    return False
                 if not info.is_published():
                     logger.error(
                         "MQTT publish timeout topic=%s app_id=%s",
@@ -169,7 +187,14 @@ def load_monitored_tenants(
     tenants: list[MonitoredTenant] = []
     for instance in instances:
         host = (instance.host or "").strip() or fallback
-        if not host or instance.port is None:
+        if not host:
+            logger.warning(
+                "tenant health monitor skipped app_id=%s "
+                "reason=unresolved_host",
+                instance.app_id,
+            )
+            continue
+        if instance.port is None:
             continue
         tenants.append(
             MonitoredTenant(
@@ -247,7 +272,6 @@ class ContainerDownMonitor:
             finally:
                 session.close()
 
-        current = now or self._now()
         desired = {str(tenant.app_id) for tenant in checked_tenants}
 
         for tenant in checked_tenants:
@@ -270,6 +294,7 @@ class ContainerDownMonitor:
                     logger.info("tenant_healthy app_id=%s", app_key)
                 continue
 
+            current = now or self._now()
             state = self._states.get(app_key)
             if state is None:
                 state = _DownState(down_since=current)
@@ -302,15 +327,23 @@ class ContainerDownMonitor:
                 self._states.pop(stale, None)
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
-        while not stop_event.is_set():
-            try:
-                await asyncio.to_thread(self.check_once)
-            except Exception:  # noqa: BLE001
-                logger.exception("tenant health monitor cycle failed")
-            try:
-                await asyncio.wait_for(
-                    stop_event.wait(),
-                    timeout=self._interval_seconds,
-                )
-            except TimeoutError:
-                continue
+        loop = asyncio.get_running_loop()
+        executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="tenant-health-monitor",
+        )
+        try:
+            while not stop_event.is_set():
+                try:
+                    await loop.run_in_executor(executor, self.check_once)
+                except Exception:  # noqa: BLE001
+                    logger.exception("tenant health monitor cycle failed")
+                try:
+                    await asyncio.wait_for(
+                        stop_event.wait(),
+                        timeout=self._interval_seconds,
+                    )
+                except TimeoutError:
+                    continue
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
