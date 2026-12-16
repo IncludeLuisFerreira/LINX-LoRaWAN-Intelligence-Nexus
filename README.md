@@ -94,7 +94,7 @@ LINX/
 │   ├── shared/    #   biblioteca comum (linx_shared)
 │   └── services/  #   identity_api, control_api, docker_provisioner, jobs_worker,
 │                  #   jobs_status_worker, integration_edge, notifications_api
-├── middleware/    # Roteamento de uplinks (routing) + agente por tenant (client_agent)
+├── middleware/    # Roteamento de uplinks (routing)
 ├── client/        # Ambiente do cliente (frontend + telemetry_consumer + telemetry_edge + tenant_app + TimescaleDB)
 ├── infra/         # ChirpStack v4, broker base, Kubernetes (kustomize) e Terraform
 ├── proto/         # Contratos gRPC compartilhados (AgentBridge + DockerProvisioner)
@@ -119,8 +119,7 @@ contratos):
   [`jobs_status_worker`](linx_core/services/jobs_status_worker/README.md),
   [`notifications_api`](linx_core/services/notifications_api/README.md) e
   [`integration_edge`](linx_core/services/integration_edge/README.md).
-- Middleware — [`routing`](middleware/services/routing/README.md) e
-  [`client_agent`](middleware/services/client_agent/README.md).
+- Middleware — [`routing`](middleware/services/routing/README.md).
 - Ambiente do cliente — [`telemetry_consumer`](client/services/telemetry_consumer/README.md)
   e [`frontend`](client/frontend/README.md).
 - Infraestrutura — [`infra/README.md`](infra/README.md),

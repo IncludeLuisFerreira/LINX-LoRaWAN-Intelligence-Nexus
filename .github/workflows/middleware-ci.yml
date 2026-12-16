@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [services/client_agent, services/routing]
+        package: [services/routing]
     defaults:
       run:
         working-directory: middleware
@@ -67,21 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [services/client_agent, services/routing]
-    services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_USER: linx
-          POSTGRES_PASSWORD: linx
-          POSTGRES_DB: linx
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U linx -d linx"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+        package: [services/routing]
     defaults:
       run:
         working-directory: middleware

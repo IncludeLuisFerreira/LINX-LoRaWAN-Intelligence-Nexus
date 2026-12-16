@@ -40,9 +40,9 @@ A geração dos stubs é da issue #20.
 > **Quem consome:** o `control_api` usa `linx_agent_pb2_grpc` para hospedar
 > `ReportViolation` e para emitir `SyncRule`/`DeleteRule`; o
 > `jobs_worker`/`jobs_status_worker`
-> usam o contrato do provisioner. O `client_agent` (middleware) **não** usa
-> atualmente os stubs de `linx_agent.proto`: após a #336 ele só usa
-> `linx_shared.logging` e `linx_shared.auth` de `linx_shared`.
+> usam o contrato do provisioner. O `telemetry_consumer` consome
+> `linx_shared.grpc` via path dependency (#215); o middleware `routing` usa
+> `linx_shared` (logging, messaging e config), não os stubs gRPC.
 
 > **Nota sobre direção (bidirecional):** o contrato é único, mas cada lado
 > expõe um servidor gRPC conforme o RPC. O **plano de controle**

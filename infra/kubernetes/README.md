@@ -199,10 +199,10 @@ python -c 'from pathlib import Path; print(Path("jwt_private.pem").read_text().r
 
 O `identity-api.yaml` referencia `linx-jwt-secret` apenas no container
 principal; `wait-for-db` e `migrate` não recebem a chave. A pública
-(`jwt_public.pem`) vai em `JWT_PUBLIC_KEY` no ambiente do `client_agent`,
+(`jwt_public.pem`) vai em `JWT_PUBLIC_KEY` no ambiente do `telemetry_consumer`,
 também em uma linha. O par precisa ser o mesmo nos dois serviços. Ao trocar o
 par, faça rollout coordenado: tokens emitidos com a chave antiga deixam de ser
-aceitos quando o agente passa a usar a nova.
+aceitos quando o serviço passa a usar a nova.
 
 `infra/kubernetes/linx-jwt-secret.env` está no `.gitignore` — nunca versionar.
 

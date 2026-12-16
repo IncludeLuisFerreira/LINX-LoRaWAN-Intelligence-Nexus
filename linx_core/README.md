@@ -618,9 +618,9 @@ Os contratos ficam em `proto/`:
 - `linx_docker_provisioner.proto` — `DockerProvisioner` (`:50052`).
 
 Os stubs Python são gerados em um único lugar:
-`shared/src/linx_shared/grpc/` (pacote `linx_shared`). `identity_api`,
-`control_api`, `docker_provisioner` e `client_agent` consomem esse pacote via
-path dependency, sem cópia local (#215).
+`shared/src/linx_shared/grpc/` (pacote `linx_shared`). `control_api` e
+`docker_provisioner` consomem esse pacote via path dependency, sem cópia
+local (#215).
 
 ```bash
 bash scripts/gen_proto.sh
@@ -737,10 +737,10 @@ Resposta esperada (`200`):
 > e `openssl pkey -in jwt_private.pem -pubout -out jwt_public.pem`. A privada
 > fica em `JWT_PRIVATE_KEY` no `identity_api`, via `identity_api.env` (Compose)
 > ou `linx-jwt-secret` (Kubernetes) — nunca no `.env`/`linx-secrets`
-> compartilhado. A pública vai em `JWT_PUBLIC_KEY` no `client_agent` (ambas em
-> uma linha, com `\n` literal se necessário). O `identity_api` não sobe sem a
-> chave privada. Ao trocar o par, faça rollout coordenado dos dois serviços;
-> tokens antigos deixam de valer.
+> compartilhado. A pública vai em `JWT_PUBLIC_KEY` no `telemetry_consumer`
+> (ambas em uma linha, com `\n` literal se necessário). O `identity_api` não
+> sobe sem a chave privada. Ao trocar o par, faça rollout coordenado dos dois
+> serviços; tokens antigos deixam de valer.
 
 > **`app_key` em repouso (#85):** gere `APP_KEY_ENCRYPTION_KEY` com
 > `openssl rand -base64 32`. O `control_api` grava em `devices.app_key` um
