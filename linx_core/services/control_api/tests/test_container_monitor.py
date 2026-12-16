@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
+import httpx2
 import pytest
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
@@ -15,6 +16,7 @@ from control_api.container_monitor import (
     ContainerDownMonitor,
     MonitoredTenant,
     PahoContainerDownPublisher,
+    _probe_health,
     load_monitored_tenants,
 )
 
@@ -519,3 +521,62 @@ def test_publisher_returns_false_on_timeout_or_exception(fake_paho):
 
     fake_paho.mode = "connect_exception"
     assert _publisher().publish_container_down("app-1") is False
+
+
+def test_probe_health_only_200_is_healthy(monkeypatch):
+    import control_api.container_monitor as monitor_module
+
+    calls = []
+
+    class FakeClient:
+        def __init__(self, timeout):
+            calls.append(("timeout", timeout))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url):
+            calls.append(("url", url))
+            return types.SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr(monitor_module.httpx2, "Client", FakeClient)
+
+    assert _probe_health("http://tenant:9000/health", 2.5) is True
+    assert calls == [
+        ("timeout", 2.5),
+        ("url", "http://tenant:9000/health"),
+    ]
+
+
+def test_probe_health_non_200_and_errors_are_unhealthy(monkeypatch):
+    import control_api.container_monitor as monitor_module
+
+    class FakeClient:
+        mode = "500"
+
+        def __init__(self, timeout):
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url):
+            if self.mode == "timeout":
+                raise httpx2.ReadTimeout("timeout")
+            if self.mode == "oserror":
+                raise OSError("offline")
+            return types.SimpleNamespace(status_code=500)
+
+    monkeypatch.setattr(monitor_module.httpx2, "Client", FakeClient)
+
+    assert _probe_health("http://tenant:9000/health", 1.0) is False
+    FakeClient.mode = "timeout"
+    assert _probe_health("http://tenant:9000/health", 1.0) is False
+    FakeClient.mode = "oserror"
+    assert _probe_health("http://tenant:9000/health", 1.0) is False

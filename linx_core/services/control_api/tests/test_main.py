@@ -94,7 +94,7 @@ def test_lifespan_starts_and_stops_container_monitor(monkeypatch):
     assert stopped == [True]
 
 
-def test_lifespan_skips_monitor_without_mqtt_host(monkeypatch):
+def test_lifespan_skips_monitor_without_mqtt_host(monkeypatch, caplog):
     from control_api import main as main_module
 
     started = []
@@ -115,5 +115,8 @@ def test_lifespan_skips_monitor_without_mqtt_host(monkeypatch):
         True,
     )
 
-    with TestClient(main_module.app):
-        assert started == []
+    with caplog.at_level("WARNING", logger="control_api.main"):
+        with TestClient(main_module.app):
+            assert started == []
+
+    assert "tenant health monitor disabled" in caplog.text

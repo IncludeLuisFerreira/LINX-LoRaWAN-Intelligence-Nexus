@@ -186,6 +186,13 @@ async def lifespan(_app: FastAPI):
             )
             monitor_task = asyncio.create_task(monitor.run_forever(stop_event))
             logger.info("tenant health monitor enabled")
+        else:
+            logger.warning(
+                "tenant health monitor disabled enabled=%s "
+                "mqtt_admin_configured=%s",
+                settings.tenant_health_monitor_enabled,
+                bool(settings.mosquitto_admin_host),
+            )
 
         yield
     finally:
