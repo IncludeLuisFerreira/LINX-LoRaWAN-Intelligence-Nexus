@@ -20,6 +20,7 @@ import subprocess
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterator
 from urllib.parse import quote
 
@@ -32,7 +33,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from websockets.sync.client import connect as ws_connect
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+ROOT = Path(HERE).resolve().parents[2]
 INFRA_BASE_COMPOSE = os.path.join(ROOT, "infra", "docker-compose.base.yml")
 STACK_COMPOSE = os.path.join(HERE, "docker-compose.stack.yml")
 INFRA_COMPOSE = os.path.join(ROOT, "infra", "docker-compose.yml")
