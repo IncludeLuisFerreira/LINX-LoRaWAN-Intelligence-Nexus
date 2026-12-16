@@ -47,6 +47,7 @@ def test_application_instances_columns():
         "container_id",
         "host",
         "port",
+        "telemetry_edge_url",
         "status",
         "provisioned_at",
     }
@@ -55,6 +56,7 @@ def test_application_instances_columns():
     assert isinstance(columns.container_id.type, String)
     assert isinstance(columns.host.type, String)
     assert isinstance(columns.port.type, Integer)
+    assert isinstance(columns.telemetry_edge_url.type, String)
     assert isinstance(columns.status.type, String)
     assert isinstance(columns.provisioned_at.type, DateTime)
     assert columns.container_id.type.length == 64
