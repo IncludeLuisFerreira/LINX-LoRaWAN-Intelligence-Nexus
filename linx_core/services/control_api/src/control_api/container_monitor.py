@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import secrets
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -40,6 +43,115 @@ class _DownState:
 
 class ContainerDownPublisher(Protocol):
     def publish_container_down(self, app_id: str) -> bool: ...
+
+
+class PahoContainerDownPublisher:
+    """Publica o evento container_down em MQTT via paho com TLS."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        username: str,
+        password: str,
+        *,
+        use_tls: bool = True,
+        ca_cert: str | None = None,
+        timeout: float = 5.0,
+    ) -> None:
+        self.host = host
+        self._port = port
+        self._username = username
+        self._password = password
+        self._use_tls = use_tls
+        self._ca_cert = ca_cert
+        self._timeout = timeout
+
+    def publish_container_down(self, app_id: str) -> bool:
+        try:
+            import paho.mqtt.client as mqtt
+
+            connected = threading.Event()
+            connection_failed: list[str] = []
+
+            def on_connect(
+                client,
+                userdata,
+                flags,
+                reason_code,
+                properties=None,
+            ) -> None:
+                if getattr(reason_code, "is_failure", False):
+                    connection_failed.append(str(reason_code))
+                connected.set()
+
+            client = mqtt.Client(
+                mqtt.CallbackAPIVersion.VERSION2,
+                client_id=(
+                    "linx-container-monitor-"
+                    f"{secrets.token_hex(4)}"
+                ),
+            )
+            if self._username:
+                client.username_pw_set(self._username, self._password)
+            if self._use_tls:
+                client.tls_set(ca_certs=self._ca_cert or None)
+            client.on_connect = on_connect
+
+            try:
+                client.connect_async(
+                    self.host,
+                    self._port,
+                    keepalive=max(1, int(self._timeout)),
+                )
+                client.loop_start()
+                if not connected.wait(self._timeout):
+                    logger.error(
+                        "MQTT connect timeout host=%s port=%s",
+                        self.host,
+                        self._port,
+                    )
+                    return False
+                if connection_failed:
+                    logger.error(
+                        "MQTT connection rejected host=%s port=%s "
+                        "reason=%s",
+                        self.host,
+                        self._port,
+                        connection_failed[0],
+                    )
+                    return False
+
+                info = client.publish(
+                    CONTAINER_DOWN_TOPIC,
+                    json.dumps({"app_id": app_id}),
+                    qos=1,
+                    retain=False,
+                )
+                info.wait_for_publish(timeout=self._timeout)
+                if not info.is_published():
+                    logger.error(
+                        "MQTT publish timeout topic=%s app_id=%s",
+                        CONTAINER_DOWN_TOPIC,
+                        app_id,
+                    )
+                    return False
+                return True
+            finally:
+                try:
+                    client.loop_stop()
+                except Exception:  # noqa: BLE001
+                    logger.exception("failed to stop MQTT loop")
+                try:
+                    client.disconnect()
+                except Exception:  # noqa: BLE001
+                    logger.exception("failed to disconnect MQTT client")
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "failed to publish container_down app_id=%s",
+                app_id,
+            )
+            return False
 
 
 def load_monitored_tenants(

@@ -1,6 +1,10 @@
+import json
+import sys
+import types
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+import pytest
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.tenant import Tenant
@@ -9,6 +13,7 @@ from control_api.container_monitor import (
     CONTAINER_DOWN_TOPIC,
     ContainerDownMonitor,
     MonitoredTenant,
+    PahoContainerDownPublisher,
     load_monitored_tenants,
 )
 
@@ -363,3 +368,155 @@ def test_monitor_encodes_topic_and_payload_contract():
     monitor.check_once(now=clock(), tenants=[tenant])
 
     assert publisher.published == [str(app_id)]
+
+
+class _PublishInfo:
+    def __init__(self, published: bool) -> None:
+        self._published = published
+
+    def wait_for_publish(self, timeout=None) -> None:
+        return None
+
+    def is_published(self) -> bool:
+        return self._published
+
+
+class _ReasonCode:
+    def __init__(self, value: int = 0) -> None:
+        self.value = value
+        self.is_failure = value != 0
+
+
+class FakePahoClient:
+    mode = "success"
+    instances = []
+
+    def __init__(self, *args, **kwargs) -> None:
+        self.on_connect = None
+        self.username = None
+        self.password = None
+        self.tls_ca_certs = "unset"
+        self.connect_args = None
+        self.publish_calls = []
+        self.loop_stopped = False
+        self.disconnected = False
+        FakePahoClient.instances.append(self)
+
+    def username_pw_set(self, username, password) -> None:
+        self.username = username
+        self.password = password
+
+    def tls_set(self, ca_certs=None) -> None:
+        self.tls_ca_certs = ca_certs
+
+    def connect_async(self, host, port, keepalive=60) -> None:
+        if self.mode == "connect_exception":
+            raise OSError("broker offline")
+        self.connect_args = (host, port, keepalive)
+
+    def loop_start(self) -> None:
+        if self.mode == "connect_timeout":
+            return
+        if self.mode == "auth":
+            self.on_connect(self, None, {}, _ReasonCode(135), properties=None)
+            return
+        self.on_connect(self, None, {}, _ReasonCode(0), properties=None)
+
+    def publish(self, topic, payload, qos=0, retain=False):
+        self.publish_calls.append(
+            {
+                "topic": topic,
+                "payload": payload,
+                "qos": qos,
+                "retain": retain,
+            }
+        )
+        if self.mode == "publish_timeout":
+            return _PublishInfo(False)
+        return _PublishInfo(True)
+
+    def loop_stop(self) -> None:
+        self.loop_stopped = True
+
+    def disconnect(self) -> None:
+        self.disconnected = True
+
+
+@pytest.fixture
+def fake_paho(monkeypatch):
+    paho = types.ModuleType("paho")
+    mqtt_module = types.ModuleType("paho.mqtt")
+    client_module = types.ModuleType("paho.mqtt.client")
+
+    class CallbackAPIVersion:
+        VERSION2 = 2
+
+    client_module.Client = FakePahoClient
+    client_module.CallbackAPIVersion = CallbackAPIVersion
+    mqtt_module.client = client_module
+    paho.mqtt = mqtt_module
+    monkeypatch.setitem(sys.modules, "paho", paho)
+    monkeypatch.setitem(sys.modules, "paho.mqtt", mqtt_module)
+    monkeypatch.setitem(sys.modules, "paho.mqtt.client", client_module)
+    FakePahoClient.mode = "success"
+    FakePahoClient.instances.clear()
+    return FakePahoClient
+
+
+def _publisher(ca_cert="ca.crt") -> PahoContainerDownPublisher:
+    return PahoContainerDownPublisher(
+        "mqtt",
+        8883,
+        "linx-admin",
+        "admin-pass",
+        use_tls=True,
+        ca_cert=ca_cert,
+        timeout=1.0,
+    )
+
+
+def test_publisher_publishes_topic_payload_qos1_retain_false(fake_paho):
+    app_id = str(uuid4())
+    publisher = _publisher()
+
+    assert publisher.publish_container_down(app_id) is True
+
+    fake = fake_paho.instances[-1]
+    assert fake.username == "linx-admin"
+    assert fake.password == "admin-pass"
+    assert fake.tls_ca_certs == "ca.crt"
+    assert fake.connect_args == ("mqtt", 8883, 1)
+    assert fake.publish_calls == [
+        {
+            "topic": CONTAINER_DOWN_TOPIC,
+            "payload": json.dumps({"app_id": app_id}),
+            "qos": 1,
+            "retain": False,
+        }
+    ]
+    assert fake.loop_stopped is True
+    assert fake.disconnected is True
+
+
+def test_publisher_returns_false_on_connection_rejection(fake_paho):
+    fake_paho.mode = "auth"
+
+    assert _publisher().publish_container_down("app-1") is False
+
+    fake = fake_paho.instances[-1]
+    assert fake.publish_calls == []
+    assert fake.loop_stopped is True
+    assert fake.disconnected is True
+
+
+def test_publisher_returns_false_on_timeout_or_exception(fake_paho):
+    fake_paho.mode = "connect_timeout"
+    assert _publisher().publish_container_down("app-1") is False
+    assert fake_paho.instances[-1].disconnected is True
+
+    fake_paho.mode = "publish_timeout"
+    assert _publisher().publish_container_down("app-1") is False
+    assert fake_paho.instances[-1].loop_stopped is True
+
+    fake_paho.mode = "connect_exception"
+    assert _publisher().publish_container_down("app-1") is False
