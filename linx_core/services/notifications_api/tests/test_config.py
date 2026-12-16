@@ -16,9 +16,21 @@ def test_defaults_and_service_token(monkeypatch):
 
 def test_smtp_use_tls_alias_maps_to_starttls(monkeypatch):
     monkeypatch.setenv("NOTIFICATIONS_SERVICE_TOKEN", "t" * 32)
+    monkeypatch.delenv("SMTP_STARTTLS", raising=False)
     monkeypatch.setenv("SMTP_USE_TLS", "false")
     settings = NotificationSettings(_env_file=None)
     assert settings.smtp_starttls is False
+
+
+def test_smtp_starttls_and_ssl_aliases(monkeypatch):
+    monkeypatch.setenv("NOTIFICATIONS_SERVICE_TOKEN", "t" * 32)
+    monkeypatch.delenv("SMTP_USE_TLS", raising=False)
+    monkeypatch.delenv("SMTP_USE_SSL", raising=False)
+    monkeypatch.setenv("SMTP_STARTTLS", "false")
+    monkeypatch.setenv("SMTP_SSL", "true")
+    settings = NotificationSettings(_env_file=None)
+    assert settings.smtp_starttls is False
+    assert settings.smtp_ssl is True
 
 
 def test_parses_notification_apps_json(monkeypatch):

@@ -69,6 +69,68 @@ Resposta:
 | `NOTIFICATION_DEFAULT_EMAIL_TO` | Destinatários padrão. | vazio |
 | `NOTIFICATION_APPS` | JSON por `application_id` com `channels`, `telegram_chat_id`, `email_to`. | `{}` |
 
+## Entrega real (SMTP e Telegram)
+
+Os canais só entregam com credenciais preenchidas no `.env` local (nunca
+versione o `.env`; use o `.env.example` como modelo).
+
+### SMTP
+
+```env
+SMTP_HOST=smtp.exemplo.com
+SMTP_PORT=587
+SMTP_USER=usuario
+SMTP_PASSWORD=senha-de-app   # Gmail: senha de app, não a senha da conta
+SMTP_FROM=nao-responder@exemplo.com
+SMTP_USE_TLS=true             # STARTTLS (alias: SMTP_STARTTLS)
+SMTP_USE_SSL=false            # porta 465: true + STARTTLS=false (alias: SMTP_SSL)
+```
+
+Os destinatários vêm dos contatos `email` da regra; `SMTP_FROM` é o remetente.
+Sem `SMTP_HOST`/`SMTP_FROM` o canal falha em runtime com motivo no log.
+
+### Telegram
+
+1. No `@BotFather`, rode `/newbot` e copie o token.
+2. Preencha `TELEGRAM_BOT_TOKEN` no `.env`.
+3. Envie `/start` ao bot (ou adicione-o como admin do grupo/canal).
+4. Descubra o `chat_id`:
+
+```bash
+curl -s "https://api.telegram.org/bot<TOKEN>/getUpdates" \
+  | grep -o '"chat":{"id":[-0-9]*'
+```
+
+5. Use esse `chat_id` como contato `telegram` na regra. Grupos/canais usam id
+   negativo (`-100...`) ou `@nomecanal`.
+
+### Validar a entrega
+
+```bash
+# Teste direto do bot (não passa pelo serviço)
+curl -s "https://api.telegram.org/bot<TOKEN>/sendMessage" \
+  -d chat_id=<CHAT_ID> -d text="teste LINX"
+
+# Recarregar o serviço para ler o .env (sem rebuild)
+docker compose -p linx-dev-core --env-file linx_core/.env \
+  -f linx_core/docker-compose.yml up -d --force-recreate --no-deps \
+  notifications_api
+
+# Dispare uma violação por uma regra com action_type email/telegram e contatos.
+# Confira a resposta e os logs:
+docker logs --tail 50 <container-notifications_api> \
+  | grep -Ei "notification channel finished|failed|rejected|not ok|partial"
+docker logs --tail 50 <container-control_api> \
+  | grep -i "notifications response"
+```
+
+O endpoint retorna `delivered` e o resultado por canal; o `control_api` marca
+`Alert.notified=true` apenas quando há entrega. Falhas de SMTP (auth, TLS,
+timeout) e de Telegram (token, chat id inválido, bot fora do grupo) aparecem no
+log com o motivo, sem expor segredos. Com múltiplos chats Telegram, uma falha
+em um destinatário não impede a entrega aos demais; o resultado do canal fica
+`ok=true` se ao menos um chat recebeu.
+
 ## Como rodar e testar
 
 ```bash

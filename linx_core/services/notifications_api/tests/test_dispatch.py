@@ -1,3 +1,4 @@
+import logging
 import threading
 
 from notifications_api.config import NotificationSettings
@@ -146,6 +147,159 @@ def test_dispatch_without_channels_returns_empty_result():
     assert result.delivered is False
     assert result.results == []
     assert isinstance(result.results, list)
+
+
+def test_dispatch_delivers_to_every_telegram_chat():
+    calls = []
+
+    def telegram_ok(**kwargs):
+        calls.append(kwargs["chat_id"])
+
+    settings = _settings(notification_default_channels=["telegram"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["1", "2", "-1003"],
+        telegram_sender=telegram_ok,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert sorted(calls) == sorted(["1", "2", "-1003"])
+    assert result.delivered is True
+    assert result.results[0].ok is True
+
+
+def test_dispatch_delivers_to_every_email_recipient():
+    captured = {}
+
+    def email_ok(**kwargs):
+        captured["to"] = kwargs["to"]
+
+    settings = _settings(notification_default_channels=["email"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        email_to=["a@test", "b@test"],
+        telegram_sender=lambda **kwargs: None,
+        email_sender=email_ok,
+    )
+
+    assert captured["to"] == ["a@test", "b@test"]
+    assert result.delivered is True
+    assert result.results[0].ok is True
+
+
+def test_dispatch_continues_after_one_telegram_chat_fails():
+    calls = []
+
+    def telegram_sender(**kwargs):
+        chat_id = kwargs["chat_id"]
+        calls.append(chat_id)
+        if chat_id == "bad":
+            raise NotificationDeliveryError("telegram", "chat not found")
+
+    settings = _settings(notification_default_channels=["telegram"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["1", "bad", "2"],
+        telegram_sender=telegram_sender,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert sorted(calls) == sorted(["1", "bad", "2"])
+    assert result.delivered is True
+    assert result.results[0].ok is True
+
+
+def test_dispatch_sends_telegram_chats_in_parallel():
+    barrier = threading.Barrier(2, timeout=2)
+
+    def telegram_ok(**kwargs):
+        barrier.wait()
+
+    settings = _settings(notification_default_channels=["telegram"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["1", "2"],
+        telegram_sender=telegram_ok,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert result.delivered is True
+    assert result.results[0].ok is True
+
+
+def test_unexpected_telegram_error_is_isolated(caplog):
+    caplog.set_level(logging.ERROR)
+
+    def telegram_sender(**kwargs):
+        if kwargs["chat_id"] == "boom":
+            raise RuntimeError("kaboom")
+
+    settings = _settings(notification_default_channels=["telegram"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["boom", "ok"],
+        telegram_sender=telegram_sender,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert result.delivered is True
+    assert result.results[0].ok is True
+    assert "telegram recipient crashed chat_id=boom" in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+def test_partial_telegram_failure_is_logged(caplog):
+    caplog.set_level(logging.WARNING)
+
+    def telegram_sender(**kwargs):
+        if kwargs["chat_id"] == "bad":
+            raise NotificationDeliveryError("telegram", "chat not found")
+
+    settings = _settings(notification_default_channels=["telegram"])
+    notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["1", "bad"],
+        telegram_sender=telegram_sender,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert "telegram recipient failed chat_id=bad" in caplog.text
+    assert "chat not found" in caplog.text
+    assert "telegram partial delivery delivered=1 failed=1" in caplog.text
+
+
+def test_dispatch_fails_telegram_when_all_chats_fail():
+    def telegram_sender(**kwargs):
+        raise NotificationDeliveryError(
+            "telegram", f"chat {kwargs['chat_id']} not found"
+        )
+
+    settings = _settings(notification_default_channels=["telegram"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["1", "2"],
+        telegram_sender=telegram_sender,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert result.delivered is False
+    assert result.results[0].ok is False
+    assert "chat 1 not found" in result.results[0].error
+    assert "chat 2 not found" in result.results[0].error
 
 
 def test_channel_result_is_serializable():
