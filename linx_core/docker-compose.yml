@@ -133,6 +133,13 @@ services:
       - MOSQUITTO_ADMIN_USE_TLS=${MOSQUITTO_ADMIN_USE_TLS:-true}
       - MOSQUITTO_ADMIN_CA_CERT=${MOSQUITTO_ADMIN_CA_CERT:-/mosquitto/certs/ca.crt}
       - MOSQUITTO_TENANT_SECRET=${MOSQUITTO_TENANT_SECRET:-}
+      # Monitor de saúde dos tenants (#111). O host default alcança as portas
+      # publicadas no host via host-gateway.
+      - TENANT_HEALTH_MONITOR_ENABLED=${TENANT_HEALTH_MONITOR_ENABLED:-true}
+      - TENANT_HEALTH_MONITOR_INTERVAL_SECONDS=${TENANT_HEALTH_MONITOR_INTERVAL_SECONDS:-10}
+      - TENANT_HEALTH_MONITOR_TIMEOUT_SECONDS=${TENANT_HEALTH_MONITOR_TIMEOUT_SECONDS:-5}
+      - TENANT_HEALTH_MONITOR_DOWN_THRESHOLD_SECONDS=${TENANT_HEALTH_MONITOR_DOWN_THRESHOLD_SECONDS:-60}
+      - TENANT_HEALTH_MONITOR_HOST=${TENANT_HEALTH_MONITOR_HOST:-host.docker.internal}
       # AGENT_REPORT_TOKEN e GRPC_* vêm de control_api.env (env_file) —
       # isolados do .env compartilhado (spec #336 §6). Sem control_api.env o
       # container falha rápido no startup (fail-closed).
@@ -160,6 +167,8 @@ services:
     networks:
       - default
       - linx-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     expose:
       - "8000"
       - "50051"

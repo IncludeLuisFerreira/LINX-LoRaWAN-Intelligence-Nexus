@@ -2,6 +2,7 @@ import json
 import sys
 import types
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -255,9 +256,7 @@ def test_monitor_skips_non_running_and_missing_port_via_discovery(
         tenant_id=tenant.id,
         name="explicit-app",
     )
-    db_session.add_all(
-        [app_pending, app_no_port, app_fallback, app_explicit]
-    )
+    db_session.add_all([app_pending, app_no_port, app_fallback, app_explicit])
     db_session.flush()
     db_session.add_all(
         [
@@ -389,15 +388,15 @@ class _ReasonCode:
 
 class FakePahoClient:
     mode = "success"
-    instances = []
+    instances: list["FakePahoClient"] = []
 
     def __init__(self, *args, **kwargs) -> None:
-        self.on_connect = None
-        self.username = None
-        self.password = None
-        self.tls_ca_certs = "unset"
-        self.connect_args = None
-        self.publish_calls = []
+        self.on_connect: Any = None
+        self.username: str | None = None
+        self.password: str | None = None
+        self.tls_ca_certs: Any = "unset"
+        self.connect_args: tuple[Any, ...] | None = None
+        self.publish_calls: list[dict[str, Any]] = []
         self.loop_stopped = False
         self.disconnected = False
         FakePahoClient.instances.append(self)

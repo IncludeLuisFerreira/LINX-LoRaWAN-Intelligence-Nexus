@@ -88,8 +88,7 @@ class PahoContainerDownPublisher:
             client = mqtt.Client(
                 mqtt.CallbackAPIVersion.VERSION2,
                 client_id=(
-                    "linx-container-monitor-"
-                    f"{secrets.token_hex(4)}"
+                    "linx-container-monitor-" f"{secrets.token_hex(4)}"
                 ),
             )
             if self._username:
@@ -225,9 +224,7 @@ class ContainerDownMonitor:
             else settings.tenant_health_monitor_interval_seconds
         )
         self._host = (
-            host
-            if host is not None
-            else settings.tenant_health_monitor_host
+            host if host is not None else settings.tenant_health_monitor_host
         )
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._probe = probe or _probe_health

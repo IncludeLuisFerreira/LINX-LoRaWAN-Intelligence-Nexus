@@ -62,3 +62,58 @@ def test_lifespan_closes_cached_chirpstack_client(monkeypatch):
         assert deps._build_chirpstack_client.cache_info().currsize == 0
     finally:
         deps._build_chirpstack_client.cache_clear()
+
+
+def test_lifespan_starts_and_stops_container_monitor(monkeypatch):
+    from control_api import main as main_module
+
+    started = []
+    stopped = []
+
+    class FakeMonitor:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def run_forever(self, stop_event):
+            started.append(self.kwargs)
+            await stop_event.wait()
+            stopped.append(True)
+
+    monkeypatch.setattr(main_module, "ContainerDownMonitor", FakeMonitor)
+    monkeypatch.setattr(main_module.settings, "mosquitto_admin_host", "mqtt")
+    monkeypatch.setattr(
+        main_module.settings,
+        "tenant_health_monitor_enabled",
+        True,
+    )
+
+    with TestClient(main_module.app):
+        assert len(started) == 1
+        assert started[0]["publisher"].host == "mqtt"
+
+    assert stopped == [True]
+
+
+def test_lifespan_skips_monitor_without_mqtt_host(monkeypatch):
+    from control_api import main as main_module
+
+    started = []
+
+    class FakeMonitor:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def run_forever(self, stop_event):
+            started.append(self.kwargs)
+            await stop_event.wait()
+
+    monkeypatch.setattr(main_module, "ContainerDownMonitor", FakeMonitor)
+    monkeypatch.setattr(main_module.settings, "mosquitto_admin_host", "")
+    monkeypatch.setattr(
+        main_module.settings,
+        "tenant_health_monitor_enabled",
+        True,
+    )
+
+    with TestClient(main_module.app):
+        assert started == []
