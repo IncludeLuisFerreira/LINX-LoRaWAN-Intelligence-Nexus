@@ -9,7 +9,7 @@ from linx_shared.logging import (
     configure_logging,
     install_request_id_middleware,
 )
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,7 @@ from control_api.dependencies import (
     close_chirpstack_client,
     get_rule_sync_service,
 )
+from control_api.models import RuleDeletion
 from control_api.notifications_client import (
     NotificationsClient,
     ensure_notifications_configured,
@@ -189,12 +190,30 @@ def create_app() -> FastAPI:
         except SQLAlchemyError:
             db_ok = False
 
+        exhausted_deletions = 0
+        if db_ok:
+            try:
+                exhausted_deletions = (
+                    db.scalar(
+                        select(func.count())
+                        .select_from(RuleDeletion)
+                        .where(
+                            RuleDeletion.attempts
+                            >= settings.rule_sync_max_attempts
+                        )
+                    )
+                    or 0
+                )
+            except SQLAlchemyError:
+                exhausted_deletions = 0
+
         if not db_ok:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
         return {
             "status": "ok" if db_ok else "degraded",
             "db": db_ok,
+            "rule_deletions_exhausted": exhausted_deletions,
         }
 
     application.include_router(

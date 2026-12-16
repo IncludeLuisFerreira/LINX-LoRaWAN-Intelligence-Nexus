@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from control_api.config import settings
 from control_api.grpc_client import RuleSyncClient
-from control_api.models import Rule
+from control_api.models import Rule, RuleDeletion
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,11 @@ class RuleSyncService:
         return timedelta(seconds=seconds)
 
     def sync_rule(self, rule_id: UUID, session: Session) -> Rule:
-        rule = session.get(Rule, rule_id)
+        # Lock da linha até o RPC/commit: impede que um DELETE concorrente
+        # envie DeleteRule antes deste SyncRule chegar ao agente.
+        rule = session.scalar(
+            select(Rule).where(Rule.id == rule_id).with_for_update()
+        )
         if rule is None:
             raise LookupError(f"rule {rule_id} not found")
         # A tentativa imediata do POST e o loop de retry podem disputar a
@@ -137,6 +141,80 @@ class RuleSyncService:
         )
         return rule
 
+    def claim_deletion(self, deletion_id: UUID, session: Session) -> bool:
+        """Reserva atômica de uma exclusão pendente para um único emissor."""
+        now = self._now()
+        claimed_id = session.scalar(
+            update(RuleDeletion)
+            .where(
+                RuleDeletion.id == deletion_id,
+                RuleDeletion.attempts < self._max_attempts,
+                or_(
+                    RuleDeletion.next_attempt_at.is_(None),
+                    RuleDeletion.next_attempt_at <= now,
+                ),
+            )
+            .values(
+                next_attempt_at=now
+                + timedelta(seconds=self._claim_ttl_seconds)
+            )
+            .returning(RuleDeletion.id)
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+        return claimed_id is not None
+
+    def sync_deletion(self, deletion_id: UUID, session: Session) -> bool:
+        """Envia ``DeleteRule``; remove o outbox ao confirmar.
+
+        Retorna ``True`` quando a exclusão remota foi confirmada. Enquanto
+        houver tentativas, a linha permanece para o worker tentar de novo.
+        """
+        deletion = session.get(RuleDeletion, deletion_id)
+        if deletion is None:
+            return False
+        if deletion.attempts >= self._max_attempts:
+            return False
+        deletion.attempts += 1
+        try:
+            self._client.delete(
+                deletion.rule_id, deletion.application_id, session
+            )
+        except Exception as exc:
+            deletion.last_error = str(exc)[:2000]
+            if deletion.attempts >= self._max_attempts:
+                deletion.next_attempt_at = None
+                logger.error(
+                    "rule deletion exhausted rule_id=%s attempts=%s "
+                    "error=%s",
+                    deletion.rule_id,
+                    deletion.attempts,
+                    exc,
+                )
+            else:
+                deletion.next_attempt_at = self._now() + self._backoff(
+                    deletion.attempts
+                )
+                logger.warning(
+                    "rule deletion failed; retry scheduled rule_id=%s "
+                    "attempts=%s next=%s error=%s",
+                    deletion.rule_id,
+                    deletion.attempts,
+                    deletion.next_attempt_at,
+                    exc,
+                )
+            session.commit()
+            return False
+
+        session.delete(deletion)
+        session.commit()
+        logger.info(
+            "rule deletion synced rule_id=%s attempts=%s",
+            deletion.rule_id,
+            deletion.attempts,
+        )
+        return True
+
     def retry_pending(self, session: Session) -> int:
         due = or_(
             Rule.next_sync_attempt_at.is_(None),
@@ -161,6 +239,32 @@ class RuleSyncService:
                 attempted += 1
             except Exception:
                 logger.exception("rule retry crashed rule_id=%s", rule_id)
+                session.rollback()
+
+        deletion_due = or_(
+            RuleDeletion.next_attempt_at.is_(None),
+            RuleDeletion.next_attempt_at <= self._now(),
+        )
+        deletion_ids = session.scalars(
+            select(RuleDeletion.id)
+            .where(
+                RuleDeletion.attempts < self._max_attempts,
+                deletion_due,
+            )
+            .order_by(RuleDeletion.created_at)
+            .limit(100)
+        ).all()
+        for deletion_id in deletion_ids:
+            if not self.claim_deletion(deletion_id, session):
+                continue
+            try:
+                self.sync_deletion(deletion_id, session)
+                attempted += 1
+            except Exception:
+                logger.exception(
+                    "rule deletion retry crashed deletion_id=%s",
+                    deletion_id,
+                )
                 session.rollback()
         return attempted
 

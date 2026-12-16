@@ -1,4 +1,4 @@
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _PLACEHOLDER_SECRETS = frozenset(
@@ -87,6 +87,14 @@ class ConsumerSettings(BaseSettings):
     control_api_grpc_ca_cert_path: str = ""
     control_api_grpc_cert_chain_path: str = ""
     control_api_grpc_private_key_path: str = ""
+    # Receptor gRPC do agente do tenant (#418/#98): o control_api envia
+    # SyncRule/DeleteRule para cá. Sem TENANT_AGENT_SERVICE_TOKEN o servidor
+    # não sobe (falha fechada, sem porta exposta sem autenticação).
+    tenant_agent_service_token: str = Field(default="", repr=False)
+    # Loopback por padrão: o receptor gRPC é plaintext. Expor em rede
+    # (ex.: TENANT_AGENT_GRPC_HOST=0.0.0.0 no Compose) é opt-in explícito.
+    tenant_agent_grpc_host: str = "127.0.0.1"
+    tenant_agent_grpc_port: int = 50053
     http_host: str = "0.0.0.0"
     http_port: int = 8000
 
@@ -179,6 +187,32 @@ class ConsumerSettings(BaseSettings):
                 + ", ".join(missing)
             )
         return self
+
+    @field_validator("tenant_agent_service_token")
+    @classmethod
+    def _validate_tenant_agent_service_token(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if not cleaned:
+            return ""
+        if cleaned.lower() in _PLACEHOLDER_SECRETS:
+            raise ValueError(
+                "TENANT_AGENT_SERVICE_TOKEN uses a forbidden placeholder "
+                "value; set a unique secret in the environment."
+            )
+        if len(cleaned) < 32:
+            raise ValueError(
+                "TENANT_AGENT_SERVICE_TOKEN must have at least 32 characters."
+            )
+        return cleaned
+
+    @field_validator("tenant_agent_grpc_port")
+    @classmethod
+    def _validate_tenant_agent_grpc_port(cls, value: int) -> int:
+        if not 0 <= value <= 65535:
+            raise ValueError(
+                "TENANT_AGENT_GRPC_PORT must be between 0 and 65535."
+            )
+        return value
 
     @property
     def rabbit_exchange(self) -> str:

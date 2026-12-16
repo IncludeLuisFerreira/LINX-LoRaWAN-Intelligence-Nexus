@@ -20,9 +20,14 @@ class FakeTenantServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
     def __init__(self, ack):
         self.ack = ack
         self.requests = []
+        self.deletions = []
 
     def SyncRule(self, request, context):
         self.requests.append(request)
+        return self.ack
+
+    def DeleteRule(self, request, context):
+        self.deletions.append(request)
         return self.ack
 
 
@@ -77,6 +82,38 @@ def test_sync_rule_treats_ack_false_as_failure():
             client.sync(FakeRule(), db=None)
     finally:
         server.stop(0)
+
+
+def test_delete_rule_sends_rule_id(fake_tenant_server):
+    servicer, target = fake_tenant_server
+    client = RuleSyncClient(target_override=target, timeout=2.0)
+    client.delete(FakeRule.id, FakeRule.application_id, db=None)
+    assert len(servicer.deletions) == 1
+    assert servicer.deletions[0].id == str(FakeRule.id)
+
+
+def test_delete_rule_treats_ack_false_as_failure():
+    servicer = FakeTenantServicer(
+        linx_agent_pb2.Ack(ok=False, error="regra não encontrada")
+    )
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    linx_agent_pb2_grpc.add_AgentBridgeServicer_to_server(servicer, server)
+    port = server.add_insecure_port("127.0.0.1:0")
+    server.start()
+    try:
+        client = RuleSyncClient(
+            target_override=f"127.0.0.1:{port}", timeout=2.0
+        )
+        with pytest.raises(RuleSyncError, match="regra não encontrada"):
+            client.delete(FakeRule.id, FakeRule.application_id, db=None)
+    finally:
+        server.stop(0)
+
+
+def test_delete_rule_transport_error_becomes_rule_sync_error():
+    client = RuleSyncClient(target_override="127.0.0.1:1", timeout=0.2)
+    with pytest.raises(RuleSyncError):
+        client.delete(FakeRule.id, FakeRule.application_id, db=None)
 
 
 def test_sync_rule_transport_error_becomes_rule_sync_error():

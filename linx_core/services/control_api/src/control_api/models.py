@@ -165,6 +165,61 @@ class Rule(Base):
     )
 
 
+class RuleDeletion(Base):
+    """Outbox de exclusões de regra a replicar ao agente do tenant (#418).
+
+    A regra é removida do control_api na hora, mas o agente remoto pode estar
+    offline. A exclusão remota fica registrada aqui para o worker de sync
+    tentar novamente, evitando que a regra "fantasma" sobreviva no tenant.
+
+    ``rule_id`` não é FK: quando esta linha é criada a regra já pode ter sido
+    apagada (e o histórico de alertas cai por cascade).
+    """
+
+    __tablename__ = "rule_deletion"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=False,
+        index=True,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenant.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("application.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    last_error: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+
 class Alert(Base):
     __tablename__ = "alert"
 

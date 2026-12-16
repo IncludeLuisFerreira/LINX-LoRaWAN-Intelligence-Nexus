@@ -15,6 +15,7 @@ service AgentBridge {
   rpc GetAppConfig(AppId) returns (AppConfig);
   rpc IngestTelemetry(TelemetryEvent) returns (Ack);
   rpc SyncRule(Rule) returns (Ack);
+  rpc DeleteRule(RuleId) returns (Ack);
   rpc ReportViolation(Violation) returns (Ack);
 }
 
@@ -48,6 +49,10 @@ message Rule {
   string operator = 3;
   double threshold = 4;
   string action_type = 5;
+}
+
+message RuleId {
+  string id = 1;
 }
 
 message Violation {

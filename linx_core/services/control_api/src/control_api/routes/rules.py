@@ -16,7 +16,7 @@ from control_api.auth import (
     require_access_token,
 )
 from control_api.dependencies import get_rule_sync_service
-from control_api.models import NotificationContact, Rule
+from control_api.models import NotificationContact, Rule, RuleDeletion
 from control_api.schemas import RuleCreate, RuleResponse, RuleUpdate
 from control_api.sync import RuleSyncService
 
@@ -243,9 +243,18 @@ def update_rule(
 def delete_rule(
     rule_id: UUID,
     db: Session = Depends(get_db),
+    sync_service: RuleSyncService = Depends(get_rule_sync_service),
     principal: dict[str, Any] | None = Depends(get_current_principal),
 ) -> None:
-    rule = db.get(Rule, rule_id)
+    """Remove a regra e replica a exclusão ao tenant (#418).
+
+    A remoção local é imediata (alertas em cascade). O ``DeleteRule`` no
+    agente remoto é best-effort: se falhar, a exclusão fica no outbox
+    ``rule_deletion`` e o worker de sync tenta novamente.
+    """
+    # Serializa com sync_rule (que segura a linha durante o SyncRule):
+    # exclusão só envia DeleteRule depois que qualquer SyncRule em voo acabou.
+    rule = db.get(Rule, rule_id, with_for_update=True)
     if rule is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -253,6 +262,14 @@ def delete_rule(
         )
     _ensure_rule_access(db, principal, rule)
 
+    tenant_id = rule.tenant_id
+    application_id = rule.application_id
+    deletion = RuleDeletion(
+        rule_id=rule_id,
+        tenant_id=tenant_id,
+        application_id=application_id,
+    )
+    db.add(deletion)
     db.delete(rule)
     try:
         db.commit()
@@ -262,4 +279,12 @@ def delete_rule(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to delete rule!",
         ) from None
+
+    try:
+        if sync_service.claim_deletion(deletion.id, db):
+            sync_service.sync_deletion(deletion.id, db)
+    except Exception:
+        logger.exception("rule deletion sync crashed rule_id=%s", rule_id)
+        db.rollback()
+
     logger.info("rule deleted rule_id=%s", rule_id)

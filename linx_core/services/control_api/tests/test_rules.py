@@ -13,7 +13,12 @@ from linx_shared.models.user import User
 from control_api.dependencies import get_rule_sync_service
 from control_api.grpc_client import RuleSyncError
 from control_api.main import app
-from control_api.models import Alert, NotificationContact, Rule
+from control_api.models import (
+    Alert,
+    NotificationContact,
+    Rule,
+    RuleDeletion,
+)
 from control_api.sync import RuleSyncService
 
 
@@ -489,6 +494,68 @@ def test_delete_rule_foreign_tenant_returns_403(
         response = client.delete(f"/api/v1/rules/{rule.id}", headers=headers)
 
     assert response.status_code == 403
+
+
+class FakeDeletionSyncClient:
+    def __init__(self, error: str | None = None):
+        self.error = error
+        self.calls: list[tuple[object, object]] = []
+
+    def sync(self, rule, db):
+        raise AssertionError("sync must not run on delete")
+
+    def delete(self, rule_id, application_id, db):
+        self.calls.append((rule_id, application_id))
+        if self.error:
+            raise RuleSyncError(self.error)
+
+
+def test_delete_rule_syncs_remote_and_clears_outbox(
+    db_session, jwt_private_key, tenant_application
+):
+    tenant, application = tenant_application
+    rule = _persist_rule(db_session, tenant, application)
+    headers = _member_headers(db_session, tenant, jwt_private_key)
+    fake = FakeDeletionSyncClient()
+    _override_sync(RuleSyncService(client=fake))
+    try:
+        with TestClient(app) as client:
+            response = client.delete(
+                f"/api/v1/rules/{rule.id}", headers=headers
+            )
+    finally:
+        app.dependency_overrides.pop(get_rule_sync_service, None)
+
+    assert response.status_code == 204
+    assert db_session.get(Rule, rule.id) is None
+    assert fake.calls == [(rule.id, application.id)]
+    assert db_session.query(RuleDeletion).all() == []
+
+
+def test_delete_rule_keeps_outbox_when_remote_fails(
+    db_session, jwt_private_key, tenant_application
+):
+    tenant, application = tenant_application
+    rule = _persist_rule(db_session, tenant, application)
+    headers = _member_headers(db_session, tenant, jwt_private_key)
+    _override_sync(
+        RuleSyncService(client=FakeDeletionSyncClient("agente offline"))
+    )
+    try:
+        with TestClient(app) as client:
+            response = client.delete(
+                f"/api/v1/rules/{rule.id}", headers=headers
+            )
+    finally:
+        app.dependency_overrides.pop(get_rule_sync_service, None)
+
+    assert response.status_code == 204
+    assert db_session.get(Rule, rule.id) is None
+    deletion = db_session.query(RuleDeletion).one()
+    assert deletion.rule_id == rule.id
+    assert deletion.application_id == application.id
+    assert deletion.attempts == 1
+    assert deletion.last_error == "agente offline"
 
 
 def _admin_headers(jwt_private_key):
