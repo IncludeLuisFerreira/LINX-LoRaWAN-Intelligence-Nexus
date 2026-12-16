@@ -6,7 +6,6 @@ rede LoRaWAN (ChirpStack/Mosquitto) e o plano de controle (`linx_core/`):
 | Serviço | Transporte | Papel | Documentação |
 | ------- | ---------- | ----- | ------------ |
 | `routing` | MQTT TLS → AMQP | Ingestão de uplinks: valida e publica envelopes no RabbitMQ. | [`services/routing/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/routing/README.md) |
-| `client_agent` | HTTP `:8001` | API por tenant: health local e identidade via JWT. | [`services/client_agent/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/client_agent/README.md) |
 
 ## Arquitetura de mensageria
 
@@ -38,30 +37,17 @@ persistente), valida tópico/JSON/envelope e publica com routing key
   `RABBIT_AUDIT_QUEUE`, `MAX_PAYLOAD_BYTES`.
 - Detalhes completos: [`services/routing/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/routing/README.md).
 
-## `client_agent`
-
-API HTTP mínima por tenant. O `/health` é local (#336) e exige
-`X-Service-Token` (#84); `/api/v1/agent/me` valida JWT RS256 (`type=access`)
-emitido pelo `identity_api`. Não usa mais `agent_bridge`, não faz cache de
-configuração e não roteia requisições de usuários.
-
-- Endpoints: `GET /health` e `GET /api/v1/agent/me`.
-- Configuração: `JWT_PUBLIC_KEY` e `SERVICE_TOKEN`.
-- Detalhes completos:
-  [`services/client_agent/README.md`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/develop/middleware/services/client_agent/README.md).
-
-## Rodar e testar (todos)
+## Rodar e testar
 
 ```bash
 cd middleware
 poetry install
-poetry run task test    # pytest em client_agent e routing
-poetry run task lint    # lint em client_agent e routing
+poetry run task test    # pytest em routing
+poetry run task lint    # lint em routing
 ```
 
-Cada serviço também tem `pyproject.toml` próprio e roda isolado:
+O serviço também tem `pyproject.toml` próprio e roda isolado:
 
 ```bash
 poetry -C services/routing run task test
-poetry -C services/client_agent run task test
 ```

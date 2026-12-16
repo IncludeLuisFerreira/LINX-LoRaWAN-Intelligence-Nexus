@@ -69,7 +69,7 @@ openssl x509 -req -in "$SERVER_DIR/server.csr" \
   -out "$SERVER_DIR/server.crt" -days "$DAYS" -sha256 \
   -extfile "$SERVER_DIR/server.ext" >/dev/null 2>&1
 
-# --- Certificado do cliente (client_agent) --------------------------------
+# --- Certificado do cliente (tenant) ----------------------------------------
 cat > "$CLIENT_DIR/client.ext" <<EOF
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature

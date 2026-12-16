@@ -180,7 +180,7 @@ Organizações B2B que demandam monitoramento IoT em diferentes projetos/aplica�
 
 A arquitetura move toda a inteligência para a AWS (Cloud), reduzindo o hardware nas instalações do cliente a componentes passivos de rede de sensores.
 
-O plano de controle é composto pelo `identity_api` (autenticação JWT e RBAC) e pelo `control_api` (regras, alertas, device profiles, devices, applications, jobs e o RPC gRPC `ReportViolation`; `GetAppConfig`/`agent_bridge` deprecados na #336). A ingestão MQTT → RabbitMQ é responsabilidade do `routing`, no `middleware`. O `client_agent` é o agente por tenant responsável pelo `/health` local; ele não valida JWT nem roteia requisições de usuários. A persistência e a leitura de telemetria ficam com o `telemetry_consumer` de cada aplicação.
+O plano de controle é composto pelo `identity_api` (autenticação JWT e RBAC) e pelo `control_api` (regras, alertas, device profiles, devices, applications, jobs e o RPC gRPC `ReportViolation`; `GetAppConfig`/`agent_bridge` deprecados na #336). A ingestão MQTT → RabbitMQ é responsabilidade do `routing`, no `middleware`. A persistência e a leitura de telemetria ficam com o `telemetry_consumer` de cada aplicação.
 
 !Arquitetura LINX - LoRaWAN Intelligence Nexus.jpg
 
@@ -257,7 +257,7 @@ O MVP (Minimum Viable Product) acadêmico/inicial será considerado concluído q
 ## 13. Roadmap de Produto
 
 - **Fase 1 — Core Cloud:** Deploy na AWS do Linx Core, ChirpStack, MQTT e PostgreSQL Central.
-- **Fase 2 — Orquestração de Aplicações:** Desenvolvimento da rotina automatizada de criação do *Docker Cliente* (motor de regras + TimescaleDB) para cada nova Aplicação. O `client_agent` é o agente por tenant (health check e cliente gRPC); a ingestão de telemetria MQTT → RabbitMQ é responsabilidade do `routing`.
+- **Fase 2 — Orquestração de Aplicações:** Desenvolvimento da rotina automatizada de criação do *Docker Cliente* (motor de regras + TimescaleDB) para cada nova Aplicação. A ingestão de telemetria MQTT → RabbitMQ é responsabilidade do `routing`.
 - **Fase 3 — Plug and Play e Dados:** Leitura de QR Code, fluxo ponta-a-ponta de telemetria e integração WebSocket.
 - **Fase 4 — Lógica e Downlink:** Motor de confirmação de regras e roteamento de comandos via gRPC.
 - **Fase 5 — Observabilidade e Alertas:** Serviço de notificações (Telegram/Email), monitoramento de saúde dos contêineres e detecção de quedas de Gateways.

@@ -34,7 +34,6 @@ Quatro protocolos sustentam a comunicação:
 | `control_api`    | FastAPI (REST)        | `8000` (interna) | Plano de controle: rules, tenants/members, device profiles, devices, applications/status, jobs e replicação gRPC `SyncRule`. |
 | `control_api` (gRPC) | gRPC (`grpcio`)     | `50051` (interna) | **Servidor** do contrato `AgentBridge` — responde `ReportViolation` (#336). `GetAppConfig` deprecado em 2026-12-04. |
 | `docker_provisioner` | gRPC (`grpcio`)    | `50052` (interna) | **Servidor** do contrato `DockerProvisioner` — cria/reaproveita containers por aplicação. Único com acesso ao socket Docker. |
-| `client_agent`    | FastAPI               | `8001`          | Agente por tenant: `GET /health` local (#336). Sem cliente gRPC.                   |
 | `routing`         | Python (paho-mqtt + pika) | —        | Ingestão: consome uplinks MQTT, valida e publica envelopes no RabbitMQ.            |
 | `rabbitmq`        | RabbitMQ 3 (AMQP)     | `5672`/`15672`  | Exchange `topic` durável por tenant `linx.telemetry.{app_id}`; usuário e permissões isoladas por aplicação. |
 | `telemetry_consumer` | FastAPI            | `8000` (interna, não publicada) | Ambiente isolado por aplicação: consome a fila `linx.telemetry.{app_id}` com credencial do tenant, persiste no TimescaleDB e serve `GET /telemetry`/WebSocket. Acessível apenas pela rede do Compose. |
@@ -65,7 +64,6 @@ flowchart LR
     MQTT[["Broker MQTT<br/>:8883 (TLS)"]]
     RT["routing<br/>(ingest)"]
     RMQ{{"RabbitMQ<br/>exchange linx.telemetry.{app_id}"}}
-    CA["client_agent<br/>:8001"]
     TC["telemetry_consumer<br/>:8000"]
     TS[("timescaledb")]
 
@@ -115,9 +113,9 @@ Resumo de **quem fala com quem**, por qual protocolo e em que momento:
 ## 3. Contrato gRPC — `AgentBridge`
 
 O contrato é versionado na raiz do repositório em [`proto/linx_agent.proto`](https://github.com/IncludeLuisFerreira/LINX-LoRaWAN-Intelligence-Nexus/blob/main/proto/linx_agent.proto)
-e é **compartilhado** entre o Linx Core e o Client Agent. Os stubs Python são
-gerados por `scripts/gen_proto.sh` no pacote compartilhado `linx_shared.grpc`;
-o Client Agent consome esse pacote via path dependency (#215).
+e é **compartilhado** entre o Linx Core e o agente do tenant. Os stubs Python
+são gerados por `scripts/gen_proto.sh` no pacote compartilhado `linx_shared.grpc`;
+`control_api` e `telemetry_consumer` consomem esse pacote via path dependency (#215).
 
 - **Pacote:** `linx`
 - **Proto:** `proto3`
@@ -165,9 +163,8 @@ o Client Agent consome esse pacote via path dependency (#215).
 
 O contrato `AgentBridge` é único (`proto/linx_agent.proto`), mas cada lado hospeda
 o RPC que lhe cabe. **`GetAppConfig`/`agent_bridge` estão deprecados desde
-2026-12-04 (#336)**: o `client_agent` não é mais cliente gRPC (o `/health` é
-local) e nenhum RPC do plano de controle devolve credencial de banco
-(`db_password`).
+2026-12-04 (#336)**: o `telemetry_consumer` é o cliente gRPC do tenant e
+nenhum RPC do plano de controle devolve credencial de banco (`db_password`).
 
 O `control_api` hospeda `ReportViolation`; o cliente (tenant) é a issue #95 e a
 injeção de rede/token é a #98.
@@ -410,9 +407,7 @@ audiência por tipo: access `aud=linx-platform`, refresh
 `aud=linx-identity-api` e ticket WS `aud=linx-telemetry`. O `identity_api` e o
 `telemetry_consumer` exigem `exp`, `sub`, `type`, `iss` e `aud` (e `app_id` no
 ticket) na validação; tokens antigos sem essas claims são rejeitados e exigem
-novo login. O `client_agent` continua validando JWT RS256 com `JWT_PUBLIC_KEY`; a validação
-`aud` exigida pelo `identity_api` não se aplica ao `/api/v1/agent/me` dele
-(endpoints independentes de credencial: `X-Service-Token` em `/health`).
+novo login.
 
 O `id` e o `app_id` são `UUID` v4 gerados pelo banco. O `app_id` criado aqui é o mesmo
 `APP_ID` usado pelo `telemetry_consumer` (fila/binding) e pelo provisionamento dos containers.
@@ -461,7 +456,7 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `TELEMETRY_SERVICE_TOKEN` | `telemetry_consumer` | `openssl rand -hex 32` | Token do REST interno de telemetria; valor distinto do `SERVICE_TOKEN` do plano de controle. |
 | `APP_SERVICE_TOKEN_PEPPER` | `docker_provisioner`, `control_api` | `openssl rand -hex 32` | Pepper HMAC que deriva `APP_SERVICE_TOKEN` (base64url) por aplicação; o provisioner injeta o token derivado no container e valida `/info`. Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
 | `PROVISIONER_SERVICE_TOKEN` | `control_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `APP_SERVICE_TOKEN_PEPPER`, nunca injetado no tenant. |
-| `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `client_agent` e no `telemetry_consumer`. |
+| `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `telemetry_consumer`. |
 | `APP_KEY_ENCRYPTION_KEY` | `identity_api`, `control_api` | `openssl rand -base64 32` | Chave mestra AES-256-GCM para `devices.app_key`; use o mesmo valor nos dois serviços. Fica nos envs privados/`linx-app-key-secret`. |
 | `DOCKER_GID`             | `docker_provisioner`       | `990`                                      | GID do grupo dono de `/var/run/docker.sock`.                     |
 | `PROVISION_IMAGE`        | `docker_provisioner`       | `linx-tenant-app:latest`                   | Imagem provisionada por aplicação.                               |

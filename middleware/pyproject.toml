@@ -1,7 +1,7 @@
 [project]
 name = "linx-middleware"
 version = "0.1.0"
-description = "Task runner do middleware (client_agent + routing)."
+description = "Task runner do middleware (routing)."
 requires-python = ">=3.12,<4.0"
 
 [tool.poetry]
@@ -13,5 +13,5 @@ dev = [
 ]
 
 [tool.taskipy.tasks]
-lint = "poetry -C services/client_agent run task lint && poetry -C services/routing run task lint"
-test = "poetry -C services/client_agent run pytest && poetry -C services/routing run pytest"
+lint = "poetry -C services/routing run task lint"
+test = "poetry -C services/routing run pytest"

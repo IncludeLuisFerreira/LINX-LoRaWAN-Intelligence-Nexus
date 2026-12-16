@@ -10,8 +10,7 @@ Componentes executados no lado do cliente, um ambiente por aplicação:
 | `db/schema.sql` | Schema TimescaleDB (hypertable `telemetry`). | — |
 | `docker-compose.yml` | Stack local: TimescaleDB + telemetry_consumer + frontend + borda TLS. | — |
 
-A topologia completa (Postgres/MySQL, RabbitMQ, Mosquitto, `routing`,
-`client_agent`) sobe pelos composes de `infra/` e `linx_core/`.
+A topologia completa (Postgres/MySQL, RabbitMQ, Mosquitto, `routing`) sobe pelo compose de `linx_core/`.
 
 ## Fluxo de telemetria
 
