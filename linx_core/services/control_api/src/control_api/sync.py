@@ -85,7 +85,11 @@ class RuleSyncService:
         return timedelta(seconds=seconds)
 
     def sync_rule(self, rule_id: UUID, session: Session) -> Rule:
-        rule = session.get(Rule, rule_id)
+        # Lock da linha até o RPC/commit: impede que um DELETE concorrente
+        # envie DeleteRule antes deste SyncRule chegar ao agente.
+        rule = session.scalar(
+            select(Rule).where(Rule.id == rule_id).with_for_update()
+        )
         if rule is None:
             raise LookupError(f"rule {rule_id} not found")
         # A tentativa imediata do POST e o loop de retry podem disputar a

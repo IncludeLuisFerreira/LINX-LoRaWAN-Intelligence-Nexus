@@ -9,7 +9,7 @@ from telemetry_consumer.app import create_app
 from telemetry_consumer.config import ConsumerSettings
 from telemetry_consumer.grpc_server import TenantAgentServicer
 
-TOKEN = "token-123"
+TOKEN = "tenant-agent-test-token-0123456789"
 
 
 class RecordingConnection:

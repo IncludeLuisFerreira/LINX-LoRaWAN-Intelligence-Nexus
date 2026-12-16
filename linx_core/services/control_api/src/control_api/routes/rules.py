@@ -252,7 +252,9 @@ def delete_rule(
     agente remoto é best-effort: se falhar, a exclusão fica no outbox
     ``rule_deletion`` e o worker de sync tenta novamente.
     """
-    rule = db.get(Rule, rule_id)
+    # Serializa com sync_rule (que segura a linha durante o SyncRule):
+    # exclusão só envia DeleteRule depois que qualquer SyncRule em voo acabou.
+    rule = db.get(Rule, rule_id, with_for_update=True)
     if rule is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

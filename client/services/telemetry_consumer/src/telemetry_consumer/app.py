@@ -214,23 +214,26 @@ def create_app(
         # sem ele o control_api não conseguiria autenticar e a porta ficaria
         # exposta sem proteção.
         grpc_server: Any = None
-        if app_settings.tenant_agent_service_token.strip():
-            grpc_server, bound_port = create_tenant_agent_server(
-                app_settings, ensure_pool, repository
-            )
-            await grpc_server.start()
-            app.state.tenant_agent_grpc_port = bound_port
-            logger.info(
-                "Receptor gRPC do tenant habilitado na porta %s.",
-                bound_port,
-            )
-        app.state.tenant_agent_grpc_server = grpc_server
+        grpc_started = False
+        app.state.tenant_agent_grpc_server = None
 
         try:
+            if app_settings.tenant_agent_service_token.strip():
+                grpc_server, bound_port = create_tenant_agent_server(
+                    app_settings, ensure_pool, repository
+                )
+                await grpc_server.start()
+                grpc_started = True
+                app.state.tenant_agent_grpc_port = bound_port
+                app.state.tenant_agent_grpc_server = grpc_server
+                logger.info(
+                    "Receptor gRPC do tenant habilitado na porta %s.",
+                    bound_port,
+                )
             yield
         finally:
             await asyncio.to_thread(consumer.stop)
-            if grpc_server is not None:
+            if grpc_started:
                 await grpc_server.stop(grace=5)
             if reporter is not None:
                 close = getattr(reporter, "close", None)

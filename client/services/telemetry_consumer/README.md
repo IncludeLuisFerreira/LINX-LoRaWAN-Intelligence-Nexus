@@ -203,8 +203,8 @@ telemetria (RabbitMQ) → insert_event → RulesEngine.evaluate_all
 | `CONTROL_API_GRPC_CA_CERT_PATH` | vazio | CA do servidor para mTLS (os três caminhos juntos). |
 | `CONTROL_API_GRPC_CERT_CHAIN_PATH` | vazio | Certificado de cliente para mTLS. |
 | `CONTROL_API_GRPC_PRIVATE_KEY_PATH` | vazio | Chave privada do cliente para mTLS. |
-| `TENANT_AGENT_SERVICE_TOKEN` | vazio | Token do receptor gRPC; vazio desabilita o servidor (#98/#418). |
-| `TENANT_AGENT_GRPC_HOST` | `0.0.0.0` | Bind do receptor gRPC. |
+| `TENANT_AGENT_SERVICE_TOKEN` | vazio | Token do receptor gRPC (`>= 32` chars, sem placeholder); vazio desabilita o servidor (#98/#418). |
+| `TENANT_AGENT_GRPC_HOST` | `127.0.0.1` | Bind do receptor gRPC. Use `0.0.0.0` explicitamente em rede interna controlada (Compose). |
 | `TENANT_AGENT_GRPC_PORT` | `50053` | Porta do receptor gRPC (`0` escolhe uma porta efêmera). |
 | `TELEMETRY_SERVICE_TOKEN` | **obrigatório** | Token do REST `/telemetry`; rejeita placeholders. |
 | `JWT_PUBLIC_KEY` | vazio | Chave pública RS256 dos tickets WS. Vazio → WS sempre `4401`. |
