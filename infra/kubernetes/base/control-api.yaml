@@ -54,6 +54,8 @@ spec:
               value: "false"
             - name: RULE_SYNC_WORKER_ENABLED
               value: "false"
+            - name: DOWNLINK_WORKER_ENABLED
+              value: "true"
             - name: ENVIRONMENT
               value: production
           volumeMounts:

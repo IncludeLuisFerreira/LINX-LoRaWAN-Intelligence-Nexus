@@ -261,7 +261,9 @@ def test_enqueue_downlink_f_port_out_of_range_returns_422(
     assert downlink_context.enqueued == []
 
 
-def test_enqueue_downlink_chirpstack_failure_returns_502(downlink_context):
+def test_enqueue_downlink_chirpstack_failure_returns_202_and_queues(
+    downlink_context,
+):
     _device(downlink_context)
     downlink_context.chirpstack.enqueue_error = ExternalServiceError(
         service="chirpstack",
@@ -271,10 +273,8 @@ def test_enqueue_downlink_chirpstack_failure_returns_502(downlink_context):
 
     response = client.post("/api/v1/downlinks", json=_payload())
 
-    assert response.status_code == 502
-    assert response.json() == {
-        "detail": "Failed to enqueue downlink in ChirpStack: boom"
-    }
+    assert response.status_code == 202
+    assert response.json() == {"status": "queued"}
 
 
 def test_enqueue_downlink_without_credentials_returns_401(downlink_context):

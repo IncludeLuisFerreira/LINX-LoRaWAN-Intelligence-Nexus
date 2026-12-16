@@ -94,6 +94,37 @@ def test_lifespan_starts_and_stops_container_monitor(monkeypatch):
     assert stopped == [True]
 
 
+def test_lifespan_starts_and_stops_downlink_worker(monkeypatch):
+    from control_api import main as main_module
+
+    started = []
+    stopped = []
+    fake_chirpstack = object()
+
+    class FakeWorker:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+        async def run_forever(self, stop_event):
+            started.append(self.kwargs)
+            await stop_event.wait()
+            stopped.append(True)
+
+    monkeypatch.setattr(main_module, "DownlinkRetryWorker", FakeWorker)
+    monkeypatch.setattr(
+        main_module,
+        "get_chirpstack_client",
+        lambda: fake_chirpstack,
+    )
+    monkeypatch.setattr(main_module.settings, "downlink_worker_enabled", True)
+
+    with TestClient(main_module.app):
+        assert len(started) == 1
+        assert started[0]["chirpstack_client"] is fake_chirpstack
+
+    assert stopped == [True]
+
+
 def test_lifespan_skips_monitor_without_mqtt_host(monkeypatch, caplog):
     from control_api import main as main_module
 

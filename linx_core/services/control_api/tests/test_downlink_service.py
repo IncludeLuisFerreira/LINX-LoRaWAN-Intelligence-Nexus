@@ -1,6 +1,7 @@
 """Testes do DownlinkService (#375/#376)."""
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi import HTTPException
@@ -9,7 +10,9 @@ from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.network_connection import NetworkConnection
 from linx_shared.models.tenant import Tenant
+from sqlalchemy import select
 
+from control_api.models import DownlinkQueue
 from control_api.services import downlink_service as downlink_service_module
 from control_api.services.downlink_service import DownlinkService
 from tests.fakes import FakeChirpStackClient
@@ -153,23 +156,54 @@ def test_downlink_uses_default_adapter(db_session, application, monkeypatch):
     assert adapter.calls == [(DEV_EUI, DATA, 10, True)]
 
 
-def test_chirpstack_failure_502(db_session, application, chirpstack):
+def test_chirpstack_failure_enqueues_pending_with_original_payload(
+    db_session, application, chirpstack
+):
+    db_session.add(_device(application.id))
+    db_session.commit()
+    chirpstack.enqueue_error = ExternalServiceError(
+        "chirpstack", "enqueue", "boom"
+    )
+    fixed = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+    service = DownlinkService(
+        max_attempts=3,
+        backoff_seconds=2.0,
+        backoff_max_seconds=30.0,
+        now=lambda: fixed,
+    )
+
+    response = service.enqueue(
+        db_session, chirpstack, application.id, DEV_EUI, DATA, 10, True
+    )
+
+    assert response.status == "queued"
+    row = db_session.scalar(select(DownlinkQueue))
+    assert row is not None
+    assert row.status == "pending"
+    assert row.attempts == 1
+    assert row.payload == DATA
+    assert row.f_port == 10
+    assert row.confirmed is True
+    assert row.dev_eui == DEV_EUI
+    assert row.application_id == application.id
+    assert row.tenant_id == application.tenant_id
+    assert row.last_error == "boom"
+    assert row.scheduled_at == fixed + timedelta(seconds=2)
+
+
+def test_chirpstack_failure_at_max_attempts_marks_failed(
+    db_session, application, chirpstack
+):
     db_session.add(_device(application.id))
     db_session.commit()
     chirpstack.enqueue_error = ExternalServiceError(
         "chirpstack", "enqueue", "boom"
     )
 
-    with pytest.raises(HTTPException) as exc:
-        DownlinkService().enqueue(
-            db_session,
-            chirpstack,
-            application.id,
-            DEV_EUI,
-            DATA,
-            f_port=1,
-            confirmed=False,
-        )
+    DownlinkService(max_attempts=1).enqueue(
+        db_session, chirpstack, application.id, DEV_EUI, DATA, 1, False
+    )
 
-    assert exc.value.status_code == 502
-    assert "boom" in exc.value.detail
+    row = db_session.scalar(select(DownlinkQueue))
+    assert row.status == "failed"
+    assert row.sent_at is None
