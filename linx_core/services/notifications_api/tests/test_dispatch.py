@@ -165,7 +165,7 @@ def test_dispatch_delivers_to_every_telegram_chat():
         email_sender=lambda **kwargs: None,
     )
 
-    assert calls == ["1", "2", "-1003"]
+    assert sorted(calls) == sorted(["1", "2", "-1003"])
     assert result.delivered is True
     assert result.results[0].ok is True
 
@@ -210,9 +210,52 @@ def test_dispatch_continues_after_one_telegram_chat_fails():
         email_sender=lambda **kwargs: None,
     )
 
-    assert calls == ["1", "bad", "2"]
+    assert sorted(calls) == sorted(["1", "bad", "2"])
     assert result.delivered is True
     assert result.results[0].ok is True
+
+
+def test_dispatch_sends_telegram_chats_in_parallel():
+    barrier = threading.Barrier(2, timeout=2)
+
+    def telegram_ok(**kwargs):
+        barrier.wait()
+
+    settings = _settings(notification_default_channels=["telegram"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["1", "2"],
+        telegram_sender=telegram_ok,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert result.delivered is True
+    assert result.results[0].ok is True
+
+
+def test_unexpected_telegram_error_is_isolated(caplog):
+    caplog.set_level(logging.ERROR)
+
+    def telegram_sender(**kwargs):
+        if kwargs["chat_id"] == "boom":
+            raise RuntimeError("kaboom")
+
+    settings = _settings(notification_default_channels=["telegram"])
+    result = notify_application(
+        "app-1",
+        "alerta",
+        settings=settings,
+        telegram_chat_ids=["boom", "ok"],
+        telegram_sender=telegram_sender,
+        email_sender=lambda **kwargs: None,
+    )
+
+    assert result.delivered is True
+    assert result.results[0].ok is True
+    assert "telegram recipient crashed chat_id=boom" in caplog.text
+    assert "RuntimeError" in caplog.text
 
 
 def test_partial_telegram_failure_is_logged(caplog):

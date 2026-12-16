@@ -162,3 +162,26 @@ def test_send_email_logs_smtp_failure_reason(caplog):
     assert "SMTPAuthenticationError" in caplog.text
     assert "bad credentials" in caplog.text
     assert "secret" not in caplog.text
+
+
+def test_send_email_logs_partial_recipient_refusal(caplog):
+    caplog.set_level(logging.WARNING)
+
+    class PartialSMTP(FakeSMTP):
+        def send_message(self, message):
+            self.sent = message
+            return {"bad@test": (550, b"User unknown")}
+
+    send_email(
+        ["ok@test", "bad@test"],
+        "s",
+        "b",
+        settings=_settings(),
+        smtp_factory=PartialSMTP,
+    )
+
+    assert "email partial delivery recipients=2 refused=1" in caplog.text
+    assert "bad@test" in caplog.text
+    assert "550" in caplog.text
+    assert "User unknown" in caplog.text
+    assert "secret" not in caplog.text

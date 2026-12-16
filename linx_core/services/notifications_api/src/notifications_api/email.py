@@ -70,7 +70,7 @@ def send_email(
                 smtp.starttls()
             if app_settings.smtp_user:
                 smtp.login(app_settings.smtp_user, app_settings.smtp_password)
-            smtp.send_message(message)
+            refused = smtp.send_message(message)
     except (smtplib.SMTPException, OSError) as exc:
         error_name = type(exc).__name__
         detail = " ".join(str(exc).split())[:300]
@@ -83,5 +83,17 @@ def send_email(
         raise NotificationDeliveryError(
             "email", f"request failed ({error_name})"
         ) from None
+
+    if refused:
+        details = [
+            f"{address}: {' '.join(str(response).split())[:200]}"
+            for address, response in refused.items()
+        ]
+        logger.warning(
+            "email partial delivery recipients=%s refused=%s detail=%s",
+            len(recipients),
+            len(refused),
+            "; ".join(details)[:500],
+        )
 
     logger.info("email message sent recipients=%s", len(recipients))

@@ -119,7 +119,7 @@ docker compose -p linx-dev-core --env-file linx_core/.env \
 # Dispare uma violação por uma regra com action_type email/telegram e contatos.
 # Confira a resposta e os logs:
 docker logs --tail 50 <container-notifications_api> \
-  | grep -E "notification channel finished|delivery failed"
+  | grep -Ei "notification channel finished|failed|rejected|not ok|partial"
 docker logs --tail 50 <container-control_api> \
   | grep -i "notifications response"
 ```

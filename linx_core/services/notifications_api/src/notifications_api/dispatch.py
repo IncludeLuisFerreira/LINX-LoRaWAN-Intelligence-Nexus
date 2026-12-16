@@ -112,9 +112,7 @@ def _run_telegram(
             "telegram_chat_id is not configured",
         )
 
-    failures: list[str] = []
-    delivered = 0
-    for chat_id in chat_ids:
+    def deliver_one(chat_id: str) -> tuple[bool, str | None]:
         try:
             telegram_sender(
                 chat_id=chat_id,
@@ -122,21 +120,28 @@ def _run_telegram(
                 settings=settings,
             )
         except NotificationError as exc:
-            failures.append(f"{chat_id}: {exc.message}")
             logger.warning(
                 "telegram recipient failed chat_id=%s error=%s",
                 chat_id,
                 exc.message,
             )
+            return False, f"{chat_id}: {exc.message}"
         except Exception as exc:  # noqa: BLE001 - isola destinatário
-            failures.append(f"{chat_id}: unexpected delivery error")
             logger.exception(
                 "telegram recipient crashed chat_id=%s error=%s",
                 chat_id,
                 type(exc).__name__,
             )
-        else:
-            delivered += 1
+            return False, f"{chat_id}: unexpected delivery error"
+        return True, None
+
+    with ThreadPoolExecutor(max_workers=min(8, len(chat_ids))) as executor:
+        outcomes = list(executor.map(deliver_one, chat_ids))
+
+    failures = [
+        error for ok, error in outcomes if not ok and error is not None
+    ]
+    delivered = sum(1 for ok, _ in outcomes if ok)
 
     if delivered:
         if failures:
