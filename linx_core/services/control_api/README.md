@@ -149,6 +149,28 @@ Se `TENANT_AGENT_SERVICE_TOKEN` estiver configurado, o cliente recusa enviar
 o token por canal inseguro, a menos que
 `TENANT_AGENT_GRPC_ALLOW_INSECURE=true`.
 
+## Monitor de saúde dos tenants (#111)
+
+Um worker assíncrono no lifespan do `control_api` consulta
+`application_instances` (`status=running` e `port` preenchido), resolve o host
+por `instance.host` ou `TENANT_HEALTH_MONITOR_HOST`, e faz
+`GET http://{host}:{port}/health` com timeout configurável. Se a instância
+ficar 60s contínuos sem HTTP `200`, publica `{"app_id": "<uuid>"}` em
+`linx/events/container_down` com QoS 1 e `retain=false`, usando as credenciais
+TLS de `MOSQUITTO_ADMIN_*`. O evento é publicado uma vez por queda e o estado
+é resetado quando o tenant volta a responder `200`; sem `MOSQUITTO_ADMIN_HOST`
+o monitor não inicia.
+
+O monitor é opt-in (`TENANT_HEALTH_MONITOR_ENABLED=false` por padrão).
+As variáveis `TENANT_HEALTH_MONITOR_*` ficam no `.env` compartilhado
+(`linx_core/.env.example`), não em `control_api.env`: o bloco `environment`
+do Compose as interpola a partir do `.env`/shell, então valores apenas no
+`control_api.env` seriam ignorados. No Compose,
+`TENANT_HEALTH_MONITOR_HOST` defaults para `host.docker.internal` com
+`extra_hosts: host.docker.internal:host-gateway`; no modo host o default do
+código é `127.0.0.1`. Em Kubernetes/DinD o acesso às portas publicadas pode
+exigir configuração de rede própria; por isso o default é desligado.
+
 ## Fluxo de provisionamento
 
 ```
@@ -194,7 +216,8 @@ remover a linha do Postgres.
 | `RABBITMQ_*` | Credenciais por tenant e provisionamento. |
 | `PROVISIONER_GRPC_HOST`, `PROVISIONER_GRPC_TIMEOUT_SECONDS`, `PROVISIONER_SERVICE_TOKEN` | Deprovisionamento Docker. |
 | `NOTIFICATIONS_API_URL`, `NOTIFICATIONS_SERVICE_TOKEN`, `NOTIFICATIONS_TIMEOUT_SECONDS` | Notificações. |
-| `MOSQUITTO_ADMIN_*`, `MOSQUITTO_TENANT_SECRET` | Isolamento MQTT por tenant. |
+| `MOSQUITTO_ADMIN_*`, `MOSQUITTO_TENANT_SECRET` | Isolamento MQTT por tenant e publicação do evento `container_down`. |
+| `TENANT_HEALTH_MONITOR_ENABLED`, `TENANT_HEALTH_MONITOR_INTERVAL_SECONDS`, `TENANT_HEALTH_MONITOR_TIMEOUT_SECONDS`, `TENANT_HEALTH_MONITOR_DOWN_THRESHOLD_SECONDS`, `TENANT_HEALTH_MONITOR_HOST` | Monitor de `/health` dos tenants e evento `container_down`. |
 | `LINX_KEY_PEPPER`, `LINX_ENCRYPTION_KEY`, `EDGE_SERVICE_TOKEN`, `EXT_REDIS_URL`, `EXT_CACHE_TTL_SECONDS`, `EXT_API_RATE_LIMIT_DEFAULT`, `EXT_RATE_LIMIT_FAIL_OPEN` | API externa e borda. |
 
 ## Como rodar e testar

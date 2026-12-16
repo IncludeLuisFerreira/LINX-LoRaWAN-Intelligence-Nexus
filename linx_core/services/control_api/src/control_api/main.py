@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -18,6 +19,10 @@ from control_api.auth import (
     require_access_token,
 )
 from control_api.config import settings
+from control_api.container_monitor import (
+    ContainerDownMonitor,
+    PahoContainerDownPublisher,
+)
 from control_api.dependencies import (
     close_canonical_publisher,
     close_chirpstack_client,
@@ -69,6 +74,7 @@ async def lifespan(_app: FastAPI):
     grpc_started = False
     stop_event = asyncio.Event()
     task = None
+    monitor_task = None
     notifier = None
 
     ensure_service_token_configured()
@@ -150,6 +156,45 @@ async def lifespan(_app: FastAPI):
             service = get_rule_sync_service()
             task = asyncio.create_task(service.run_forever(stop_event))
 
+        if (
+            settings.tenant_health_monitor_enabled
+            and settings.mosquitto_admin_host
+        ):
+            from linx_shared.db.base import SessionLocal
+
+            publisher = PahoContainerDownPublisher(
+                host=settings.mosquitto_admin_host,
+                port=settings.mosquitto_admin_port,
+                username=settings.mosquitto_admin_username,
+                password=settings.mosquitto_admin_password,
+                use_tls=settings.mosquitto_admin_use_tls,
+                ca_cert=settings.mosquitto_admin_ca_cert,
+                timeout=settings.mosquitto_admin_timeout_seconds,
+            )
+            monitor = ContainerDownMonitor(
+                session_factory=SessionLocal,
+                publisher=publisher,
+                threshold_seconds=(
+                    settings.tenant_health_monitor_down_threshold_seconds
+                ),
+                timeout_seconds=(
+                    settings.tenant_health_monitor_timeout_seconds
+                ),
+                interval_seconds=(
+                    settings.tenant_health_monitor_interval_seconds
+                ),
+                host=settings.tenant_health_monitor_host,
+            )
+            monitor_task = asyncio.create_task(monitor.run_forever(stop_event))
+            logger.info("tenant health monitor enabled")
+        else:
+            logger.warning(
+                "tenant health monitor disabled enabled=%s "
+                "mqtt_admin_configured=%s",
+                settings.tenant_health_monitor_enabled,
+                bool(settings.mosquitto_admin_host),
+            )
+
         yield
     finally:
         try:
@@ -163,6 +208,16 @@ async def lifespan(_app: FastAPI):
                     await asyncio.wait_for(task, timeout=5.0)
                 except TimeoutError:
                     task.cancel()
+            if monitor_task is not None:
+                try:
+                    await asyncio.wait_for(
+                        monitor_task,
+                        timeout=5.0,
+                    )
+                except TimeoutError:
+                    monitor_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await monitor_task
         finally:
             if notifier is not None:
                 notifier.close()

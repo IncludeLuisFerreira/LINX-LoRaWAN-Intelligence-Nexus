@@ -53,6 +53,11 @@ class ControleSettings(Settings):
     rule_sync_backoff_seconds: float = 10.0
     rule_sync_backoff_max_seconds: float = 3600.0
     rule_sync_claim_ttl_seconds: float = 30.0
+    tenant_health_monitor_enabled: bool = False
+    tenant_health_monitor_interval_seconds: float = 10.0
+    tenant_health_monitor_timeout_seconds: float = 5.0
+    tenant_health_monitor_down_threshold_seconds: float = 60.0
+    tenant_health_monitor_host: str = "127.0.0.1"
     grpc_enabled: bool = True
     grpc_host: str = "0.0.0.0"
     grpc_port: int = 50051
@@ -251,6 +256,9 @@ class ControleSettings(Settings):
         "rule_sync_backoff_seconds",
         "rule_sync_backoff_max_seconds",
         "rule_sync_claim_ttl_seconds",
+        "tenant_health_monitor_interval_seconds",
+        "tenant_health_monitor_timeout_seconds",
+        "tenant_health_monitor_down_threshold_seconds",
         "notifications_timeout_seconds",
         "mosquitto_admin_timeout_seconds",
     )
@@ -271,6 +279,11 @@ class ControleSettings(Settings):
         if value <= 0:
             raise ValueError("value must be greater than zero")
         return value
+
+    @field_validator("tenant_health_monitor_host")
+    @classmethod
+    def _normalize_tenant_health_monitor_host(cls, value: str) -> str:
+        return (value or "").strip()
 
     @field_validator("telemetry_edge_url_template")
     @classmethod
