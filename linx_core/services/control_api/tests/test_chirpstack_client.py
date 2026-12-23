@@ -327,6 +327,7 @@ def test_enqueue_builds_queue_item_and_token(monkeypatch):
     assert item.f_port == 10
     assert item.confirmed is True
     assert kwargs["metadata"] == [("authorization", "Bearer tok")]
+    assert kwargs["timeout"] == 10.0
 
 
 def test_enqueue_wraps_rpc_error(monkeypatch):

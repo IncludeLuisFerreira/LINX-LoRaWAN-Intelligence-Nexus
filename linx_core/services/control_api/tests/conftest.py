@@ -33,7 +33,7 @@ os.environ.setdefault(
 )
 os.environ["JWT_PUBLIC_KEY"] = JWT_PUBLIC_KEY
 os.environ["RULE_SYNC_WORKER_ENABLED"] = "false"
-os.environ.setdefault("DOWNLINK_WORKER_ENABLED", "false")
+os.environ["DOWNLINK_WORKER_ENABLED"] = "false"
 os.environ.setdefault("SERVICE_TOKEN", "test-service-token-0123456789abcdef")
 os.environ.setdefault(
     "CHIRPSTACK_API_TOKEN", "test-chirpstack-token-0123456789abcdef"

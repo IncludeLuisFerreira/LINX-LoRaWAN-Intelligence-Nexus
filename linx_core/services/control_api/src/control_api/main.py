@@ -68,6 +68,7 @@ from control_api.routes.webhooks import router as webhooks_router
 from control_api.routes.webhooks_jwt import router as webhooks_jwt_router
 
 logger = logging.getLogger(__name__)
+DOWNLINK_WORKER_SHUTDOWN_TIMEOUT_SECONDS = 15.0
 
 
 @asynccontextmanager
@@ -220,9 +221,14 @@ async def lifespan(_app: FastAPI):
                     task.cancel()
             if downlink_task is not None:
                 try:
-                    await asyncio.wait_for(downlink_task, timeout=5.0)
+                    await asyncio.wait_for(
+                        downlink_task,
+                        timeout=DOWNLINK_WORKER_SHUTDOWN_TIMEOUT_SECONDS,
+                    )
                 except TimeoutError:
                     downlink_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await downlink_task
             if monitor_task is not None:
                 try:
                     await asyncio.wait_for(

@@ -13,6 +13,7 @@ from linx_shared.schemas.network_connection import validate_provider_base_url
 
 from control_api.providers.base import (
     NetworkProviderAdapter,
+    ProviderPermanentError,
     ProviderValidationError,
     connection_config,
 )
@@ -174,8 +175,16 @@ class TtnAdapter(NetworkProviderAdapter):
                 original_error=exc,
             ) from exc
         if response.status_code >= 400:
-            raise ExternalServiceError(
-                service="ttn",
-                operation=operation,
-                message=f"status {response.status_code}",
+            if response.status_code >= 500 or response.status_code in {
+                408,
+                429,
+            }:
+                raise ExternalServiceError(
+                    service="ttn",
+                    operation=operation,
+                    message=f"status {response.status_code}",
+                )
+            raise ProviderPermanentError(
+                f"TTN {operation} rejected with status "
+                f"{response.status_code}"
             )

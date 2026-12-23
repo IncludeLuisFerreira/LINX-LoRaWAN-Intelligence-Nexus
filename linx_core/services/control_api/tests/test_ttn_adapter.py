@@ -5,6 +5,7 @@ import uuid
 
 import httpx2
 import pytest
+from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.models.network_connection import NetworkConnection
 from linx_shared.security.secrets import (
     encrypt_secret,
@@ -12,7 +13,10 @@ from linx_shared.security.secrets import (
 )
 
 from control_api.config import settings
-from control_api.providers.base import ProviderValidationError
+from control_api.providers.base import (
+    ProviderPermanentError,
+    ProviderValidationError,
+)
 from control_api.providers.ttn_adapter import TtnAdapter
 
 BASE_URL = "https://eu1.cloud.thethings.network"
@@ -120,3 +124,45 @@ def test_validate_connection_requires_config():
 
     with pytest.raises(ProviderValidationError, match="requires"):
         adapter.validate_connection(connection({"base_url": BASE_URL}))
+
+
+def test_send_downlink_4xx_raises_permanent_error():
+    adapter = TtnAdapter(
+        client=_client(lambda request: httpx2.Response(404, json={}))
+    )
+
+    with pytest.raises(ProviderPermanentError, match="status 404"):
+        adapter.send_downlink(
+            "1122334455667788",
+            b"\x01",
+            10,
+            False,
+            connection(
+                {
+                    "base_url": BASE_URL,
+                    "api_key": API_KEY,
+                    "application_id": APP_ID,
+                }
+            ),
+        )
+
+
+def test_send_downlink_5xx_raises_transient_error():
+    adapter = TtnAdapter(
+        client=_client(lambda request: httpx2.Response(503, json={}))
+    )
+
+    with pytest.raises(ExternalServiceError, match="ttn.send_downlink"):
+        adapter.send_downlink(
+            "1122334455667788",
+            b"\x01",
+            10,
+            False,
+            connection(
+                {
+                    "base_url": BASE_URL,
+                    "api_key": API_KEY,
+                    "application_id": APP_ID,
+                }
+            ),
+        )

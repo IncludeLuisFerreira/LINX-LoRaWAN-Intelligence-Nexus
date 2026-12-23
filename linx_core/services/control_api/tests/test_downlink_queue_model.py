@@ -35,3 +35,5 @@ def test_downlink_queue_preserves_binary_payload_and_defaults(db_session):
     assert row.payload == b"\x00\x01\xff"
     assert row.sent_at is None
     assert row.last_error is None
+    assert row.provider_type == "chirpstack"
+    assert row.claim_token is None

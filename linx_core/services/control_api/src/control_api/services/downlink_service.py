@@ -12,14 +12,16 @@ from fastapi import HTTPException, status
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
 from control_api.models import DownlinkQueue
 from control_api.providers.base import (
     ProviderError,
+    ProviderPermanentError,
     ProviderUnsupportedOperation,
+    ProviderValidationError,
 )
 from control_api.providers.factory import get_adapter
 from control_api.schemas import DownlinkResponse
@@ -35,6 +37,7 @@ class DownlinkService:
         self,
         *,
         max_attempts: int | None = None,
+        max_queue_size: int | None = None,
         backoff_seconds: float | None = None,
         backoff_max_seconds: float | None = None,
         now: Callable[[], datetime] | None = None,
@@ -43,6 +46,11 @@ class DownlinkService:
             max_attempts
             if max_attempts is not None
             else settings.downlink_max_attempts
+        )
+        self._max_queue_size = (
+            max_queue_size
+            if max_queue_size is not None
+            else settings.downlink_max_queue_size
         )
         self._backoff_seconds = (
             backoff_seconds
@@ -57,8 +65,11 @@ class DownlinkService:
         self._now = now or (lambda: datetime.now(timezone.utc))
 
     def _backoff(self, attempts: int) -> timedelta:
+        if self._backoff_seconds >= self._backoff_max_seconds:
+            return timedelta(seconds=self._backoff_max_seconds)
+        exponent = min(max(attempts - 1, 0), 30)
         seconds = min(
-            self._backoff_seconds * (2 ** max(attempts - 1, 0)),
+            self._backoff_seconds * (2**exponent),
             self._backoff_max_seconds,
         )
         return timedelta(seconds=seconds)
@@ -108,8 +119,40 @@ class DownlinkService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(exc),
             ) from exc
+        except (ProviderValidationError, ProviderPermanentError) as exc:
+            message = getattr(exc, "message", str(exc))
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "Failed to enqueue downlink in ChirpStack: " f"{message}"
+                ),
+            ) from exc
         except (ExternalServiceError, ProviderError) as exc:
             message = getattr(exc, "message", str(exc))
+            pending_count = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(DownlinkQueue)
+                    .where(
+                        DownlinkQueue.application_id == application.id,
+                        DownlinkQueue.status == "pending",
+                    )
+                )
+                or 0
+            )
+            if pending_count >= self._max_queue_size:
+                logger.warning(
+                    "downlink queue full app_id=%s pending=%s limit=%s "
+                    "dev_eui=%s",
+                    application.id,
+                    pending_count,
+                    self._max_queue_size,
+                    device.dev_eui,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Downlink queue is full for this application",
+                ) from exc
             attempts = 1
             row_status = (
                 "failed" if attempts >= self._max_attempts else "pending"
@@ -118,6 +161,9 @@ class DownlinkService:
                 tenant_id=application.tenant_id,
                 application_id=application.id,
                 network_connection_id=getattr(connection, "id", None),
+                provider_type=(
+                    getattr(connection, "provider_type", None) or "chirpstack"
+                ),
                 dev_eui=device.dev_eui,
                 payload=data,
                 f_port=f_port,
@@ -130,13 +176,21 @@ class DownlinkService:
             db.add(row)
             db.commit()
             logger.warning(
-                "downlink enqueue failed; queued dev_eui=%s status=%s "
+                "downlink enqueue failed; persisted dev_eui=%s status=%s "
                 "attempts=%s error=%s",
                 device.dev_eui,
                 row_status,
                 attempts,
                 message,
             )
+            if row_status == "failed":
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=(
+                        "Failed to enqueue downlink in ChirpStack: "
+                        f"{message}"
+                    ),
+                ) from exc
             return DownlinkResponse(status="queued")
 
         return DownlinkResponse(status="queued")

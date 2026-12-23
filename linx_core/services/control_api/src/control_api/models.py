@@ -17,6 +17,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -283,6 +284,16 @@ class DownlinkQueue(Base):
         ForeignKey("network_connections.id", ondelete="SET NULL"),
         nullable=True,
     )
+    provider_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="chirpstack",
+        server_default="chirpstack",
+    )
+    claim_token: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+    )
     dev_eui: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
@@ -329,6 +340,7 @@ class DownlinkQueue(Base):
         DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
     )
 
     __table_args__ = (

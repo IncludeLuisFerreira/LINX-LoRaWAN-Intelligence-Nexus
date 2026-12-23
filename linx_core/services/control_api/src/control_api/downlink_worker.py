@@ -1,17 +1,22 @@
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from linx_shared.db.base import SessionLocal
 from linx_shared.models.network_connection import NetworkConnection
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
 from control_api.models import DownlinkQueue
-from control_api.providers.base import ProviderUnsupportedOperation
+from control_api.providers.base import (
+    ProviderPermanentError,
+    ProviderUnsupportedOperation,
+    ProviderValidationError,
+)
 from control_api.providers.factory import get_adapter
 
 logger = logging.getLogger(__name__)
@@ -26,6 +31,7 @@ class DownlinkRetryWorker:
         backoff_seconds: float | None = None,
         backoff_max_seconds: float | None = None,
         claim_ttl_seconds: float | None = None,
+        retention_seconds: float | None = None,
         now=None,
     ) -> None:
         self._chirpstack_client = chirpstack_client
@@ -50,37 +56,88 @@ class DownlinkRetryWorker:
             if claim_ttl_seconds is not None
             else settings.downlink_claim_ttl_seconds
         )
+        self._retention_seconds = (
+            retention_seconds
+            if retention_seconds is not None
+            else settings.downlink_retention_seconds
+        )
         self._now = now or (lambda: datetime.now(timezone.utc))
+        self._claim_tokens: dict[UUID, UUID] = {}
 
     def _backoff(self, attempts: int) -> timedelta:
+        if self._backoff_seconds >= self._backoff_max_seconds:
+            return timedelta(seconds=self._backoff_max_seconds)
+        exponent = min(max(attempts - 1, 0), 30)
         seconds = min(
-            self._backoff_seconds * (2 ** max(attempts - 1, 0)),
+            self._backoff_seconds * (2**exponent),
             self._backoff_max_seconds,
         )
         return timedelta(seconds=seconds)
 
     def claim_downlink(self, downlink_id: UUID, session: Session) -> bool:
         now = self._now()
+        token = uuid4()
         claimed_id = session.scalar(
             update(DownlinkQueue)
             .where(
                 DownlinkQueue.id == downlink_id,
                 DownlinkQueue.status == "pending",
+                DownlinkQueue.attempts < self._max_attempts,
                 or_(
                     DownlinkQueue.scheduled_at.is_(None),
                     DownlinkQueue.scheduled_at <= now,
                 ),
             )
             .values(
-                scheduled_at=now + timedelta(seconds=self._claim_ttl_seconds)
+                scheduled_at=now + timedelta(seconds=self._claim_ttl_seconds),
+                claim_token=token,
             )
             .returning(DownlinkQueue.id)
             .execution_options(synchronize_session=False)
         )
         session.commit()
-        return claimed_id is not None
+        if claimed_id is None:
+            return False
+        self._claim_tokens[downlink_id] = token
+        return True
 
-    def deliver(self, downlink_id: UUID, session: Session) -> DownlinkQueue:
+    def _resolve_connection(
+        self, row: DownlinkQueue, session: Session
+    ) -> NetworkConnection | None:
+        provider_type = (row.provider_type or "chirpstack").strip().lower()
+        if row.network_connection_id is not None:
+            connection = session.get(
+                NetworkConnection, row.network_connection_id
+            )
+            if connection is None:
+                raise ProviderValidationError(
+                    "network connection "
+                    f"{row.network_connection_id} not found"
+                )
+            connection_provider = (
+                (connection.provider_type or "chirpstack").strip().lower()
+            )
+            if connection_provider != provider_type:
+                raise ProviderValidationError(
+                    "network connection provider "
+                    f"{connection_provider} does not match queued provider "
+                    f"{provider_type}"
+                )
+            return connection
+        if provider_type != "chirpstack":
+            raise ProviderValidationError(
+                f"network connection missing for provider {provider_type}"
+            )
+        return None
+
+    def deliver(
+        self,
+        downlink_id: UUID,
+        session: Session,
+        claim_token: UUID | None = None,
+    ) -> DownlinkQueue:
+        if claim_token is None:
+            claim_token = self._claim_tokens.pop(downlink_id, None)
         row = session.scalar(
             select(DownlinkQueue)
             .where(DownlinkQueue.id == downlink_id)
@@ -90,16 +147,27 @@ class DownlinkRetryWorker:
             raise LookupError(f"downlink {downlink_id} not found")
         if row.status != "pending":
             return row
+        if claim_token is not None and row.claim_token != claim_token:
+            logger.info(
+                "downlink claim lost; skipping stale delivery "
+                "downlink_id=%s",
+                row.id,
+            )
+            return row
+        if row.attempts >= self._max_attempts:
+            row.status = "failed"
+            row.last_error = row.last_error or "max attempts reached"
+            row.claim_token = None
+            session.commit()
+            session.refresh(row)
+            return row
+
         row.attempts += 1
-        connection = (
-            session.get(NetworkConnection, row.network_connection_id)
-            if row.network_connection_id is not None
-            else None
-        )
-        adapter = get_adapter(
-            connection, chirpstack_client=self._chirpstack_client
-        )
         try:
+            connection = self._resolve_connection(row, session)
+            adapter = get_adapter(
+                connection, chirpstack_client=self._chirpstack_client
+            )
             adapter.send_downlink(
                 row.dev_eui,
                 bytes(row.payload),
@@ -107,14 +175,28 @@ class DownlinkRetryWorker:
                 row.confirmed,
                 cast(NetworkConnection, connection),
             )
-        except ProviderUnsupportedOperation as exc:
+        except (
+            ProviderUnsupportedOperation,
+            ProviderValidationError,
+            ProviderPermanentError,
+            ValueError,
+        ) as exc:
             row.status = "failed"
             row.last_error = str(exc)[:2000]
+            row.claim_token = None
             session.commit()
             session.refresh(row)
+            logger.error(
+                "downlink failed permanently downlink_id=%s attempts=%s "
+                "error=%s",
+                row.id,
+                row.attempts,
+                exc,
+            )
             return row
         except Exception as exc:
             row.last_error = str(exc)[:2000]
+            row.claim_token = None
             if row.attempts >= self._max_attempts:
                 row.status = "failed"
                 logger.error(
@@ -142,6 +224,7 @@ class DownlinkRetryWorker:
         row.status = "sent"
         row.sent_at = self._now()
         row.last_error = None
+        row.claim_token = None
         session.commit()
         session.refresh(row)
         logger.info(
@@ -151,24 +234,80 @@ class DownlinkRetryWorker:
         )
         return row
 
-    def retry_pending(self, session: Session) -> int:
-        due_ids = session.scalars(
-            select(DownlinkQueue.id)
+    def _cleanup_terminal(self, session: Session) -> None:
+        cutoff = self._now() - timedelta(seconds=self._retention_seconds)
+        session.execute(
+            delete(DownlinkQueue)
+            .where(
+                DownlinkQueue.status.in_(("sent", "failed")),
+                DownlinkQueue.created_at < cutoff,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+
+    def _expire_exhausted(self, session: Session) -> None:
+        session.execute(
+            update(DownlinkQueue)
+            .where(
+                DownlinkQueue.status == "pending",
+                DownlinkQueue.attempts >= self._max_attempts,
+            )
+            .values(
+                status="failed",
+                last_error=func.coalesce(
+                    DownlinkQueue.last_error, "max attempts reached"
+                ),
+                claim_token=None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        session.commit()
+
+    def retry_pending(
+        self,
+        session: Session,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> int:
+        if should_stop is not None and should_stop():
+            return 0
+        self._cleanup_terminal(session)
+        self._expire_exhausted(session)
+        ranked = (
+            select(
+                DownlinkQueue.id.label("id"),
+                DownlinkQueue.scheduled_at.label("scheduled_at"),
+                func.row_number()
+                .over(
+                    partition_by=DownlinkQueue.application_id,
+                    order_by=DownlinkQueue.scheduled_at,
+                )
+                .label("app_rank"),
+            )
             .where(
                 DownlinkQueue.status == "pending",
                 DownlinkQueue.attempts < self._max_attempts,
                 DownlinkQueue.scheduled_at <= self._now(),
             )
-            .order_by(DownlinkQueue.scheduled_at)
+            .subquery()
+        )
+        due_ids = session.scalars(
+            select(ranked.c.id)
+            .where(ranked.c.app_rank <= 10)
+            .order_by(ranked.c.scheduled_at)
             .limit(100)
         ).all()
         attempted = 0
         for downlink_id in due_ids:
+            if should_stop is not None and should_stop():
+                break
             if not self.claim_downlink(downlink_id, session):
                 continue
+            token = self._claim_tokens.pop(downlink_id, None)
             try:
-                self.deliver(downlink_id, session)
-                attempted += 1
+                row = self.deliver(downlink_id, session, claim_token=token)
+                if row.claim_token is None:
+                    attempted += 1
             except Exception:
                 logger.exception(
                     "downlink retry crashed downlink_id=%s", downlink_id
@@ -176,14 +315,14 @@ class DownlinkRetryWorker:
                 session.rollback()
         return attempted
 
-    def retry_once(self) -> int:
+    def retry_once(self, should_stop: Callable[[], bool] | None = None) -> int:
         with self._session_factory() as session:
-            return self.retry_pending(session)
+            return self.retry_pending(session, should_stop=should_stop)
 
     async def run_forever(self, stop_event: asyncio.Event) -> None:
         while not stop_event.is_set():
             try:
-                await asyncio.to_thread(self.retry_once)
+                await asyncio.to_thread(self.retry_once, stop_event.is_set)
             except Exception:
                 logger.exception("downlink retry loop cycle failed")
             try:

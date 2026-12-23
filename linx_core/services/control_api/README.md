@@ -154,13 +154,19 @@ o token por canal inseguro, a menos que
 O `DownlinkService` tenta o envio imediato no provedor. Falhas transitórias
 (`ExternalServiceError`/`ProviderError`) não descartam o comando: a linha é
 gravada em `downlink_queue` com o payload binário original, `f_port`,
-`confirmed` e `attempts=1`, e a rota responde `202 {"status": "queued"}`. Um
-worker assíncrono no lifespan (`DOWNLINK_WORKER_ENABLED`) drena a fila com
-claim atômico, backoff exponencial e estados `pending`, `sent` e `failed`.
-Operações não suportadas pelo provedor (ex.: `generic_ingest`) marcam
-`failed` imediatamente, sem loop de retry. Os limites são configurados por
-`DOWNLINK_MAX_ATTEMPTS`, `DOWNLINK_BACKOFF_SECONDS`,
-`DOWNLINK_BACKOFF_MAX_SECONDS`, `DOWNLINK_CLAIM_TTL_SECONDS` e
+`confirmed`, snapshot de `provider_type` e `attempts=1`, e a rota responde
+`202 {"status": "queued"}`. Erros permanentes de configuração/rejeição
+(`ProviderValidationError`, `ProviderPermanentError`, provedor não suportado)
+retornam `502`/`400` sem entrar na fila. Se a fila `pending` da aplicação
+atingir `DOWNLINK_MAX_QUEUE_SIZE`, a rota responde `503`. Um worker assíncrono
+no lifespan (`DOWNLINK_WORKER_ENABLED`) drena a fila com claim atômico
+(`claim_token`), backoff exponencial e estados `pending`, `sent` e `failed`.
+Conexões removidas para provedores não-ChirpStack fazem o item falhar
+explicitamente, sem reroteamento silencioso; linhas terminais mais antigas que
+`DOWNLINK_RETENTION_SECONDS` são removidas. Os limites são configurados por
+`DOWNLINK_MAX_ATTEMPTS`, `DOWNLINK_MAX_QUEUE_SIZE`,
+`DOWNLINK_BACKOFF_SECONDS`, `DOWNLINK_BACKOFF_MAX_SECONDS`,
+`DOWNLINK_CLAIM_TTL_SECONDS`, `DOWNLINK_RETENTION_SECONDS` e
 `DOWNLINK_WORKER_INTERVAL_SECONDS`.
 
 ## Monitor de saúde dos tenants (#111)
@@ -225,7 +231,7 @@ remover a linha do Postgres.
 | `GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`, `GRPC_PRIVATE_KEY_PATH` | mTLS (obrigatório em produção). |
 | `TENANT_AGENT_GRPC_TARGET`, `TENANT_AGENT_GRPC_PORT`, `TENANT_AGENT_GRPC_TIMEOUT_SECONDS`, `TENANT_AGENT_SERVICE_TOKEN`, `TENANT_AGENT_GRPC_ALLOW_INSECURE` | Emissão de `SyncRule`. |
 | `RULE_SYNC_WORKER_ENABLED`, `RULE_SYNC_*` | Retry de sincronização. |
-| `DOWNLINK_WORKER_ENABLED`, `DOWNLINK_WORKER_INTERVAL_SECONDS`, `DOWNLINK_MAX_ATTEMPTS`, `DOWNLINK_BACKOFF_SECONDS`, `DOWNLINK_BACKOFF_MAX_SECONDS`, `DOWNLINK_CLAIM_TTL_SECONDS` | Fila e retry de downlinks. |
+| `DOWNLINK_WORKER_ENABLED`, `DOWNLINK_WORKER_INTERVAL_SECONDS`, `DOWNLINK_MAX_ATTEMPTS`, `DOWNLINK_MAX_QUEUE_SIZE`, `DOWNLINK_BACKOFF_SECONDS`, `DOWNLINK_BACKOFF_MAX_SECONDS`, `DOWNLINK_CLAIM_TTL_SECONDS`, `DOWNLINK_RETENTION_SECONDS` | Fila e retry de downlinks. |
 | `CHIRPSTACK_HOST`, `CHIRPSTACK_API_TOKEN`, `CHIRPSTACK_USE_TLS`, `CHIRPSTACK_CA_CERT` | Integração ChirpStack. |
 | `APP_KEY_ENCRYPTION_KEY` | Criptografia de `devices.app_key` (mesma do `identity_api`). |
 | `RABBITMQ_*` | Credenciais por tenant e provisionamento. |
