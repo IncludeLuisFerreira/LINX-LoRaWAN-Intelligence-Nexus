@@ -9,6 +9,8 @@ import grpc
 from chirpstack_api import api
 from linx_shared.core.exceptions import ExternalServiceError
 
+DEFAULT_ENQUEUE_TIMEOUT_SECONDS = 10.0
+
 
 class ChirpStackClient:
     def __init__(
@@ -99,7 +101,11 @@ class ChirpStackClient:
             )
         )
         try:
-            stub.Enqueue(request, metadata=self._metadata())
+            stub.Enqueue(
+                request,
+                metadata=self._metadata(),
+                timeout=DEFAULT_ENQUEUE_TIMEOUT_SECONDS,
+            )
         except grpc.RpcError as exc:
             raise ExternalServiceError(
                 service="chirpstack",

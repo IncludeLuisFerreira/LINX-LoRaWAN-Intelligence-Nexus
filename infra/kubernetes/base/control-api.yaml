@@ -54,6 +54,12 @@ spec:
               value: "false"
             - name: RULE_SYNC_WORKER_ENABLED
               value: "false"
+            - name: DOWNLINK_WORKER_ENABLED
+              value: "true"
+            - name: DOWNLINK_MAX_QUEUE_SIZE
+              value: "1000"
+            - name: DOWNLINK_RETENTION_SECONDS
+              value: "604800"
             - name: ENVIRONMENT
               value: production
           volumeMounts:

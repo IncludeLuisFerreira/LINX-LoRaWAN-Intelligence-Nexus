@@ -13,6 +13,7 @@ from linx_shared.models.network_connection import NetworkConnection
 from linx_shared.models.tenant import Tenant
 from linx_shared.schemas.device import DeviceCreate
 
+from control_api.providers.base import ProviderPermanentError
 from control_api.services import device_service as device_service_module
 from control_api.services.device_service import DeviceService
 from tests.fakes import FakeChirpStackClient
@@ -248,3 +249,23 @@ def test_list_filters_by_app(db_session, application):
     )
 
     assert [device.dev_eui for device in devices] == [DEV_EUI]
+
+
+def test_provision_provider_permanent_error_returns_502(
+    db_session, application, monkeypatch
+):
+    class FailingAdapter:
+        def provision_device(self, *args, **kwargs):
+            raise ProviderPermanentError("status 401")
+
+    monkeypatch.setattr(
+        device_service_module,
+        "get_adapter",
+        lambda *args, **kwargs: FailingAdapter(),
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        DeviceService().provision(db_session, None, _payload(application.id))
+
+    assert exc.value.status_code == 502
+    assert "status 401" in exc.value.detail

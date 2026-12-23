@@ -49,6 +49,7 @@ from control_api.require_scope import (
 )
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
 from control_api.services.device_service import expand_telemetry_fields
+from control_api.services.downlink_service import DownlinkService
 from control_api.telemetry_read_credentials import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -423,17 +424,12 @@ def enqueue_app_downlink(
             detail="Device not found!",
         )
 
-    try:
-        chirpstack.enqueue(
-            dev_eui=device.dev_eui,
-            data=payload.decoded_payload(),
-            f_port=payload.f_port,
-            confirmed=payload.confirmed,
-        )
-    except ExternalServiceError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to enqueue downlink in ChirpStack: {exc.message}",
-        ) from exc
-
-    return DownlinkResponse(status="queued")
+    return DownlinkService().enqueue(
+        db,
+        chirpstack,
+        app_id,
+        device.dev_eui,
+        payload.decoded_payload(),
+        payload.f_port,
+        payload.confirmed,
+    )

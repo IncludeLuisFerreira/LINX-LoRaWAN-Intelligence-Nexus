@@ -21,6 +21,7 @@ from control_api.config import settings
 from control_api.providers.base import (
     DeviceProfileNotFound,
     ProviderError,
+    ProviderPermanentError,
     ProviderValidationError,
 )
 from control_api.providers.factory import get_adapter
@@ -131,6 +132,11 @@ class DeviceService:
                     "Failed to provision device in ChirpStack: "
                     f"{exc.message}"
                 ),
+            ) from exc
+        except ProviderPermanentError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=("Failed to provision device in ChirpStack: " f"{exc}"),
             ) from exc
         except ProviderError as exc:
             raise HTTPException(

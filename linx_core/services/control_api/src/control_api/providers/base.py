@@ -34,6 +34,10 @@ class ProviderUnsupportedOperation(ProviderError):
     """O provedor não implementa a operação solicitada."""
 
 
+class ProviderPermanentError(ProviderError):
+    """Rejeição permanente do provedor (ex.: HTTP 4xx não transitório)."""
+
+
 class NetworkProviderAdapter(ABC):
     """Interface única para provisionar, remover e enviar downlink."""
 

@@ -26,8 +26,10 @@ from control_api.container_monitor import (
 from control_api.dependencies import (
     close_canonical_publisher,
     close_chirpstack_client,
+    get_chirpstack_client,
     get_rule_sync_service,
 )
+from control_api.downlink_worker import DownlinkRetryWorker
 from control_api.models import RuleDeletion
 from control_api.notifications_client import (
     NotificationsClient,
@@ -66,6 +68,7 @@ from control_api.routes.webhooks import router as webhooks_router
 from control_api.routes.webhooks_jwt import router as webhooks_jwt_router
 
 logger = logging.getLogger(__name__)
+DOWNLINK_WORKER_SHUTDOWN_TIMEOUT_SECONDS = 15.0
 
 
 @asynccontextmanager
@@ -74,6 +77,7 @@ async def lifespan(_app: FastAPI):
     grpc_started = False
     stop_event = asyncio.Event()
     task = None
+    downlink_task = None
     monitor_task = None
     notifier = None
 
@@ -156,6 +160,13 @@ async def lifespan(_app: FastAPI):
             service = get_rule_sync_service()
             task = asyncio.create_task(service.run_forever(stop_event))
 
+        if settings.downlink_worker_enabled:
+            downlink_task = asyncio.create_task(
+                DownlinkRetryWorker(
+                    chirpstack_client=get_chirpstack_client()
+                ).run_forever(stop_event)
+            )
+
         if (
             settings.tenant_health_monitor_enabled
             and settings.mosquitto_admin_host
@@ -208,6 +219,16 @@ async def lifespan(_app: FastAPI):
                     await asyncio.wait_for(task, timeout=5.0)
                 except TimeoutError:
                     task.cancel()
+            if downlink_task is not None:
+                try:
+                    await asyncio.wait_for(
+                        downlink_task,
+                        timeout=DOWNLINK_WORKER_SHUTDOWN_TIMEOUT_SECONDS,
+                    )
+                except TimeoutError:
+                    downlink_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await downlink_task
             if monitor_task is not None:
                 try:
                     await asyncio.wait_for(
