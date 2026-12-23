@@ -104,9 +104,9 @@ class DownlinkService:
                 detail="Application not found!",
             )
         connection = resolve_device_connection(db, device, application)
-        adapter = get_adapter(connection, chirpstack_client=chirpstack)
 
         try:
+            adapter = get_adapter(connection, chirpstack_client=chirpstack)
             adapter.send_downlink(
                 device.dev_eui,
                 data,
@@ -119,44 +119,52 @@ class DownlinkService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=str(exc),
             ) from exc
-        except (ProviderValidationError, ProviderPermanentError) as exc:
+        except (
+            ProviderValidationError,
+            ProviderPermanentError,
+            ValueError,
+        ) as exc:
             message = getattr(exc, "message", str(exc))
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    "Failed to enqueue downlink in ChirpStack: " f"{message}"
-                ),
+                detail=f"Failed to enqueue downlink in ChirpStack: {message}",
             ) from exc
         except (ExternalServiceError, ProviderError) as exc:
             message = getattr(exc, "message", str(exc))
-            pending_count = (
-                db.scalar(
-                    select(func.count())
-                    .select_from(DownlinkQueue)
-                    .where(
-                        DownlinkQueue.application_id == application.id,
-                        DownlinkQueue.status == "pending",
-                    )
-                )
-                or 0
-            )
-            if pending_count >= self._max_queue_size:
-                logger.warning(
-                    "downlink queue full app_id=%s pending=%s limit=%s "
-                    "dev_eui=%s",
-                    application.id,
-                    pending_count,
-                    self._max_queue_size,
-                    device.dev_eui,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Downlink queue is full for this application",
-                ) from exc
             attempts = 1
             row_status = (
                 "failed" if attempts >= self._max_attempts else "pending"
             )
+            if row_status == "pending":
+                db.scalar(
+                    select(Application.id)
+                    .where(Application.id == application.id)
+                    .with_for_update()
+                )
+                pending_count = (
+                    db.scalar(
+                        select(func.count())
+                        .select_from(DownlinkQueue)
+                        .where(
+                            DownlinkQueue.application_id == application.id,
+                            DownlinkQueue.status == "pending",
+                        )
+                    )
+                    or 0
+                )
+                if pending_count >= self._max_queue_size:
+                    logger.warning(
+                        "downlink queue full app_id=%s pending=%s limit=%s "
+                        "dev_eui=%s",
+                        application.id,
+                        pending_count,
+                        self._max_queue_size,
+                        device.dev_eui,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail=("Downlink queue is full for this application"),
+                    ) from exc
             row = DownlinkQueue(
                 tenant_id=application.tenant_id,
                 application_id=application.id,

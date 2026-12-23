@@ -324,3 +324,56 @@ def test_backoff_caps_large_attempt_counts():
     service = DownlinkService(backoff_seconds=2.0, backoff_max_seconds=30.0)
 
     assert service._backoff(10_000) == timedelta(seconds=30)
+
+
+def test_adapter_resolution_value_error_returns_502_without_queue(
+    db_session, application, monkeypatch
+):
+    db_session.add(_device(application.id))
+    db_session.commit()
+
+    def fail(*args, **kwargs):
+        raise ValueError("unsupported provider_type: 'bogus'")
+
+    monkeypatch.setattr(downlink_service_module, "get_adapter", fail)
+
+    with pytest.raises(HTTPException) as exc:
+        DownlinkService().enqueue(
+            db_session, None, application.id, DEV_EUI, DATA, 10, True
+        )
+
+    assert exc.value.status_code == 502
+    assert "unsupported provider_type" in exc.value.detail
+    assert db_session.scalar(select(DownlinkQueue)) is None
+
+
+def test_max_attempts_one_full_queue_persists_failed_row(
+    db_session, application, chirpstack
+):
+    db_session.add(_device(application.id))
+    db_session.commit()
+    db_session.add(
+        DownlinkQueue(
+            tenant_id=application.tenant_id,
+            application_id=application.id,
+            dev_eui=DEV_EUI,
+            payload=DATA,
+            f_port=10,
+            confirmed=False,
+            scheduled_at=datetime.now(timezone.utc),
+        )
+    )
+    db_session.commit()
+    chirpstack.enqueue_error = ExternalServiceError(
+        "chirpstack", "enqueue", "boom"
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        DownlinkService(max_attempts=1, max_queue_size=1).enqueue(
+            db_session, chirpstack, application.id, DEV_EUI, DATA, 10, False
+        )
+
+    assert exc.value.status_code == 502
+    rows = db_session.scalars(select(DownlinkQueue)).all()
+    assert len(rows) == 2
+    assert any(row.status == "failed" for row in rows)

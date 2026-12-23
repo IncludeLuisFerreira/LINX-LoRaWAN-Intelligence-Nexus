@@ -403,11 +403,25 @@ def test_retry_pending_deletes_expired_terminal_rows(
         scheduled_at=FIXED + timedelta(days=1),
         created_at=FIXED - timedelta(days=9),
     )
-    db_session.add_all([old_sent, recent_sent, old_pending])
+    late_sent = DownlinkQueue(
+        tenant_id=queued.tenant_id,
+        application_id=queued.application_id,
+        dev_eui=DEV_EUI,
+        payload=PAYLOAD,
+        f_port=7,
+        confirmed=False,
+        status="sent",
+        attempts=1,
+        scheduled_at=FIXED,
+        sent_at=FIXED,
+        created_at=FIXED - timedelta(days=9),
+    )
+    db_session.add_all([old_sent, recent_sent, old_pending, late_sent])
     db_session.commit()
     old_sent_id = old_sent.id
     recent_sent_id = recent_sent.id
     old_pending_id = old_pending.id
+    late_sent_id = late_sent.id
     worker = DownlinkRetryWorker(
         chirpstack_client=chirpstack,
         session_factory=lambda: db_session,
@@ -423,6 +437,7 @@ def test_retry_pending_deletes_expired_terminal_rows(
     assert old_sent_id not in remaining
     assert recent_sent_id in remaining
     assert old_pending_id in remaining
+    assert late_sent_id in remaining
 
 
 def test_retry_pending_respects_stop_between_rows(
@@ -487,3 +502,33 @@ def test_retry_pending_bounds_batch_per_application(
     ).all()
     assert len(remaining) == 2
     assert {row.application_id for row in remaining} == {application.id}
+
+
+def test_retry_pending_stops_between_rows(db_session, queued, chirpstack):
+    second = DownlinkQueue(
+        tenant_id=queued.tenant_id,
+        application_id=queued.application_id,
+        dev_eui=DEV_EUI,
+        payload=PAYLOAD,
+        f_port=10,
+        confirmed=False,
+        scheduled_at=FIXED - timedelta(minutes=1),
+    )
+    db_session.add(second)
+    db_session.commit()
+    states = [False, False, True]
+
+    def should_stop():
+        return states.pop(0) if states else True
+
+    worker = DownlinkRetryWorker(
+        chirpstack_client=chirpstack,
+        session_factory=lambda: db_session,
+        max_attempts=3,
+        now=lambda: FIXED,
+    )
+
+    assert worker.retry_pending(db_session, should_stop=should_stop) == 1
+    assert len(chirpstack.enqueued) == 1
+    db_session.refresh(second)
+    assert second.status == "pending"

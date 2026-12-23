@@ -285,7 +285,7 @@ class DownlinkQueue(Base):
         nullable=True,
     )
     provider_type: Mapped[str] = mapped_column(
-        String(20),
+        String(32),
         nullable=False,
         default="chirpstack",
         server_default="chirpstack",

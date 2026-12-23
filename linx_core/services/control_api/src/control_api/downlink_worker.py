@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 from linx_shared.db.base import SessionLocal
 from linx_shared.models.network_connection import NetworkConnection
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
@@ -146,8 +146,10 @@ class DownlinkRetryWorker:
         if row is None:
             raise LookupError(f"downlink {downlink_id} not found")
         if row.status != "pending":
+            session.commit()
             return row
-        if claim_token is not None and row.claim_token != claim_token:
+        if row.claim_token is not None and row.claim_token != claim_token:
+            session.commit()
             logger.info(
                 "downlink claim lost; skipping stale delivery "
                 "downlink_id=%s",
@@ -239,8 +241,20 @@ class DownlinkRetryWorker:
         session.execute(
             delete(DownlinkQueue)
             .where(
-                DownlinkQueue.status.in_(("sent", "failed")),
-                DownlinkQueue.created_at < cutoff,
+                or_(
+                    and_(
+                        DownlinkQueue.status == "sent",
+                        func.coalesce(
+                            DownlinkQueue.sent_at,
+                            DownlinkQueue.created_at,
+                        )
+                        < cutoff,
+                    ),
+                    and_(
+                        DownlinkQueue.status == "failed",
+                        DownlinkQueue.created_at < cutoff,
+                    ),
+                )
             )
             .execution_options(synchronize_session=False)
         )

@@ -23,7 +23,7 @@ def upgrade() -> None:
         "downlink_queue",
         sa.Column(
             "provider_type",
-            sa.String(length=20),
+            sa.String(length=32),
             nullable=False,
             server_default="chirpstack",
         ),
