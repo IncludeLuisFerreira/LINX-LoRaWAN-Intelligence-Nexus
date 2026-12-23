@@ -512,7 +512,7 @@ def test_retry_pending_stops_between_rows(db_session, queued, chirpstack):
         payload=PAYLOAD,
         f_port=10,
         confirmed=False,
-        scheduled_at=FIXED - timedelta(minutes=1),
+        scheduled_at=FIXED - timedelta(seconds=30),
     )
     db_session.add(second)
     db_session.commit()

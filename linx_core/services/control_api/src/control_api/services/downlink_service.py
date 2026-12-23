@@ -161,6 +161,7 @@ class DownlinkService:
                         self._max_queue_size,
                         device.dev_eui,
                     )
+                    db.rollback()
                     raise HTTPException(
                         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                         detail=("Downlink queue is full for this application"),

@@ -157,8 +157,10 @@ gravada em `downlink_queue` com o payload binário original, `f_port`,
 `confirmed`, snapshot de `provider_type` e `attempts=1`, e a rota responde
 `202 {"status": "queued"}`. Erros permanentes de configuração/rejeição
 (`ProviderValidationError`, `ProviderPermanentError`, provedor não suportado)
-retornam `502`/`400` sem entrar na fila. Se a fila `pending` da aplicação
-atingir `DOWNLINK_MAX_QUEUE_SIZE`, a rota responde `503`. Um worker assíncrono
+retornam `502`/`400` sem entrar na fila (com `DOWNLINK_MAX_ATTEMPTS=1`, a
+falha imediata retorna `502` e persiste a linha `failed`). Se a fila
+`pending` da aplicação atingir `DOWNLINK_MAX_QUEUE_SIZE`, a rota responde
+`503`. Um worker assíncrono
 no lifespan (`DOWNLINK_WORKER_ENABLED`) drena a fila com claim atômico
 (`claim_token`), backoff exponencial e estados `pending`, `sent` e `failed`.
 Conexões removidas para provedores não-ChirpStack fazem o item falhar
