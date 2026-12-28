@@ -26,6 +26,13 @@ def test_exchange_name_is_derived_from_app_id():
     assert settings.rabbit_exchange == "linx.telemetry.app-1"
 
 
+def test_canonical_exchange_name_is_derived_from_app_id():
+    settings = ConsumerSettings(app_id="app-1")
+    assert settings.canonical_exchange_name == "linx.telemetry.app-1.events"
+    assert settings.canonical_queue_name == "linx.telemetry.app-1.canonical"
+    assert settings.canonical_binding_key == "tenant.app-1.canonical"
+
+
 def test_defaults():
     settings = ConsumerSettings()
     assert settings.rabbit_prefetch_count == 10

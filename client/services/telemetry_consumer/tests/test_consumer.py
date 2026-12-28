@@ -221,7 +221,7 @@ def test_open_declares_topology(monkeypatch):
     assert consumer._queue.bound[1] == "application.app-1.#"
     assert consumer._canonical_queue.name == ("linx.telemetry.app-1.canonical")
     assert consumer._canonical_queue.declared is True
-    assert consumer._canonical_exchange.name == "linx.events"
+    assert consumer._canonical_exchange.name == "linx.telemetry.app-1.events"
     assert consumer._canonical_exchange.declared is True
     assert consumer._canonical_queue.bound[1] == "tenant.app-1.canonical"
     assert consumer._dlq.name == "linx.telemetry.app-1.dlq"

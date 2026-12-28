@@ -1,3 +1,4 @@
+from linx_shared.messaging.events import canonical_exchange
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -236,7 +237,7 @@ class ConsumerSettings(BaseSettings):
 
     @property
     def canonical_exchange_name(self) -> str:
-        return "linx.events"
+        return canonical_exchange(self.app_id)
 
     @property
     def canonical_queue_name(self) -> str:
