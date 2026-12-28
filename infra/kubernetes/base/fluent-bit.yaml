@@ -95,6 +95,8 @@ spec:
           env:
             - name: AWS_REGION
               value: us-east-2
+            # Default dev (igual ao Terraform com environment=dev); os
+            # overlays/patches de ambiente sobrescrevem por ambiente.
             - name: LOG_GROUP_NAME
               value: /linx/dev/k3s/containers
             - name: NODE_NAME

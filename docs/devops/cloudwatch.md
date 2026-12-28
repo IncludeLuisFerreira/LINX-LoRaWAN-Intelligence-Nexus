@@ -48,7 +48,7 @@ antes de enviar a linha.
 
 | Item | Valor |
 | --- | --- |
-| Log Group | `/linx/dev/k3s/containers` |
+| Log Group | `/linx/dev/k3s/containers` (dev) / `/linx/prod/k3s/containers` (prod) |
 | Retenção | `log_retention_days` (default **7 dias**) |
 | Streams | prefixo `<nome-do-nó>-` |
 | Métrica de erro total | `LINX/Application/LogErrors` |
@@ -56,11 +56,12 @@ antes de enviar a linha.
 | Filtro de métrica | `{ $.level = "ERROR" || $.level = "CRITICAL" }` |
 | Tópico de alarmes | `linx-dev-alerts` (SNS) |
 
-> **Acoplamento de ambiente:** o Terraform deriva o Log Group de
-> `${var.environment}`, mas `infra/kubernetes/base/fluent-bit.yaml` hardcodes
-> `/linx/dev/k3s/containers` e usa `auto_create_group false`. Ao trocar
-> `environment`, atualize o manifesto junto; caso contrário o agente tenta
-> escrever em `/linx/dev/...` e os logs são descartados sem erro visível.
+> **Ambiente:** o Terraform deriva o Log Group de `${var.environment}`
+> (`/linx/<environment>/k3s/containers`) e o Fluent Bit usa `auto_create_group
+> false`. O base tem default `dev`; cada overlay de deploy aplica o patch `dev`
+> e os wrappers `infra/kubernetes/overlays/prod/<deploy>` aplicam `prod`. Aplique
+> o kustomize do mesmo ambiente do Terraform para o agente não escrever no grupo
+> errado (o `k8s-ci` valida `LOG_GROUP_NAME` em todos os overlays).
 >
 > **Pendência conhecida:** o Terraform usa `environment = "dev"`, enquanto o
 > ConfigMap `linx-config` define `ENVIRONMENT=production` para os serviços. Os
@@ -318,7 +319,9 @@ estiver com ALB habilitado, mostrar a seção de ALB como bônus.
    kubectl -n linx rollout status ds/fluent-bit
    ```
    Não use `kubectl apply -k infra/kubernetes` nesta etapa: o kustomize aplica
-   todos os workloads e esta entrega só precisa do Fluent Bit.
+   todos os workloads e esta entrega só precisa do Fluent Bit. Em prod, aplique
+   o patch de prod (`kubectl kustomize infra/kubernetes/overlays/prod/<deploy>`
+   ou `kubectl apply -k infra/kubernetes/overlays/prod/<deploy>`).
 3. Gere um log de teste e confirme que ele chega em
    `/linx/dev/k3s/containers`.
 
@@ -333,10 +336,14 @@ Terraform, crie o novo, troque o Fluent Bit, valide e só então remova o antigo
 ## Verificação
 
 ```bash
-terraform -chdir=infra/terraform fmt -check
-terraform -chdir=infra/terraform validate
-terraform -chdir=infra/terraform plan
-terraform -chdir=infra/terraform test
+cd infra/terraform
+terraform fmt -check -recursive
+terraform init -backend=false
+terraform validate
+terraform test
+# plan local (com credenciais do profile):
+terraform init -backend-config=environments/dev.backend.hcl
+terraform plan -var-file=terraform.tfvars
 
 aws cloudwatch list-dashboards --region us-east-2 \
   --dashboard-name-prefix linx-dev-dashboard-

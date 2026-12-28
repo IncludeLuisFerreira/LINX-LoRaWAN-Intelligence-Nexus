@@ -118,6 +118,8 @@ jobs:
           # Fluent Bit envia logs dos containers ao CloudWatch (#339).
           echo "$out" | grep -q "^kind: DaemonSet$"
           echo "$out" | grep -q "^  name: fluent-bit$"
+          # #453: LOG_GROUP_NAME do kustomize raiz (dev) igual ao Terraform.
+          echo "$out" | grep -A2 "name: LOG_GROUP_NAME" | grep -q "value: /linx/dev/k3s/containers"
           # Backup diário do PostgreSQL em CronJob (#107).
           echo "$out" | grep -q "^kind: CronJob$"
           echo "$out" | grep -A2 "^  name: postgres-backup$" | grep -q "namespace: linx"
@@ -187,3 +189,19 @@ jobs:
           # Base continua sem o runtime DinD.
           base="$(kubectl kustomize infra/kubernetes)"
           ! echo "$base" | grep -q "name: dind-rootless"
+      - name: Validar LOG_GROUP_NAME em todos os overlays de deploy (#453)
+        run: |
+          for ov in dockerhub ecr nodeport network-policies platform dev-dind-rootless; do
+            out="$(kubectl kustomize "infra/kubernetes/overlays/$ov")"
+            test -n "$out"
+            echo "$out" | grep -A2 "name: LOG_GROUP_NAME" | grep -q "value: /linx/dev/k3s/containers" \
+              || { echo "LOG_GROUP_NAME dev ausente/errado no overlay $ov"; exit 1; }
+          done
+          for ov in dockerhub ecr nodeport network-policies platform; do
+            out="$(kubectl kustomize "infra/kubernetes/overlays/prod/$ov")"
+            test -n "$out"
+            echo "$out" | grep -A2 "name: LOG_GROUP_NAME" | grep -q "value: /linx/prod/k3s/containers" \
+              || { echo "LOG_GROUP_NAME prod ausente/errado no overlay prod/$ov"; exit 1; }
+            ! echo "$out" | grep -q "value: /linx/dev/k3s/containers" \
+              || { echo "overlay prod/$ov ainda aponta para /linx/dev"; exit 1; }
+          done

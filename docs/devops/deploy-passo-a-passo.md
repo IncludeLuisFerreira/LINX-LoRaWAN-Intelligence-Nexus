@@ -22,10 +22,16 @@ aws sts get-caller-identity --profile linx-dev
 
 ```bash
 cd infra/terraform
-terraform init
+# state por ambiente: use environments/prod.backend.hcl para prod
+terraform init -backend-config=environments/dev.backend.hcl
 terraform plan -out=tfplan
 terraform apply tfplan
 ```
+
+> O state antigo na chave raiz `terraform.tfstate` migra uma única vez com
+> backup: veja `infra/terraform/README.md` (seção de migração para `env/dev`).
+> O `plan` também pode ser disparado manualmente pelo workflow
+> `terraform-ci.yml` (`workflow_dispatch` protegido por OIDC/Environment).
 
 Guarde os outputs:
 

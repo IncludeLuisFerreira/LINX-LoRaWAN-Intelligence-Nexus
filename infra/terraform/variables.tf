@@ -22,8 +22,8 @@ variable "environment" {
   default     = "dev"
 
   validation {
-    condition     = can(regex("^[a-z0-9-]{1,12}$", var.environment))
-    error_message = "environment deve ter até 12 caracteres: letras minúsculas, números e hífen."
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "environment deve ser dev ou prod."
   }
 }
 

@@ -3,12 +3,16 @@
 Infraestrutura da sandbox LINX em `us-east-2`: VPC com duas subnets públicas,
 um master K3s e `node_count` workers em EC2, IAM de menor privilégio, token no
 SSM Parameter Store, CloudWatch (log group, métricas, alarmes e SNS) e ALB
-opcional. O estado fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10).
+opcional. O state fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10),
+em **um bucket único** com chave por ambiente (`env/dev/terraform.tfstate` e
+`env/prod/terraform.tfstate`).
 
-> O antigo workflow `.github/workflows/terraform.yml` foi removido. Não há
-> `apply`/`destroy` automatizado: as operações são locais, com credenciais
-> próprias, e o deploy dos manifests é manual (veja
-> [`docs/devops/k3s-aws-ci-cd.md`](../../docs/devops/k3s-aws-ci-cd.md)).
+> O CI de `.github/workflows/terraform-ci.yml` roda apenas `fmt -check`,
+> `validate -backend=false` e `test` (com `mock_provider`) em PR/push. Não há
+> `apply`/`destroy` automatizado: o `plan` via GitHub Actions é somente
+> `workflow_dispatch` em `main`, protegido por Environment + OIDC, e o `apply`
+> é local, com credenciais próprias. Veja
+> [`docs/devops/k3s-aws-ci-cd.md`](../../docs/devops/k3s-aws-ci-cd.md).
 
 ## O que é provisionado
 
@@ -18,7 +22,7 @@ opcional. O estado fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10
 | Computação | 1 master K3s (`t3.small`) + `node_count` workers (`t3.small`), Ubuntu 22.04, IP público, IMDSv2 obrigatório, root EBS gp3 20 GiB criptografado. |
 | K3s | Server com `--secrets-encryption`; token gerado por `random_password`, salvo em `/linx/k3s/token` (SSM `SecureString`) e buscado no first boot via instance profile. |
 | IAM | Role/instance profile `linx-k3s-node` com CloudWatch Logs/Metrics, leitura dos parâmetros SSM do projeto e `kms:Decrypt` na chave `alias/aws/ssm`. Sem chaves de acesso estáticas. |
-| Observabilidade | Log Group `/linx/dev/k3s/containers`, dois filtros de métrica, tópico SNS, alarmes de CPU/status/erros, três dashboards por domínio e quatro consultas Logs Insights. O Fluent Bit é um DaemonSet em `infra/kubernetes/base/fluent-bit.yaml`, aplicado separadamente. |
+| Observabilidade | Log Group `/linx/${var.environment}/k3s/containers`, dois filtros de métrica, tópico SNS, alarmes de CPU/status/erros, três dashboards por domínio e quatro consultas Logs Insights. O Fluent Bit é um DaemonSet em `infra/kubernetes/base/fluent-bit.yaml`, com `LOG_GROUP_NAME` ajustado por overlay/patch de ambiente, aplicado separadamente. |
 | ALB | Opt-in (`enable_alb = true`), público, em duas AZs. Target groups `instance` na 30080 (`identity-api`, health `GET /health`) e na 30081 (`frontend`, health `GET /`), além do listener dedicado 8080 para o CloudFront da SPA. HTTP 80 e HTTPS 443 opcional via certificado ACM. |
 | Segredos da app | Parâmetro SSM opcional `/linx/app-secrets` (`SecureString`, env-file) criado só quando `linx_app_secrets_env` é informado. |
 | Backup | Bucket S3 `linx-backups-<hex>` com versioning, SSE-S3, Public Access Block e lifecycle de 7 dias (`postgres/`); o CronJob `postgres-backup` sobe o dump diário. Policy mínima `PostgresBackupS3` no role do nó. |
@@ -61,39 +65,52 @@ aws s3api get-public-access-block --bucket "$BUCKET" --region "$AWS_REGION"
 > `terraform.tfstate.tflock` no S3 e não exige DynamoDB.
 
 > Se `create-bucket` falhar com `BucketAlreadyExists`, troque
-> `linx-k3s-tfstate` por um nome globalmente único no comando acima e no bloco
-> `backend "s3"` de `main.tf`.
+> `linx-k3s-tfstate` por um nome globalmente único nos arquivos
+> `environments/dev.backend.hcl` e `environments/prod.backend.hcl`.
+
+O backend é parcial em `main.tf` (`backend "s3" {}`); bucket, key, região e
+`use_lockfile` vêm de `environments/<environment>.backend.hcl`. Os dois
+ambientes compartilham o bucket, mas têm state e lock separados pela key.
 
 Depois:
 
 ```bash
-terraform -chdir=infra/terraform init
-terraform -chdir=infra/terraform plan
+terraform -chdir=infra/terraform init \
+  -backend-config=environments/dev.backend.hcl
+terraform -chdir=infra/terraform plan -var-file=terraform.tfvars
 ```
 
-### Migrar um state local antigo (se aplicável)
+Para o ambiente `prod`, use `environments/prod.backend.hcl` e um tfvars com
+`environment = "prod"` (o nome do arquivo de tfvars é livre; o default é
+`terraform.tfvars`). A variável `environment` aceita apenas `dev` ou `prod`.
 
-Se o cluster foi criado **antes** do backend S3 e o state ainda está em
-`infra/terraform/terraform.tfstate`, migre-o com o bucket vazio para o
-Terraform não tentar criar um segundo cluster:
+### Migração única do state raiz para `env/dev` (dev)
+
+O state atual do ambiente dev está na chave raiz `terraform.tfstate` do bucket
+`linx-k3s-tfstate`. A configuração nova **não** mantém compatibilidade
+simultânea com a chave raiz: faça a migração uma única vez, com backup e sem
+outro `terraform` rodando no mesmo bucket.
 
 ```bash
+BUCKET=linx-k3s-tfstate
+BACKUP="/tmp/linx-k3s-tfstate-raiz-$(date -u +%Y%m%dT%H%M%SZ).json"
+aws s3 cp "s3://${BUCKET}/terraform.tfstate" "$BACKUP"
+test -s "$BACKUP"
+
 cd infra/terraform
-cp /caminho/do/state/antigo/terraform.tfstate .
-terraform init -migrate-state   # confirme "yes" para copiar ao S3
-terraform plan                  # esperado: "No changes"
+terraform init -backend-config=environments/dev.backend.hcl -migrate-state
+# confirme "yes" para copiar o state para env/dev/terraform.tfstate
+terraform plan -var-file=terraform.tfvars   # esperado: "No changes"
 ```
 
-Se o `init -migrate-state` não oferecer a cópia, envie manualmente:
+Guarde o backup até validar o `plan`. O `prod` começa novo em
+`env/prod/terraform.tfstate`, sem herdar nem migrar o state raiz. Depois da
+migração, a fonte de verdade do dev é `env/dev/terraform.tfstate`; não rode
+mais comandos com a configuração antiga apontando para a chave raiz.
 
-```bash
-terraform init
-terraform state push terraform.tfstate
-terraform plan
-```
-
-Depois da migração, a fonte de verdade é o S3 e o arquivo local pode ser
-removido.
+Se um state local antigo (anterior ao backend S3) ainda existir, copie-o para
+`infra/terraform/terraform.tfstate` antes do `init -migrate-state` acima; o
+Terraform oferece a cópia para o S3 também.
 
 ## Variáveis
 
@@ -136,7 +153,7 @@ aws login --region us-east-2 --profile linx-dev
 export AWS_PROFILE=linx-dev
 
 cd infra/terraform
-terraform init
+terraform init -backend-config=environments/dev.backend.hcl
 terraform plan -var-file=terraform.tfvars
 terraform apply -var-file=terraform.tfvars
 ```
@@ -152,9 +169,9 @@ permanece):
 terraform destroy -var-file=terraform.tfvars
 ```
 
-> O state remoto é compartilhado. Não rode dois `apply` ao mesmo tempo: o lock
-> nativo do S3 serializa as operações, mas o segundo comando falha enquanto o
-> primeiro estiver em execução.
+> O state é por ambiente (`env/dev` e `env/prod`). Não rode dois `apply` no
+> mesmo ambiente ao mesmo tempo: o lock nativo do S3 serializa as operações,
+> mas o segundo comando falha enquanto o primeiro estiver em execução.
 
 ### Atualização de um cluster já existente
 
@@ -346,7 +363,7 @@ verifique os pods depois da reescrita.
 A role `linx-k3s-node` (inline policy de mesmo nome) permite apenas:
 
 - `logs:CreateLogStream`, `logs:PutLogEvents` e `logs:DescribeLogStreams` no
-  Log Group `/linx/dev/k3s/containers` e seus streams;
+  Log Group `/linx/${var.environment}/k3s/containers` e seus streams;
 - `logs:DescribeLogGroups` em `*` (a API não tem recurso por grupo);
 - `cloudwatch:PutMetricData` em `*` (idem);
 - `ssm:GetParameter`/`ssm:GetParameters` em `/linx/k3s/token` e no parâmetro de
@@ -384,17 +401,23 @@ curl -s -H "X-aws-ec2-metadata-token: $TOKEN" \
 
 ## CloudWatch e SNS
 
-O Terraform cria o Log Group `/linx/dev/k3s/containers`, dois filtros de métrica
-(`LINX/Application/LogErrors` e `LogErrorsByService`), o tópico SNS
-`linx-<environment>-alerts`, os alarmes, três dashboards por domínio e quatro
-consultas Logs Insights salvas.
+O Terraform cria o Log Group `/linx/${var.environment}/k3s/containers`, dois
+filtros de métrica (`LINX/Application/LogErrors` e `LogErrorsByService`), o
+tópico SNS `linx-<environment>-alerts`, os alarmes, três dashboards por domínio
+e quatro consultas Logs Insights salvas. O nome do Log Group é a fonte de verdade
+para o `LOG_GROUP_NAME` do Fluent Bit.
 
-O Fluent Bit é um DaemonSet aplicado separadamente. Depois do `terraform apply`,
-aplique **somente** o manifesto do agente para não arrastar outras mudanças do
-kustomize:
+O Fluent Bit é um DaemonSet aplicado separadamente. O base tem default `dev`
+(`/linx/dev/k3s/containers`); cada overlay de deploy aplica o patch `dev`, e os
+wrappers `infra/kubernetes/overlays/prod/<deploy>` aplicam `prod`
+(`/linx/prod/k3s/containers`). Depois do `terraform apply`, aplique **somente** o
+manifesto/overlay do agente para não arrastar outras mudanças do kustomize:
 
 ```bash
+# dev (equivale ao base/fluent-bit.yaml)
 kubectl apply -f infra/kubernetes/base/fluent-bit.yaml
+# prod
+kubectl kustomize infra/kubernetes/overlays/prod/nodeport | kubectl apply -f -
 kubectl -n linx rollout status ds/fluent-bit
 ```
 

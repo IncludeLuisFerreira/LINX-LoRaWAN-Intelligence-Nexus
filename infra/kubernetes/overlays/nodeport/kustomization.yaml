@@ -3,6 +3,24 @@ kind: Kustomization
 resources:
   - ../../base
 patches:
+  - target:
+      kind: DaemonSet
+      name: fluent-bit
+      namespace: linx
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: fluent-bit
+        namespace: linx
+      spec:
+        template:
+          spec:
+            containers:
+              - name: fluent-bit
+                env:
+                  - name: LOG_GROUP_NAME
+                    value: /linx/dev/k3s/containers
   - patch: |-
       apiVersion: v1
       kind: Service

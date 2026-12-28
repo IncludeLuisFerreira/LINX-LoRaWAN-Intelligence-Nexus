@@ -23,12 +23,10 @@ terraform {
     }
   }
 
-  backend "s3" {
-    bucket       = "linx-k3s-tfstate" # nome globalmente único (ver README)
-    key          = "terraform.tfstate"
-    region       = "us-east-2"
-    use_lockfile = true # lock nativo no S3 (sem DynamoDB)
-  }
+  # Configuração parcial: bucket/key/region/use_lockfile vêm de
+  # environments/<environment>.backend.hcl (state por ambiente).
+  # Uso: terraform init -backend-config=environments/dev.backend.hcl
+  backend "s3" {}
 }
 
 provider "aws" {

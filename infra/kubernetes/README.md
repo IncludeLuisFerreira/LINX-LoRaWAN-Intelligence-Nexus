@@ -428,7 +428,8 @@ kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern '*identity_api*'
 ## Logs no CloudWatch
 
 O DaemonSet `fluent-bit` (`base/fluent-bit.yaml`) envia os logs de todos os
-containers para o Log Group `/linx/dev/k3s/containers` no CloudWatch.
+containers para o Log Group `/linx/<environment>/k3s/containers` no CloudWatch
+(mesmo nome de `aws_cloudwatch_log_group.k3s.name` no Terraform).
 
 - **Input:** tail de `/var/log/containers/*.log` (hostPath `/var/log` somente
   leitura), parser CRI e tag `kube.*`.
@@ -449,15 +450,20 @@ O Terraform cria o Log Group, os filtros de métrica, o SNS, os alarmes, os
 dashboards e as consultas salvas. O manifesto do Fluent Bit não cria nenhum
 desses recursos.
 
-> O `LOG_GROUP_NAME` acima é hardcoded em `/linx/dev/k3s/containers` e
-> `auto_create_group` é `false`. Ao trocar `environment` no Terraform, atualize
-> este manifesto; caso contrário o agente escreve no grupo errado.
+> `auto_create_group` é `false`. O base usa o default `dev`
+> (`/linx/dev/k3s/containers`); cada overlay de deploy carrega o patch de
+> ambiente `dev` e os wrappers `overlays/prod/<deploy>` carregam o patch `prod`
+> (`/linx/prod/k3s/containers`). O `k8s-ci` valida `LOG_GROUP_NAME` em todos os
+> overlays. Ao criar um overlay novo, inclua o patch do ambiente.
 
-Durante a migração do nome do Log Group, aplique **somente** este manifesto para
-não arrastar outras mudanças do kustomize:
+Para aplicar somente o agente no ambiente desejado (sem arrastar outras mudanças
+do kustomize), use o patch do ambiente no rollout:
 
 ```bash
+# dev
 kubectl apply -f infra/kubernetes/base/fluent-bit.yaml
+# prod (ou outro workload de prod)
+kubectl kustomize infra/kubernetes/overlays/prod/nodeport | kubectl apply -f -
 kubectl -n linx rollout status ds/fluent-bit
 ```
 
@@ -482,6 +488,17 @@ explícito para o laboratório:
 
 ```bash
 kubectl apply -k infra/kubernetes/overlays/dockerhub
+```
+
+Os overlays existentes (`dockerhub`, `ecr`, `nodeport`, `network-policies`,
+`platform`, `dev-dind-rootless`) aplicam o patch `dev` de `LOG_GROUP_NAME`.
+Para produção, use os wrappers `infra/kubernetes/overlays/prod/<overlay>`
+(`dockerhub`, `ecr`, `nodeport`, `network-policies`, `platform`), que herdam o
+overlay de deploy e trocam o `LOG_GROUP_NAME` para `/linx/prod/k3s/containers`.
+`dev-dind-rootless` é exclusivo de dev/laboratório e não tem wrapper de prod:
+
+```bash
+kubectl apply -k infra/kubernetes/overlays/prod/platform
 ```
 
 ### Exemplo ECR (AWS/empresa)
@@ -962,7 +979,8 @@ credenciais.
 ### CI e lacunas
 
 - `k8s-ci` valida render kustomize/overlays (allowlists no base e default-deny
-  no overlay opt-in), asserts de `enabled_regions`, vhost `/`, regex de
+  no overlay opt-in), `LOG_GROUP_NAME` por ambiente em todos os overlays e
+  wrappers de prod, asserts de `enabled_regions`, vhost `/`, regex de
   permissões RabbitMQ, Secrets referenciados e ausência de `linx-secrets` nos
   novos workloads.
 - `ingress-ci` valida topologia compose, K8s MQTT/NetworkPolicies/BasicStation/

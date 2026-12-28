@@ -1,0 +1,108 @@
+name: terraform-ci
+
+on:
+  pull_request:
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-ci.yml"
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - "infra/terraform/**"
+      - ".github/workflows/terraform-ci.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Ambiente alvo do plan"
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+        default: dev
+      key_name:
+        description: "EC2 Key Pair existente (var.key_name)"
+        required: true
+        type: string
+      ssh_cidr:
+        description: "CIDR /32 de origem para SSH (var.ssh_cidr)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: fmt, validate e test (sem credenciais AWS)
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.10.5"
+
+      - name: terraform fmt -check
+        run: terraform fmt -check -recursive
+
+      - name: terraform init (backend=false)
+        run: terraform init -backend=false -input=false
+
+      - name: terraform validate
+        run: terraform validate -no-color
+
+      - name: terraform test (mock_provider)
+        run: terraform test -no-color
+
+  plan:
+    name: plan (${{ inputs.environment }}, workflow_dispatch protegido)
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: terraform-plan-${{ inputs.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: terraform-plan-${{ inputs.environment }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Configurar credenciais AWS via OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_TERRAFORM_PLAN_ROLE_ARN }}
+          role-session-name: terraform-plan-${{ inputs.environment }}
+          aws-region: us-east-2
+
+      - name: terraform init (backend por ambiente)
+        run: terraform init -backend-config="environments/${{ inputs.environment }}.backend.hcl" -input=false -reconfigure
+
+      - name: terraform validate
+        run: terraform validate -no-color
+
+      - name: terraform plan
+        env:
+          TF_VAR_key_name: ${{ inputs.key_name }}
+          TF_VAR_ssh_cidr: ${{ inputs.ssh_cidr }}
+        run: |
+          terraform plan -input=false -lock=false -no-color \
+            -var="environment=${{ inputs.environment }}"
