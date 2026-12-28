@@ -15,7 +15,7 @@ por pod.
 | Entrada | AMQP 0-9-1 | `5672` | Consumo da fila `linx.telemetry.<APP_ID>` (`RABBIT_URL`). |
 | Entrada | HTTP/REST | `8000` | `GET /health`, `GET /telemetry` (`HTTP_PORT`). |
 | Entrada | WebSocket | `8000` | `WS /ws/telemetry/{app_id}`. |
-| Entrada | gRPC | `50053` | `SyncRule`/`DeleteRule` do `control_api` (#98/#418); sobe só com `TENANT_AGENT_SERVICE_TOKEN`. |
+| Entrada | gRPC | `50053` | `SyncRule`/`DeleteRule` do `control_api` (#98/#418); sobe só com `APP_SERVICE_TOKEN` derivado da `APP_ID`. |
 | Saída | PostgreSQL/TimescaleDB | `5432` | Pool `asyncpg` (`DB_*`). |
 
 No `client/docker-compose.yml` a porta interna `8000` é publicada em
@@ -155,9 +155,11 @@ nunca é interpolado no código da expressão.
 - Regras de outro `app_id` são descartadas (defesa em profundidade).
 - Violações aparecem no `/health` (`rules_evaluated`, `violations`,
   `rule_errors`, `alerts_reported`, `alerts_report_failed`) e no log.
-- O receptor gRPC (`SyncRule`/`DeleteRule`, #98/#418) faz upsert/delete na
+- O receptor gRPC (`SyncRule`/`DeleteRule`, #98/#418) valida o Bearer contra
+  o `APP_SERVICE_TOKEN` derivado da própria `APP_ID`, faz upsert/delete na
   tabela `rules` do próprio `APP_ID` e invalida o cache, então a mudança vale
-  na próxima telemetria sem esperar o TTL.
+  na próxima telemetria sem esperar o TTL. O upsert nunca altera `app_id` e
+  rejeita um `rule_id` que pertença a outra aplicação.
 
 ## ReportViolation (#419)
 
@@ -203,7 +205,7 @@ telemetria (RabbitMQ) → insert_event → RulesEngine.evaluate_all
 | `CONTROL_API_GRPC_CA_CERT_PATH` | vazio | CA do servidor para mTLS (os três caminhos juntos). |
 | `CONTROL_API_GRPC_CERT_CHAIN_PATH` | vazio | Certificado de cliente para mTLS. |
 | `CONTROL_API_GRPC_PRIVATE_KEY_PATH` | vazio | Chave privada do cliente para mTLS. |
-| `TENANT_AGENT_SERVICE_TOKEN` | vazio | Token do receptor gRPC (`>= 32` chars, sem placeholder); vazio desabilita o servidor (#98/#418). |
+| `APP_SERVICE_TOKEN` | vazio | Token do receptor gRPC derivado de `APP_ID` + `APP_SERVICE_TOKEN_PEPPER` (`>= 32` chars, sem placeholder); vazio desabilita o servidor (#98/#418/#437). |
 | `TENANT_AGENT_GRPC_HOST` | `127.0.0.1` | Bind do receptor gRPC. Use `0.0.0.0` explicitamente em rede interna controlada (Compose). |
 | `TENANT_AGENT_GRPC_PORT` | `50053` | Porta do receptor gRPC (`0` escolhe uma porta efêmera). |
 | `TELEMETRY_SERVICE_TOKEN` | **obrigatório** | Token do REST `/telemetry`; rejeita placeholders. |

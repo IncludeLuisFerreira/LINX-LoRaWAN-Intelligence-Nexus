@@ -414,6 +414,23 @@ PY
   force_key "$CLIENT_ENV" EDGE_SERVICE_TOKEN "$edge_service_token"
   ensure_secret "$CLIENT_ENV" STREAM_TICKET_SECRET
   ensure_key "$CLIENT_ENV" APP_ID "app-abc123"
+  local app_id app_pepper app_service_token
+  app_id="$(env_get "$CLIENT_ENV" APP_ID || true)"
+  app_pepper="$(env_get "$CORE_ENV" APP_SERVICE_TOKEN_PEPPER || true)"
+  app_service_token="$(python3 - "$app_id" "$app_pepper" <<'PY'
+import base64
+import hashlib
+import hmac
+import sys
+
+app_id, pepper = sys.argv[1], sys.argv[2]
+digest = hmac.new(
+    pepper.encode("utf-8"), app_id.encode("utf-8"), hashlib.sha256
+).digest()
+print(base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii"), end="")
+PY
+)"
+  force_key "$CLIENT_ENV" APP_SERVICE_TOKEN "$app_service_token"
   resolve_dev_db_password
 }
 
