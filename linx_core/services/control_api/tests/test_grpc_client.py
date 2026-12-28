@@ -7,6 +7,7 @@ from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.tenant import Tenant
+from linx_shared.security.secrets import derive_app_service_token
 
 from control_api.config import settings
 from control_api.grpc_client import (
@@ -15,19 +16,24 @@ from control_api.grpc_client import (
     TenantAgentTargetResolver,
 )
 
+APP_PEPPER = "control-app-pepper-0123456789abcdef"
+
 
 class FakeTenantServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
     def __init__(self, ack):
         self.ack = ack
         self.requests = []
         self.deletions = []
+        self.metadata = []
 
     def SyncRule(self, request, context):
         self.requests.append(request)
+        self.metadata.append(dict(context.invocation_metadata()))
         return self.ack
 
     def DeleteRule(self, request, context):
         self.deletions.append(request)
+        self.metadata.append(dict(context.invocation_metadata()))
         return self.ack
 
 
@@ -53,9 +59,18 @@ class FakeRule:
     action_type = "downlink"
 
 
+def _client(target, *, pepper=APP_PEPPER, allow_insecure=True):
+    return RuleSyncClient(
+        target_override=target,
+        timeout=2.0,
+        app_service_token_pepper=pepper,
+        allow_insecure=allow_insecure,
+    )
+
+
 def test_sync_rule_sends_proto_payload(fake_tenant_server):
     servicer, target = fake_tenant_server
-    client = RuleSyncClient(target_override=target, timeout=2.0)
+    client = _client(target)
     client.sync(FakeRule(), db=None)
     assert len(servicer.requests) == 1
     request = servicer.requests[0]
@@ -64,6 +79,44 @@ def test_sync_rule_sends_proto_payload(fake_tenant_server):
     assert request.operator == ">"
     assert request.threshold == 40.0
     assert request.action_type == "downlink"
+
+
+def test_sync_rule_sends_token_derived_from_application(fake_tenant_server):
+    servicer, target = fake_tenant_server
+    _client(target).sync(FakeRule(), db=None)
+    expected = derive_app_service_token(
+        str(FakeRule.application_id), APP_PEPPER
+    )
+    assert servicer.metadata[0]["authorization"] == f"Bearer {expected}"
+
+
+def test_sync_rule_tokens_differ_per_application(fake_tenant_server):
+    servicer, target = fake_tenant_server
+    client = _client(target)
+    first = FakeRule()
+    first.application_id = uuid4()
+    second = FakeRule()
+    second.application_id = uuid4()
+    client.sync(first, db=None)
+    client.sync(second, db=None)
+    first_token = servicer.metadata[0]["authorization"]
+    second_token = servicer.metadata[1]["authorization"]
+    assert first_token != second_token
+
+
+def test_sync_rule_fails_closed_without_pepper(
+    monkeypatch, fake_tenant_server
+):
+    servicer, target = fake_tenant_server
+    monkeypatch.setattr(settings, "app_service_token_pepper", "")
+    client = RuleSyncClient(
+        target_override=target,
+        timeout=2.0,
+        allow_insecure=True,
+    )
+    with pytest.raises(RuleSyncError, match="APP_SERVICE_TOKEN_PEPPER"):
+        client.sync(FakeRule(), db=None)
+    assert servicer.requests == []
 
 
 def test_sync_rule_treats_ack_false_as_failure():
@@ -75,9 +128,7 @@ def test_sync_rule_treats_ack_false_as_failure():
     port = server.add_insecure_port("127.0.0.1:0")
     server.start()
     try:
-        client = RuleSyncClient(
-            target_override=f"127.0.0.1:{port}", timeout=2.0
-        )
+        client = _client(f"127.0.0.1:{port}")
         with pytest.raises(RuleSyncError, match="regra inválida"):
             client.sync(FakeRule(), db=None)
     finally:
@@ -86,10 +137,13 @@ def test_sync_rule_treats_ack_false_as_failure():
 
 def test_delete_rule_sends_rule_id(fake_tenant_server):
     servicer, target = fake_tenant_server
-    client = RuleSyncClient(target_override=target, timeout=2.0)
-    client.delete(FakeRule.id, FakeRule.application_id, db=None)
+    _client(target).delete(FakeRule.id, FakeRule.application_id, db=None)
     assert len(servicer.deletions) == 1
     assert servicer.deletions[0].id == str(FakeRule.id)
+    expected = derive_app_service_token(
+        str(FakeRule.application_id), APP_PEPPER
+    )
+    assert servicer.metadata[0]["authorization"] == f"Bearer {expected}"
 
 
 def test_delete_rule_treats_ack_false_as_failure():
@@ -101,9 +155,7 @@ def test_delete_rule_treats_ack_false_as_failure():
     port = server.add_insecure_port("127.0.0.1:0")
     server.start()
     try:
-        client = RuleSyncClient(
-            target_override=f"127.0.0.1:{port}", timeout=2.0
-        )
+        client = _client(f"127.0.0.1:{port}")
         with pytest.raises(RuleSyncError, match="regra não encontrada"):
             client.delete(FakeRule.id, FakeRule.application_id, db=None)
     finally:
@@ -111,23 +163,19 @@ def test_delete_rule_treats_ack_false_as_failure():
 
 
 def test_delete_rule_transport_error_becomes_rule_sync_error():
-    client = RuleSyncClient(target_override="127.0.0.1:1", timeout=0.2)
+    client = _client("127.0.0.1:1")
     with pytest.raises(RuleSyncError):
         client.delete(FakeRule.id, FakeRule.application_id, db=None)
 
 
 def test_sync_rule_transport_error_becomes_rule_sync_error():
-    client = RuleSyncClient(target_override="127.0.0.1:1", timeout=0.2)
+    client = _client("127.0.0.1:1")
     with pytest.raises(RuleSyncError):
         client.sync(FakeRule(), db=None)
 
 
-def test_service_token_refused_over_insecure_channel():
-    client = RuleSyncClient(
-        target_override="127.0.0.1:1",
-        timeout=0.2,
-        service_token="segredo-do-tenant",
-    )
+def test_token_refused_over_insecure_channel():
+    client = _client("127.0.0.1:1", allow_insecure=False)
     with pytest.raises(RuleSyncError, match="insecure"):
         client.sync(FakeRule(), db=None)
 

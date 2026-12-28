@@ -70,8 +70,8 @@ def ensure_agent_report_token(app_settings: ControleSettings) -> None:
 
     Obrigatório quando GRPC_ENABLED=true: o processo falha rápido em vez de
     subir exposto. O valor também não pode coincidir com os outros tokens do
-    sistema (SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN,
-    TENANT_AGENT_SERVICE_TOKEN e APP_SERVICE_TOKEN_PEPPER).
+    sistema (SERVICE_TOKEN, PROVISIONER_SERVICE_TOKEN e
+    APP_SERVICE_TOKEN_PEPPER).
     """
     if not app_settings.grpc_enabled:
         return
@@ -88,9 +88,6 @@ def ensure_agent_report_token(app_settings: ControleSettings) -> None:
     others = {
         "SERVICE_TOKEN": app_settings.service_token,
         "PROVISIONER_SERVICE_TOKEN": app_settings.provisioner_service_token,
-        "TENANT_AGENT_SERVICE_TOKEN": (
-            app_settings.tenant_agent_service_token
-        ),
         "APP_SERVICE_TOKEN_PEPPER": app_settings.app_service_token_pepper,
     }
     for name, value in others.items():

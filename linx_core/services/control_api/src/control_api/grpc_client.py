@@ -4,6 +4,7 @@ from uuid import UUID
 import grpc
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
 from linx_shared.models.application_instance import ApplicationInstance
+from linx_shared.security.secrets import derive_app_service_token
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -39,7 +40,7 @@ class RuleSyncClient:
         resolver: TenantAgentTargetResolver | None = None,
         target_override: str | None = None,
         timeout: float | None = None,
-        service_token: str | None = None,
+        app_service_token_pepper: str | None = None,
         allow_insecure: bool | None = None,
     ) -> None:
         self._resolver = resolver or TenantAgentTargetResolver()
@@ -49,10 +50,10 @@ class RuleSyncClient:
             if timeout is not None
             else settings.tenant_agent_grpc_timeout_seconds
         )
-        self._service_token = (
-            service_token
-            if service_token is not None
-            else settings.tenant_agent_service_token
+        self._app_service_token_pepper = (
+            app_service_token_pepper
+            if app_service_token_pepper is not None
+            else settings.app_service_token_pepper
         )
         self._allow_insecure = (
             allow_insecure
@@ -60,13 +61,16 @@ class RuleSyncClient:
             else settings.tenant_agent_grpc_allow_insecure
         )
 
-    def _metadata(self) -> list[tuple[str, str]]:
-        if not self._service_token:
-            return []
-        return [("authorization", f"Bearer {self._service_token}")]
+    def _metadata(self, application_id: UUID) -> list[tuple[str, str]]:
+        pepper = (self._app_service_token_pepper or "").strip()
+        if not pepper:
+            raise RuleSyncError("APP_SERVICE_TOKEN_PEPPER is not configured")
+        token = derive_app_service_token(str(application_id), pepper)
+        return [("authorization", f"Bearer {token}")]
 
     def sync(self, rule: Rule, db: Session | None) -> None:
-        if self._service_token and not self._allow_insecure:
+        metadata = self._metadata(rule.application_id)
+        if not self._allow_insecure:
             raise RuleSyncError(
                 "refusing to send tenant service token over insecure gRPC; "
                 "configure TLS or set TENANT_AGENT_GRPC_ALLOW_INSECURE=true"
@@ -87,7 +91,7 @@ class RuleSyncClient:
             ack = stub.SyncRule(
                 request,
                 timeout=self._timeout,
-                metadata=self._metadata(),
+                metadata=metadata,
             )
         except grpc.RpcError as exc:
             code = exc.code() if hasattr(exc, "code") else "UNKNOWN"
@@ -108,7 +112,8 @@ class RuleSyncClient:
         db: Session | None,
     ) -> None:
         """Replica a exclusão da regra ao agente do tenant (#418)."""
-        if self._service_token and not self._allow_insecure:
+        metadata = self._metadata(application_id)
+        if not self._allow_insecure:
             raise RuleSyncError(
                 "refusing to send tenant service token over insecure gRPC; "
                 "configure TLS or set TENANT_AGENT_GRPC_ALLOW_INSECURE=true"
@@ -125,7 +130,7 @@ class RuleSyncClient:
             ack = stub.DeleteRule(
                 request,
                 timeout=self._timeout,
-                metadata=self._metadata(),
+                metadata=metadata,
             )
         except grpc.RpcError as exc:
             code = exc.code() if hasattr(exc, "code") else "UNKNOWN"
