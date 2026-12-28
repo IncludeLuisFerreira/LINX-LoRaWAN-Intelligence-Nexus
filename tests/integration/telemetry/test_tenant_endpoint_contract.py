@@ -178,7 +178,7 @@ def test_tenant_endpoint_contract_with_real_stack(
 def test_canonical_ingest_persists_and_serves_from_tenant_edge(
     publish_canonical: Any, db_count: Any
 ) -> None:
-    """Ingestão externa (linx.events) chega ao store local via consumer."""
+    """Ingestão externa em linx.telemetry.<app_id>.events chega ao consumer."""
     dev = "70b3d57ed0010ccc"
     ts = "2026-12-12T14:00:00Z"
     event = {
