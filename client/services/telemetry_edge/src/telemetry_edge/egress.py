@@ -31,24 +31,38 @@ class PinningAsyncBackend:
         addresses = await resolve_public_ips_async(
             host, port, resolver=self._resolver
         )
-        return await self._inner.connect_tcp(
-            str(addresses[0]),
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
-        )
+        last_error: Exception | None = None
+        for address in addresses:
+            try:
+                return await self._inner.connect_tcp(
+                    str(address),
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+        assert last_error is not None
+        raise last_error
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
 
 def install_pinning(transport: Any, *, resolver=None) -> Any:
-    """Instala o backend com pinning em um ``httpx.AsyncHTTPTransport``."""
+    """Instala o backend com pinning em um ``httpx.AsyncHTTPTransport``.
+
+    Falha fechado: um transporte sem o pool/backend esperado nunca segue sem
+    pinning, pois isso reabriria a janela de DNS rebinding.
+    """
     pool = getattr(transport, "_pool", None)
     backend = getattr(pool, "_network_backend", None)
-    if pool is not None and backend is not None:
-        pool._network_backend = PinningAsyncBackend(backend, resolver=resolver)
+    if pool is None or backend is None:
+        raise RuntimeError(
+            "cannot install DNS pinning: transport has no network backend"
+        )
+    pool._network_backend = PinningAsyncBackend(backend, resolver=resolver)
     return transport
 
 

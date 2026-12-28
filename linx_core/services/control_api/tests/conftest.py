@@ -62,6 +62,44 @@ os.environ.setdefault("RABBITMQ_AMQP_URL", "amqp://linx:ci@localhost:5672/")
 os.environ.setdefault("GRPC_ENABLED", "false")
 
 
+@pytest.fixture(autouse=True)
+def _stub_provider_dns(monkeypatch):
+    """Evita DNS real nos testes; rebind.example resolve para loopback."""
+    import socket
+
+    from linx_shared.schemas import network_connection
+    from linx_shared.security.egress import (
+        resolve_outbound_target as real_resolve_outbound_target,
+    )
+
+    def _addrinfo(*addresses: str):
+        return [
+            (
+                socket.AF_INET6 if ":" in address else socket.AF_INET,
+                0,
+                0,
+                "",
+                (address, 443),
+            )
+            for address in addresses
+        ]
+
+    def fake_lookup(hostname, *_args):
+        if hostname == "rebind.example":
+            return _addrinfo("127.0.0.1")
+        return _addrinfo("93.184.216.34")
+
+    def fake_resolve(value: str, *, resolver=None):
+        return real_resolve_outbound_target(
+            value,
+            resolver=resolver or fake_lookup,
+        )
+
+    monkeypatch.setattr(
+        network_connection, "resolve_outbound_target", fake_resolve
+    )
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _ensure_schema() -> None:
     """Garante as tabelas mesmo em um Postgres limpo.

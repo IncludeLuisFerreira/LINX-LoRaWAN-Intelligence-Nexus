@@ -1,14 +1,16 @@
 """Cadeia de autenticação interna edge -> control_api (#367).
 
-As rotas ``/internal/v1/...`` são chamadas apenas pelo integration-edge. Além
-do ``X-Edge-Service-Token``, o edge encaminha a identidade já validada da
-credencial; o backend **não confia** nela e recarrega a credencial do banco
-para revalidar revogação, expiração, aplicação e escopo a cada requisição.
+As rotas ``/internal/v1/...`` são chamadas apenas pelo integration-edge. A
+credencial de serviço é sempre escopada: token derivado por aplicação
+(``X-Edge-Service-Token`` + ``X-Linx-App-Id``) ou assinatura HMAC com
+timestamp. O token global legado não é aceito como credencial em trânsito. O
+edge encaminha a identidade já validada da credencial; o backend **não confia**
+nela e recarrega a credencial do banco para revalidar revogação, expiração,
+aplicação e escopo a cada requisição.
 """
 
 from __future__ import annotations
 
-import secrets
 import uuid
 from datetime import datetime, timezone
 
@@ -60,7 +62,7 @@ async def require_edge_token(
         default=None, alias=EDGE_SIGNATURE_HEADER
     ),
 ) -> None:
-    """Aceita token por aplicação, assinatura HMAC ou token legado."""
+    """Aceita apenas token derivado por aplicação ou assinatura HMAC."""
     if x_linx_app_id is not None:
         if x_edge_service_token is None:
             raise _unauthorized()
@@ -88,19 +90,7 @@ async def require_edge_token(
             return
         raise _unauthorized()
 
-    if x_edge_service_token is None:
-        raise _unauthorized()
-    expected = (settings.edge_service_token or "").strip()
-    if not expected:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Edge service token is not configured",
-        )
-    if not secrets.compare_digest(
-        x_edge_service_token.strip().encode("utf-8"),
-        expected.encode("utf-8"),
-    ):
-        raise _unauthorized()
+    raise _unauthorized()
 
 
 def _is_expired(value: datetime) -> bool:

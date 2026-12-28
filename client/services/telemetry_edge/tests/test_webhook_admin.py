@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import socket
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -11,6 +12,9 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
+from linx_shared.security.egress import (
+    resolve_outbound_target_async as real_resolve_outbound_target_async,
+)
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -31,6 +35,32 @@ from telemetry_edge.webhook_dispatch import (
 from tests.tokens import token_for
 
 BASE_URL = "http://tenant-edge.test"
+
+
+def _addrinfo(*addresses: str):
+    return [
+        (
+            socket.AF_INET6 if ":" in address else socket.AF_INET,
+            0,
+            0,
+            "",
+            (address, 443),
+        )
+        for address in addresses
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    async def fake_resolve(url: str):
+        return await real_resolve_outbound_target_async(
+            url,
+            resolver=lambda *_args: _addrinfo("93.184.216.34"),
+        )
+
+    monkeypatch.setattr(
+        webhook_admin_module, "resolve_outbound_target_async", fake_resolve
+    )
 
 
 class FakeAdminRepository:
@@ -345,6 +375,61 @@ async def test_webhook_admin_rejects_private_http_url(context):
     assert created_private.status_code == 422
     assert patched.status_code == 422
     assert repository.create_calls == []
+
+
+async def test_create_rejects_hostname_resolving_private(context, monkeypatch):
+    app_id, application, repository = context
+
+    async def private_resolve(url: str):
+        return await real_resolve_outbound_target_async(
+            url,
+            resolver=lambda *_args: _addrinfo("127.0.0.1"),
+        )
+
+    monkeypatch.setattr(
+        webhook_admin_module, "resolve_outbound_target_async", private_resolve
+    )
+    async with await _client(application) as client:
+        created = await client.post(
+            "/internal/v1/webhooks",
+            headers=_headers(app_id),
+            json={"url": "https://rebind.example/hook"},
+        )
+
+    assert created.status_code == 422
+    assert repository.create_calls == []
+
+
+async def test_update_rejects_hostname_resolving_private(context, monkeypatch):
+    app_id, application, repository = context
+    async with await _client(application) as client:
+        created = await client.post(
+            "/internal/v1/webhooks",
+            headers=_headers(app_id),
+            json={"url": "https://example.test/hook"},
+        )
+        assert created.status_code == 201, created.text
+
+        async def private_resolve(url: str):
+            return await real_resolve_outbound_target_async(
+                url,
+                resolver=lambda *_args: _addrinfo("10.0.0.5"),
+            )
+
+        monkeypatch.setattr(
+            webhook_admin_module,
+            "resolve_outbound_target_async",
+            private_resolve,
+        )
+        patched = await client.patch(
+            f"/internal/v1/webhooks/{created.json()['id']}",
+            headers=_headers(app_id),
+            json={"url": "https://rebind.example/new"},
+        )
+
+    assert patched.status_code == 422
+    stored = repository.endpoints[UUID(created.json()["id"])]
+    assert stored.url == "https://example.test/hook"
 
 
 async def test_missing_or_invalid_service_token_is_401(context):

@@ -21,7 +21,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
-from linx_shared.security.egress import validate_outbound_url
+from linx_shared.security.egress import (
+    OutboundURLError,
+    resolve_outbound_target,
+    validate_outbound_url,
+)
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -42,6 +46,17 @@ router = APIRouter(
 )
 
 DEFAULT_EVENTS = ["up"]
+
+
+def _ensure_public_destination(url: str) -> None:
+    """Valida sintaxe e resolução DNS pública antes de encaminhar ao edge."""
+    try:
+        resolve_outbound_target(url)
+    except OutboundURLError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
 
 class WebhookEndpointCreate(BaseModel):
@@ -155,6 +170,7 @@ def create_webhook(
     credential: ApiCredential = Depends(require_scope("webhooks:write")),
 ) -> WebhookEndpointCreated:
     _ensure_app(credential, app_id)
+    _ensure_public_destination(payload.url)
     response = _proxy(
         "POST",
         WEBHOOKS_PATH,
@@ -210,6 +226,8 @@ def update_webhook(
         for key, value in payload.model_dump(exclude_unset=True).items()
         if value is not None
     }
+    if "url" in changes:
+        _ensure_public_destination(changes["url"])
     response = _proxy(
         "PATCH",
         f"{WEBHOOKS_PATH}/{webhook_id}",

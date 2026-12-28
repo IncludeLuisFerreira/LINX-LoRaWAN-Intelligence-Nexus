@@ -176,6 +176,21 @@ def test_create_invalid_config_422(application, jwt_private_key):
     assert response.status_code == 422
 
 
+def test_create_rejects_hostname_resolving_private(
+    application, jwt_private_key, db_session
+):
+    response = client.post(
+        _url(application),
+        json=_payload(
+            config={**TTN_CONFIG, "base_url": "https://rebind.example"}
+        ),
+        headers=_jwt_headers(jwt_private_key, application.tenant_id),
+    )
+
+    assert response.status_code == 422
+    assert db_session.query(NetworkConnection).count() == 0
+
+
 def test_duplicate_name_returns_409(application, jwt_private_key):
     _create(application, jwt_private_key)
 

@@ -360,3 +360,29 @@ def test_retry_record_preserves_backoff_schedule():
     )
     assert replace(record, attempts=1).attempts == 1
     assert BACKOFF_SCHEDULE[:6] == (5, 25, 120, 600, 1800, 3600)
+
+
+async def test_ipv6_endpoint_url_is_delivered():
+    endpoint = _endpoint()
+    endpoint.url = "https://[2001:4860:4860::8888]/hook"
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, request=request)
+
+    service = WebhookDeliveryService(
+        InMemoryDeliveryRepository(),
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        record = await service.deliver(
+            endpoint, uuid4(), "up", {"dev_eui": "aabbcc"}
+        )
+    finally:
+        await service.close()
+
+    assert record is not None
+    assert record.status == "success"
+    assert len(seen) == 1
+    assert seen[0].url.host == "2001:4860:4860::8888"

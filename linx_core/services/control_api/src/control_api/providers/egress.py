@@ -24,23 +24,34 @@ class PinningSyncBackend:
         socket_options=None,
     ):
         addresses = resolve_public_ips(host, port, resolver=self._resolver)
-        return self._inner.connect_tcp(
-            str(addresses[0]),
-            port,
-            timeout=timeout,
-            local_address=local_address,
-            socket_options=socket_options,
-        )
+        last_error: Exception | None = None
+        for address in addresses:
+            try:
+                return self._inner.connect_tcp(
+                    str(address),
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+        assert last_error is not None
+        raise last_error
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
 
 
 def install_pinning(transport: Any, *, resolver=None) -> Any:
+    """Instala o pinning no transporte; falha fechado sem backend esperado."""
     pool = getattr(transport, "_pool", None)
     backend = getattr(pool, "_network_backend", None)
-    if pool is not None and backend is not None:
-        pool._network_backend = PinningSyncBackend(backend, resolver=resolver)
+    if pool is None or backend is None:
+        raise RuntimeError(
+            "cannot install DNS pinning: transport has no network backend"
+        )
+    pool._network_backend = PinningSyncBackend(backend, resolver=resolver)
     return transport
 
 

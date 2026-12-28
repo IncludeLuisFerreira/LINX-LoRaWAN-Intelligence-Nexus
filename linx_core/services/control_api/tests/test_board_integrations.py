@@ -20,10 +20,6 @@ from control_api.telemetry_read_credentials import (
     hash_read_token,
 )
 
-EDGE_HEADERS = {
-    "X-Edge-Service-Token": settings.edge_service_token,
-}
-
 
 def _app_edge_headers(app_id) -> dict[str, str]:
     return {
@@ -288,8 +284,11 @@ def test_internal_credential_route_scoped_to_header_app(
     )
     assert other.status_code == 404
 
-    missing_header = client.get(internal_url, headers=EDGE_HEADERS)
-    assert missing_header.status_code == 404
+    legacy_global = client.get(
+        internal_url,
+        headers={"X-Edge-Service-Token": settings.edge_service_token},
+    )
+    assert legacy_global.status_code == 401
 
     random_app_id = uuid4()
     missing_app = client.get(

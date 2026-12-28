@@ -20,7 +20,11 @@ from typing import Any, NoReturn, Protocol
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
-from linx_shared.security.egress import validate_outbound_url
+from linx_shared.security.egress import (
+    OutboundURLError,
+    resolve_outbound_target_async,
+    validate_outbound_url,
+)
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import (
@@ -50,6 +54,17 @@ logger = logging.getLogger(__name__)
 DEFAULT_EVENTS = ["up"]
 
 router = APIRouter(prefix="/internal/v1", tags=["WebhookAdmin"])
+
+
+async def _ensure_public_destination(url: str) -> None:
+    """Valida sintaxe e resolução DNS pública antes de persistir a URL."""
+    try:
+        await resolve_outbound_target_async(url)
+    except OutboundURLError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
 
 
 class WebhookEndpointCreate(BaseModel):
@@ -397,6 +412,7 @@ async def create_webhook(
     ):
         _not_found()
 
+    await _ensure_public_destination(payload.url)
     secret = secrets.token_urlsafe(32)
     webhook = await repository.create_endpoint(
         application_id=app_id,
@@ -441,6 +457,8 @@ async def update_webhook(
         for key, value in payload.model_dump(exclude_unset=True).items()
         if value is not None
     }
+    if "url" in changes:
+        await _ensure_public_destination(changes["url"])
     webhook = await repository.update_endpoint(app_id, webhook_id, changes)
     if webhook is None:
         _webhook_not_found()

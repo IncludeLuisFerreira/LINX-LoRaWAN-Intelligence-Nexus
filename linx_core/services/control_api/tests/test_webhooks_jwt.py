@@ -28,7 +28,6 @@ from control_api.routes import webhooks_jwt
 
 SERVICE_TOKEN = "test-service-token-0123456789abcdef"
 EDGE_URL = "http://tenant-edge:8000"
-EDGE_HEADERS = {"X-Edge-Service-Token": settings.edge_service_token}
 
 
 def _app_edge_headers(app_id) -> dict[str, str]:
@@ -669,6 +668,6 @@ def test_internal_telemetry_edge_url_503_when_not_configured(
     _tenant, application = _tenant_app(db_session, edge_url=None)
     url = f"/internal/v1/applications/{application.id}/telemetry-edge-url"
 
-    response = client.get(url, headers=EDGE_HEADERS)
+    response = client.get(url, headers=_app_edge_headers(application.id))
 
     assert response.status_code == 503

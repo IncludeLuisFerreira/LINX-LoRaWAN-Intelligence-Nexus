@@ -1,12 +1,49 @@
 """Validação de ``base_url`` de conexões southbound contra SSRF (#376)."""
 
+import socket
+
 import pytest
 from pydantic import ValidationError
 
+from linx_shared.schemas import network_connection
 from linx_shared.schemas.network_connection import (
     validate_provider_base_url,
     validate_provider_config,
 )
+from linx_shared.security.egress import (
+    resolve_outbound_target as real_resolve_outbound_target,
+)
+
+
+def _addrinfo(*addresses: str):
+    return [
+        (
+            socket.AF_INET6 if ":" in address else socket.AF_INET,
+            0,
+            0,
+            "",
+            (address, 443),
+        )
+        for address in addresses
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _dns(monkeypatch):
+    def fake_lookup(hostname, *_args):
+        if hostname == "rebind.example":
+            return _addrinfo("127.0.0.1")
+        return _addrinfo("93.184.216.34")
+
+    def fake_resolve(value: str, *, resolver=None):
+        return real_resolve_outbound_target(
+            value,
+            resolver=resolver or fake_lookup,
+        )
+
+    monkeypatch.setattr(
+        network_connection, "resolve_outbound_target", fake_resolve
+    )
 
 
 def _ttn_config(base_url: str) -> dict:
@@ -78,4 +115,12 @@ def test_everynet_config_rejects_private_base_url():
     with pytest.raises(ValidationError, match="base_url"):
         validate_provider_config(
             "everynet", _ttn_config("https://192.168.0.1")
+        )
+
+
+@pytest.mark.parametrize("provider_type", ["ttn", "everynet"])
+def test_provider_config_rejects_hostname_resolving_private(provider_type):
+    with pytest.raises(ValidationError, match="base_url"):
+        validate_provider_config(
+            provider_type, _ttn_config("https://rebind.example/hook")
         )

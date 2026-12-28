@@ -10,16 +10,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.security.egress import (
     OutboundURLError,
-    validate_outbound_url,
+    resolve_outbound_target,
 )
 
 ProviderType = Literal["chirpstack", "ttn", "everynet", "generic_ingest"]
 
 
-def validate_provider_base_url(value: str) -> str:
-    """Valida ``base_url`` de provedor contra SSRF e transporte inseguro."""
+def validate_provider_base_url(value: str, *, resolver=None) -> str:
+    """Valida ``base_url`` de provedor contra SSRF e DNS não público."""
     try:
-        return validate_outbound_url(value)
+        return resolve_outbound_target(value, resolver=resolver).url
     except OutboundURLError as exc:
         message = str(exc).replace("url", "base_url")
         raise ValueError(message) from exc

@@ -5,6 +5,7 @@ revalidam a credencial/escopo e encaminham ao edge, sem gravar linhas de
 webhook no Postgres central.
 """
 
+import socket
 import uuid
 
 import httpx
@@ -12,12 +13,39 @@ import pytest
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.webhook_delivery import WebhookDelivery
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
+from linx_shared.security.egress import (
+    resolve_outbound_target as real_resolve_outbound_target,
+)
 from sqlalchemy import func, select
 
 from control_api.config import settings
 from control_api.routes import webhooks
 from tests.external_helpers import ExternalContext, client
 from tests.test_webhooks_jwt import EDGE_URL, FakeEdge
+
+
+def _addrinfo(*addresses: str):
+    return [
+        (
+            socket.AF_INET6 if ":" in address else socket.AF_INET,
+            0,
+            0,
+            "",
+            (address, 443),
+        )
+        for address in addresses
+    ]
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    def fake_resolve(url: str):
+        return real_resolve_outbound_target(
+            url,
+            resolver=lambda *_args: _addrinfo("93.184.216.34"),
+        )
+
+    monkeypatch.setattr(webhooks, "resolve_outbound_target", fake_resolve)
 
 
 @pytest.fixture
@@ -127,6 +155,52 @@ def test_create_webhook_rejects_private_http_url(edge, edge_app):
 
     assert response.status_code == 422
     assert edge.requests == []
+
+
+def test_create_rejects_hostname_resolving_private(
+    edge, edge_app, monkeypatch
+):
+    credential = edge_app.credential(["webhooks:write"])
+
+    def private_resolve(url: str):
+        return real_resolve_outbound_target(
+            url,
+            resolver=lambda *_args: _addrinfo("127.0.0.1"),
+        )
+
+    monkeypatch.setattr(webhooks, "resolve_outbound_target", private_resolve)
+    response = client.post(
+        _url(edge_app),
+        headers=edge_app.headers(credential),
+        json={"url": "https://rebind.example/hooks"},
+    )
+
+    assert response.status_code == 422
+    assert edge.requests == []
+
+
+def test_update_rejects_hostname_resolving_private(
+    edge, edge_app, monkeypatch
+):
+    credential = edge_app.credential(["webhooks:write"])
+    created = _create_webhook(edge_app, credential)
+    requests_before = len(edge.requests)
+
+    def private_resolve(url: str):
+        return real_resolve_outbound_target(
+            url,
+            resolver=lambda *_args: _addrinfo("10.0.0.5"),
+        )
+
+    monkeypatch.setattr(webhooks, "resolve_outbound_target", private_resolve)
+    response = client.patch(
+        _url(edge_app, f"/{created['id']}"),
+        headers=edge_app.headers(credential),
+        json={"url": "https://rebind.example/updated"},
+    )
+
+    assert response.status_code == 422
+    assert len(edge.requests) == requests_before
 
 
 def test_create_defaults_events_and_enabled(edge, edge_app):

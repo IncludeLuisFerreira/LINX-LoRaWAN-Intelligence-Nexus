@@ -28,7 +28,14 @@ client = TestClient(app)
 VALIDATE_URL = "/internal/v1/api-credentials/validate"
 LOGS_URL = "/internal/v1/api-request-logs"
 
-EDGE_HEADERS = {"X-Edge-Service-Token": settings.edge_service_token}
+
+def _app_headers(application) -> dict[str, str]:
+    return {
+        "X-Edge-Service-Token": derive_app_service_token(
+            str(application.id), settings.app_service_token_pepper
+        ),
+        "X-Linx-App-Id": str(application.id),
+    }
 
 
 @pytest.fixture
@@ -61,7 +68,7 @@ def test_validate_valid_key(db_session, application, service):
     credential, full_key = _create_credential(db_session, service, application)
 
     response = client.post(
-        VALIDATE_URL, json={"key": full_key}, headers=EDGE_HEADERS
+        VALIDATE_URL, json={"key": full_key}, headers=_app_headers(application)
     )
 
     assert response.status_code == 200, response.text
@@ -126,29 +133,37 @@ def test_validate_accepts_only_app_scoped_token_with_app_header(
         VALIDATE_URL,
         json={"key": full_key},
         headers={
-            **EDGE_HEADERS,
+            "X-Edge-Service-Token": settings.edge_service_token,
             "X-Linx-App-Id": str(application.id),
         },
+    )
+    legacy_global = client.post(
+        VALIDATE_URL,
+        json={"key": full_key},
+        headers={"X-Edge-Service-Token": settings.edge_service_token},
     )
 
     assert ok.status_code == 200, ok.text
     assert ok.json()["credential_id"] == str(credential.id)
     assert wrong_app.status_code == 401
     assert global_with_app.status_code == 401
+    assert legacy_global.status_code == 401
 
 
 def test_validate_invalid_401(db_session, application, service):
     response = client.post(
         VALIDATE_URL,
         json={"key": KEY_PREFIX + "x" * 43},
-        headers=EDGE_HEADERS,
+        headers=_app_headers(application),
     )
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Invalid API key"}
 
 
-def test_validate_infrastructure_failure_503(monkeypatch):
+def test_validate_infrastructure_failure_503(
+    db_session, application, monkeypatch
+):
     def _raise(*_args, **_kwargs):
         raise SQLAlchemyError("database unavailable")
 
@@ -157,7 +172,7 @@ def test_validate_infrastructure_failure_503(monkeypatch):
     response = client.post(
         VALIDATE_URL,
         json={"key": KEY_PREFIX + "x" * 43},
-        headers=EDGE_HEADERS,
+        headers=_app_headers(application),
     )
 
     assert response.status_code == 503
@@ -169,7 +184,9 @@ def test_validate_revoked_401(db_session, application, service):
     service.revoke(db_session, credential.id)
 
     response = client.post(
-        VALIDATE_URL, json={"key": full_key}, headers=EDGE_HEADERS
+        VALIDATE_URL,
+        json={"key": full_key},
+        headers=_app_headers(application),
     )
 
     assert response.status_code == 401
@@ -183,7 +200,9 @@ def test_validate_expired_401(db_session, application, service):
     db_session.commit()
 
     response = client.post(
-        VALIDATE_URL, json={"key": full_key}, headers=EDGE_HEADERS
+        VALIDATE_URL,
+        json={"key": full_key},
+        headers=_app_headers(application),
     )
 
     assert response.status_code == 401
@@ -223,7 +242,9 @@ def test_ingest_logs_batch(db_session, application, service):
         {"path": "/broken", "status_code": "nope"},
     ]
 
-    response = client.post(LOGS_URL, json=batch, headers=EDGE_HEADERS)
+    response = client.post(
+        LOGS_URL, json=batch, headers=_app_headers(application)
+    )
 
     assert response.status_code == 202, response.text
     assert response.json() == {"ingested": 2, "skipped": 1}
@@ -258,6 +279,7 @@ def test_ingest_logs_batch(db_session, application, service):
     [
         {},
         {"X-Edge-Service-Token": "wrong-edge-token"},
+        {"X-Edge-Service-Token": settings.edge_service_token},
     ],
 )
 def test_edge_token_required(url, headers):

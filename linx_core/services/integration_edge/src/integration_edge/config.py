@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from linx_shared.core.config import Settings as SharedSettings
-from pydantic import Field
+from linx_shared.core.config import Settings as SharedSettings, require_secret
+from pydantic import Field, model_validator
 from pydantic_settings import SettingsConfigDict
 
 # Arquivo .env único na raiz de linx_core (mesmo padrão dos demais serviços).
@@ -40,6 +40,16 @@ class Settings(SharedSettings):
     audit_batch_size: int = 50
     audit_flush_interval_seconds: float = 1.0
     audit_max_queue: int = 1000
+
+    @model_validator(mode="after")
+    def _validate_service_secrets(self) -> "Settings":
+        self.edge_service_token = require_secret(
+            "EDGE_SERVICE_TOKEN", self.edge_service_token
+        )
+        self.app_service_token_pepper = require_secret(
+            "APP_SERVICE_TOKEN_PEPPER", self.app_service_token_pepper
+        )
+        return self
 
 
 settings = Settings()
