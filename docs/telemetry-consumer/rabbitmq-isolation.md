@@ -15,12 +15,15 @@ Vhost único (`/`). Todos os nomes derivam do `app_id` (UUID da aplicação):
 | Recurso            | Nome                              | Papel                                             |
 | :----------------- | :-------------------------------- | :------------------------------------------------ |
 | Exchange           | `linx.telemetry.{app_id}`         | Ponto de publicação do tenant (`topic`, durável). |
+| Exchange canônica  | `linx.telemetry.{app_id}.events`  | Publicação do evento canônico (`topic`, durável). |
 | Fila               | `linx.telemetry.{app_id}`         | Consumo da telemetria do tenant.                  |
+| Fila canônica      | `linx.telemetry.{app_id}.canonical` | Consumo do evento canônico do tenant.           |
 | DLQ                | `linx.telemetry.{app_id}.dlq`     | Falha definitiva / payload inválido.              |
 | DLX                | `linx.telemetry.{app_id}.dlx`     | Exchange direta da DLQ; evita o default exchange. |
-| Fila de auditoria  | `linx.telemetry.audit`            | Binding `#` em todos os exchanges; admin-only.    |
+| Fila de auditoria  | `linx.telemetry.audit`            | Binding `#` nos exchanges de tenant; admin-only.  |
 | Usuário            | `tenant.{app_id}`                 | Credencial do cliente.                            |
 | Binding            | `application.{app_id}.#`          | Liga o exchange do tenant à fila do tenant.       |
+| Binding canônico   | `tenant.{app_id}.canonical`       | Liga `...events` à fila canônica do tenant.       |
 
 ```
 routing (admin)
@@ -31,6 +34,8 @@ routing (admin)
 telemetry_consumer (tenant.{app_id})
   → exchange linx.telemetry.{app_id}     (declare; configure do próprio namespace)
   → fila linx.telemetry.{app_id}         (consume)
+  → exchange canônica linx.telemetry.{app_id}.events (declare/consume)
+  → fila canônica linx.telemetry.{app_id}.canonical  (consume; bind tenant.{app_id}.canonical)
   → exchange DLX linx.telemetry.{app_id}.dlx  (declare; publish da DLQ)
   → DLQ linx.telemetry.{app_id}.dlq      (bind à DLX; consume)
 ```
@@ -44,14 +49,18 @@ Uma única regex é aplicada a `configure`, `write` e `read`:
 ```
 
 O isolamento é por **nome do recurso** (não por tópico roteado): o usuário do tenant
-só declara, publica e consome recursos cujo nome está no seu prefixo.
+só declara, publica e consome recursos cujo nome está no seu prefixo. A regex já
+cobre a exchange e a fila canônicas (`linx.telemetry.{app_id}.events` e
+`linx.telemetry.{app_id}.canonical`).
 
-- `configure`: declara/remove o exchange, a DLX e as filas do tenant.
-- `write`: publica no exchange do tenant e na DLX (`linx.telemetry.{app_id}.dlx`).
-  A DLQ é populada por publish na DLX nomeada — nunca no default exchange `""`,
-  pois o RabbitMQ valida `write` no `amq.default` (não na routing key), que está
-  fora desta regex; publicar ali seria negado e causaria loop de redelivery.
-- `read`: consome a fila do tenant e a DLQ.
+- `configure`: declara/remove o exchange, a exchange canônica, a DLX e as filas
+  do tenant.
+- `write`: publica no exchange do tenant, na exchange canônica e na DLX
+  (`linx.telemetry.{app_id}.dlx`). A DLQ é populada por publish na DLX nomeada —
+  nunca no default exchange `""`, pois o RabbitMQ valida `write` no `amq.default`
+  (não na routing key), que está fora desta regex; publicar ali seria negado e
+  causaria loop de redelivery.
+- `read`: consome a fila do tenant, a fila canônica e a DLQ.
 - Não casa `linx.telemetry.audit` nem `linx.telemetry.{outro_app}`.
 
 ## Credenciais
@@ -87,7 +96,14 @@ o commit falhar, o usuário RabbitMQ e a aplicação no ChirpStack são removido
 | `RABBIT_URL` | `amqp://guest:guest@localhost:5672/%2f` | URL com a credencial do tenant.                 |
 
 Exchange = `linx.telemetry.{app_id}`; fila = `linx.telemetry.{app_id}`;
-DLQ = `linx.telemetry.{app_id}.dlq`; binding = `application.{app_id}.#`.
+exchange canônica = `linx.telemetry.{app_id}.events`; fila canônica =
+`linx.telemetry.{app_id}.canonical`; binding canônico =
+`tenant.{app_id}.canonical`; DLQ = `linx.telemetry.{app_id}.dlq`;
+binding = `application.{app_id}.#`.
+
+A exchange global `linx.events` e seus bindings `tenant.*.canonical` são legado
+anterior ao isolamento por namespace; o código novo não os declara nem os usa.
+Bindings/exchange órfãos podem ser removidos operacionalmente após a migração.
 
 ## Falha de credencial/permissão
 
@@ -107,8 +123,10 @@ Teste de integração (broker real) em
 
 1. Consumer A recebe apenas telemetria de A.
 2. Consumer A não lê `linx.telemetry.audit`.
-3. Consumer A não declara/publica fora do seu namespace (access-refused).
-4. A auditoria recebe mensagens de todos os tenants.
+3. Consumer A não declara/publica fora do seu namespace (access-refused),
+   inclusive na exchange/fila canônica do tenant B.
+4. Consumer A publica e consome a exchange/fila canônica do próprio tenant.
+5. A auditoria recebe mensagens de todos os tenants.
 
 Smoke manual:
 

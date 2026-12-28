@@ -22,9 +22,10 @@ ChirpStack → Mosquitto → routing
 ```
 
 O `telemetry_consumer` declara o exchange, a fila `linx.telemetry.<APP_ID>`
-(binding `application.<APP_ID>.#`), a fila canônica
-`linx.telemetry.<APP_ID>.canonical` (binding `tenant.<APP_ID>.canonical` em
-`linx.events`), a DLX `...dlx` e a DLQ `...dlq` do tenant. Ingestão externa
+(binding `application.<APP_ID>.#`), a exchange canônica
+`linx.telemetry.<APP_ID>.events` e a fila canônica
+`linx.telemetry.<APP_ID>.canonical` (binding `tenant.<APP_ID>.canonical`), a DLX
+`...dlx` e a DLQ `...dlq` do tenant. Ingestão externa
 (canônica) e ChirpStack convergem para o mesmo store local e fan-out.
 Envelopes válidos são persistidos de forma idempotente e difundidos aos
 WebSockets; payload inválido ou retries esgotados vão para a DLQ. Toda mensagem

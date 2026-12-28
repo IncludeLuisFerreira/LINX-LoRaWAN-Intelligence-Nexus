@@ -64,9 +64,10 @@ curl -fsS -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASSWORD" \
 ```
 
 A exclusão da fila remove os bindings de entrada (exchanges
-`linx.telemetry.<app_id>` com `application.<app_id>.#` e `linx.events` com
-`tenant.*.canonical`). Se houver bindings órfãos apontando para uma fila já
-removida, remova-os pelo `rabbitmqadmin`/API de gestão após conferir:
+`linx.telemetry.<app_id>` com `application.<app_id>.#` e
+`linx.telemetry.<app_id>.events` com `tenant.<app_id>.canonical`). Se houver
+bindings órfãos apontando para uma fila já removida, remova-os pelo
+`rabbitmqadmin`/API de gestão após conferir:
 
 ```bash
 rabbitmqctl list_queues name | grep '^linx.telemetry.central$' || true
@@ -74,6 +75,11 @@ rabbitmqctl list_bindings | grep 'linx.telemetry.central' || true
 ```
 
 Confirme que ambos os comandos não retornam mais entradas. O tráfego ativo do
-tenant usa apenas `linx.telemetry.<app_id>`, `linx.telemetry.{app_id}.canonical`
-(ingestão canônica) e `linx.telemetry.edge.<app_id>`; não há mais consumidor
-central.
+tenant usa apenas `linx.telemetry.<app_id>`, `linx.telemetry.<app_id>.events`,
+`linx.telemetry.{app_id}.canonical` (ingestão canônica) e
+`linx.telemetry.edge.<app_id>`; não há mais consumidor central.
+
+A exchange global `linx.events` e bindings `tenant.*.canonical` são legado
+anterior a #438: o código novo não os declara nem os consome. Bindings/exchange
+órfãos podem ser removidos pelo `rabbitmqctl`/API de gestão após conferir
+`rabbitmqctl list_bindings | grep 'linx.events'`.
