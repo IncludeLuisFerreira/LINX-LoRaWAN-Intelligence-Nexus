@@ -42,6 +42,8 @@ class FakeRabbitMQClient:
         self.permissions[user] = regex
 
     def delete_user(self, user: str) -> None:
+        if self.error is not None:
+            raise self.error
         self.deleted_users.append(user)
 
 

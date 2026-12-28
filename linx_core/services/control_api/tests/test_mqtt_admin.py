@@ -109,6 +109,18 @@ def test_duplicate_and_not_found_errors_are_ignored_for_idempotency():
     _client(missing).delete_tenant("app-1")
 
 
+def test_delete_tenant_ignores_missing_client_or_role_independently():
+    def missing_client(commands):
+        return [{"error": "Client does not exist"}, {}]
+
+    _client(missing_client).delete_tenant("app-1")
+
+    def missing_role(commands):
+        return [{}, {"error": "Role does not exist"}]
+
+    _client(missing_role).delete_tenant("app-1")
+
+
 def test_create_client_duplicate_is_ignored():
     def executor(commands):
         return [

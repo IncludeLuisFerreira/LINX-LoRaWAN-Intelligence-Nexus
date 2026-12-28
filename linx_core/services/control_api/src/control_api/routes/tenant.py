@@ -10,6 +10,7 @@ from fastapi import (
     Response,
     status,
 )
+from linx_shared.clients.docker_provisioner import DockerProvisionerClient
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4, ensure_uuid_v4
 from linx_shared.db.base import get_db
@@ -33,7 +34,15 @@ from control_api.auth import (
 )
 from control_api.authorization import ensure_tenant_access
 from control_api.chirpstack import ChirpStackClient
-from control_api.dependencies import get_chirpstack_client
+from control_api.dependencies import (
+    get_chirpstack_client,
+    get_docker_provisioner_client,
+    get_mqtt_admin_client,
+    get_rabbitmq_client,
+)
+from control_api.mqtt_admin import MqttAdminClient
+from control_api.rabbitmq_client import RabbitMQClient
+from control_api.services.tenant_teardown import teardown_tenant
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant"])
 
@@ -353,20 +362,23 @@ def update_tenant(
 
 @router.delete("/{tenant_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_tenant(
-    tenant: Tenant = Depends(get_tenant_or_404),
+    tenant_id: UUID4,
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
+    rabbitmq: RabbitMQClient = Depends(get_rabbitmq_client),
+    mqtt_admin: MqttAdminClient | None = Depends(get_mqtt_admin_client),
+    provisioner: DockerProvisionerClient | None = Depends(
+        get_docker_provisioner_client
+    ),
     principal: dict[str, Any] | None = Depends(get_current_principal),
 ):
-    ensure_tenant_access(principal, tenant.id, write=True)
-    try:
-        chirpstack.delete_tenant(str(tenant.id))
-    except ExternalServiceError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to delete tenant in ChirpStack: {exc.message}",
-        ) from exc
-
-    db.delete(tenant)
-    db.commit()
+    teardown_tenant(
+        db=db,
+        tenant_id=tenant_id,
+        chirpstack=chirpstack,
+        rabbitmq=rabbitmq,
+        mqtt_admin=mqtt_admin,
+        provisioner=provisioner,
+        principal=principal,
+    )
     return None
