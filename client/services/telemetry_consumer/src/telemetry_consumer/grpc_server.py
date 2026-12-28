@@ -5,10 +5,10 @@ aplica as mudanças na tabela ``rules`` do TimescaleDB do tenant e invalida o
 cache do :class:`RulesRepository`, para que o motor de regras veja a versão
 nova (ou a remoção) sem esperar o TTL.
 
-Autenticação: metadado ``authorization: Bearer <TENANT_AGENT_SERVICE_TOKEN>``,
-comparado em tempo constante e com falha fechada. O servidor só é iniciado
-quando o token está configurado, então nenhuma porta fica aberta sem
-autenticação.
+Autenticação: metadado ``authorization: Bearer <APP_SERVICE_TOKEN>``,
+derivado da ``APP_ID`` da aplicação, comparado em tempo constante e com falha
+fechada. O servidor só é iniciado quando o token está configurado, então
+nenhuma porta fica aberta sem autenticação.
 """
 
 from __future__ import annotations
@@ -44,11 +44,12 @@ UPSERT_RULE_QUERY = """
     )
     VALUES ($1, $2, $3, $4, $5, $6)
     ON CONFLICT (id) DO UPDATE SET
-        app_id = EXCLUDED.app_id,
         sensor_field = EXCLUDED.sensor_field,
         operator = EXCLUDED.operator,
         threshold = EXCLUDED.threshold,
         action_type = EXCLUDED.action_type
+    WHERE rules.app_id = EXCLUDED.app_id
+    RETURNING id
 """
 
 DELETE_RULE_QUERY = "DELETE FROM rules WHERE id = $1 AND app_id = $2"
@@ -99,18 +100,18 @@ class TenantAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
         self,
         *,
         app_id: str,
-        service_token: str,
+        app_service_token: str,
         ensure_pool: EnsurePool,
         repository: RulesRepository,
     ) -> None:
         self._app_id = app_id
-        self._service_token = (service_token or "").strip()
+        self._app_service_token = (app_service_token or "").strip()
         self._ensure_pool = ensure_pool
         self._repository = repository
 
     async def _authorize(self, context: Any) -> None:
         provided = _extract_bearer_token(context.invocation_metadata()) or ""
-        expected = self._service_token
+        expected = self._app_service_token
         if not expected or not secrets.compare_digest(
             provided.encode("utf-8"), expected.encode("utf-8")
         ):
@@ -131,7 +132,7 @@ class TenantAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
             return Ack(ok=False, error="database unavailable")
         try:
             async with pool.acquire() as connection:
-                await connection.execute(
+                stored_id = await connection.fetchval(
                     UPSERT_RULE_QUERY,
                     UUID(str(request.id)),
                     self._app_id,
@@ -143,6 +144,13 @@ class TenantAgentServicer(linx_agent_pb2_grpc.AgentBridgeServicer):
         except Exception as exc:  # noqa: BLE001
             logger.exception("falha ao aplicar SyncRule")
             return Ack(ok=False, error=str(exc)[:500])
+
+        if stored_id is None:
+            logger.warning(
+                "SyncRule rejeitado: regra %s pertence a outra aplicação",
+                request.id,
+            )
+            return Ack(ok=False, error="rule belongs to another application")
 
         self._repository.invalidate()
         logger.info("regra sincronizada id=%s", request.id)
@@ -181,7 +189,7 @@ def create_tenant_agent_server(
     server = grpc.aio.server()
     servicer = TenantAgentServicer(
         app_id=settings.app_id,
-        service_token=settings.tenant_agent_service_token,
+        app_service_token=settings.app_service_token,
         ensure_pool=ensure_pool,
         repository=repository,
     )

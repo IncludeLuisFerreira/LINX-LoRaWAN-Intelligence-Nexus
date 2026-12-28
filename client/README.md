@@ -38,7 +38,7 @@ recebe `ack` somente após sucesso ou confirmação da DLQ.
 | REST | `GET /health` (público) e `GET /telemetry` (`X-Service-Token`) |
 | WebSocket | `WS /ws/telemetry/{app_id}` (ticket efêmero `?ticket=`, JWT `type=ws`) |
 | Banco | TimescaleDB via pool `asyncpg` |
-| Config | `APP_ID`, `RABBIT_URL`, `DB_*`, `TELEMETRY_SERVICE_TOKEN`, `JWT_PUBLIC_KEY` |
+| Config | `APP_ID`, `RABBIT_URL`, `DB_*`, `TELEMETRY_SERVICE_TOKEN`, `JWT_PUBLIC_KEY`, `APP_SERVICE_TOKEN` (receptor gRPC) |
 
 `GET /health` retorna `200` apenas com banco e consumidor AMQP OK; qualquer
 componente fora responde `503`/`degraded`. `GET /telemetry` aceita `dev_eui`,

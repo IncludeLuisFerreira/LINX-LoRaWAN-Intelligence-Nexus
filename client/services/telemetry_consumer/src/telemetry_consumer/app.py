@@ -218,7 +218,7 @@ def create_app(
         app.state.tenant_agent_grpc_server = None
 
         try:
-            if app_settings.tenant_agent_service_token.strip():
+            if app_settings.app_service_token.strip():
                 grpc_server, bound_port = create_tenant_agent_server(
                     app_settings, ensure_pool, repository
                 )
