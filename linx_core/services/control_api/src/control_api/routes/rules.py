@@ -15,6 +15,7 @@ from control_api.auth import (
     get_current_principal,
     require_access_token,
 )
+from control_api.authorization import ensure_tenant_access
 from control_api.dependencies import get_rule_sync_service
 from control_api.models import NotificationContact, Rule, RuleDeletion
 from control_api.schemas import RuleCreate, RuleResponse, RuleUpdate
@@ -106,7 +107,7 @@ def list_rules(
 )
 def create_rule(
     payload: RuleCreate,
-    _claims: dict[str, Any] = Depends(require_access_token),
+    principal: dict[str, Any] = Depends(require_access_token),
     db: Session = Depends(get_db),
     sync_service: RuleSyncService = Depends(get_rule_sync_service),
 ) -> Rule:
@@ -116,6 +117,8 @@ def create_rule(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found!",
         )
+
+    ensure_tenant_access(principal, application.tenant_id, write=True)
 
     if (
         payload.tenant_id is not None

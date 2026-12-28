@@ -65,16 +65,17 @@ def test_create_rule_requires_jwt(db_session):
 
 
 def test_create_rule_persists_and_syncs(
-    db_session, auth_headers, tenant_application
+    db_session, jwt_private_key, tenant_application
 ):
     tenant, application = tenant_application
+    headers = _tenant_admin_headers(jwt_private_key, tenant.id)
     fake = FakeSyncClient()
     _override_sync(RuleSyncService(client=fake))
     try:
         with TestClient(app) as client:
             response = client.post(
                 "/api/v1/rules",
-                headers=auth_headers,
+                headers=headers,
                 json=_payload(application.id),
             )
     finally:
@@ -110,15 +111,16 @@ class BrokenSyncService:
 
 
 def test_create_rule_does_not_duplicate_when_worker_claimed(
-    db_session, auth_headers, tenant_application
+    db_session, jwt_private_key, tenant_application
 ):
-    _, application = tenant_application
+    tenant, application = tenant_application
+    headers = _tenant_admin_headers(jwt_private_key, tenant.id)
     _override_sync(ClaimedElsewhereSyncService())
     try:
         with TestClient(app) as client:
             response = client.post(
                 "/api/v1/rules",
-                headers=auth_headers,
+                headers=headers,
                 json=_payload(application.id),
             )
     finally:
@@ -129,15 +131,16 @@ def test_create_rule_does_not_duplicate_when_worker_claimed(
 
 
 def test_create_rule_handles_unexpected_sync_exception(
-    db_session, auth_headers, tenant_application
+    db_session, jwt_private_key, tenant_application
 ):
-    _, application = tenant_application
+    tenant, application = tenant_application
+    headers = _tenant_admin_headers(jwt_private_key, tenant.id)
     _override_sync(BrokenSyncService())
     try:
         with TestClient(app) as client:
             response = client.post(
                 "/api/v1/rules",
-                headers=auth_headers,
+                headers=headers,
                 json=_payload(application.id),
             )
     finally:
@@ -148,15 +151,16 @@ def test_create_rule_handles_unexpected_sync_exception(
 
 
 def test_create_rule_returns_201_when_sync_fails(
-    db_session, auth_headers, tenant_application
+    db_session, jwt_private_key, tenant_application
 ):
-    _, application = tenant_application
+    tenant, application = tenant_application
+    headers = _tenant_admin_headers(jwt_private_key, tenant.id)
     _override_sync(RuleSyncService(client=FakeSyncClient("gRPC indisponível")))
     try:
         with TestClient(app) as client:
             response = client.post(
                 "/api/v1/rules",
-                headers=auth_headers,
+                headers=headers,
                 json=_payload(application.id),
             )
     finally:
@@ -172,12 +176,13 @@ def test_create_rule_returns_201_when_sync_fails(
 
 
 def test_create_rule_rejects_tenant_mismatch(
-    db_session, auth_headers, tenant_application
+    db_session, jwt_private_key, tenant_application
 ):
-    _, application = tenant_application
+    tenant, application = tenant_application
+    headers = _tenant_admin_headers(jwt_private_key, tenant.id)
     response = TestClient(app).post(
         "/api/v1/rules",
-        headers=auth_headers,
+        headers=headers,
         json=_payload(application.id, tenant_id=str(uuid4())),
     )
     assert response.status_code == 422
@@ -190,6 +195,64 @@ def test_create_rule_unknown_application_returns_404(db_session, auth_headers):
         json=_payload(uuid4()),
     )
     assert response.status_code == 404
+
+
+def test_create_rule_foreign_tenant_returns_403_and_does_not_persist(
+    db_session, jwt_private_key, tenant_application
+):
+    tenant, _ = tenant_application
+    other_tenant = Tenant(id=uuid4(), name="Outro")
+    db_session.add(other_tenant)
+    db_session.commit()
+    other_app = Application(
+        id=uuid4(), tenant_id=other_tenant.id, name="Outra"
+    )
+    db_session.add(other_app)
+    db_session.commit()
+    headers = _tenant_admin_headers(jwt_private_key, tenant.id)
+    fake = FakeSyncClient()
+    _override_sync(RuleSyncService(client=fake))
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/rules",
+                headers=headers,
+                json=_payload(other_app.id),
+            )
+    finally:
+        app.dependency_overrides.pop(get_rule_sync_service, None)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant access denied"}
+    assert db_session.query(Rule).count() == 0
+    assert fake.calls == []
+
+
+def test_create_rule_read_only_member_returns_403(
+    db_session, jwt_private_key, tenant_application
+):
+    tenant, application = tenant_application
+    headers = _jwt_headers(
+        jwt_private_key,
+        uuid4(),
+        permissions=[f"tenant:{tenant.id}:read"],
+    )
+    fake = FakeSyncClient()
+    _override_sync(RuleSyncService(client=fake))
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/rules",
+                headers=headers,
+                json=_payload(application.id),
+            )
+    finally:
+        app.dependency_overrides.pop(get_rule_sync_service, None)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Tenant admin privileges required"}
+    assert db_session.query(Rule).count() == 0
+    assert fake.calls == []
 
 
 def test_create_rule_invalid_payload_returns_422(
@@ -315,14 +378,16 @@ def test_list_rules_user_without_membership_gets_403(db_session, auth_headers):
     assert response.status_code == 403
 
 
-def _jwt_headers(jwt_private_key, subject, *, is_admin=False):
+def _jwt_headers(
+    jwt_private_key, subject, *, is_admin=False, permissions=None
+):
     now = datetime.now(timezone.utc)
     token = jwt.encode(
         {
             "sub": str(subject),
             "type": "access",
             "is_admin": is_admin,
-            "permissions": [],
+            "permissions": permissions or [],
             "iss": JWT_ISSUER,
             "aud": ACCESS_TOKEN_AUDIENCE,
             "iat": int(now.timestamp()),
@@ -332,6 +397,17 @@ def _jwt_headers(jwt_private_key, subject, *, is_admin=False):
         algorithm="RS256",
     )
     return {"Authorization": f"Bearer {token}"}
+
+
+def _tenant_admin_headers(jwt_private_key, tenant_id):
+    return _jwt_headers(
+        jwt_private_key,
+        uuid4(),
+        permissions=[
+            f"tenant:{tenant_id}:read",
+            f"tenant:{tenant_id}:admin",
+        ],
+    )
 
 
 def _member_headers(db_session, tenant, jwt_private_key):
