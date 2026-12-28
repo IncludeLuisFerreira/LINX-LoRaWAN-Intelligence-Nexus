@@ -851,3 +851,87 @@ def test_delete_tenant_rbac_and_not_found(db_session, jwt_private_key):
     assert not_found.json() == {"detail": "Tenant not found!"}
     db_session.expire_all()
     assert db_session.get(Tenant, tenant.id) is not None
+
+
+def test_delete_tenant_redis_unavailable_aborts_before_external_calls(
+    db_session,
+    chirpstack,
+    rabbitmq,
+    docker_provisioner,
+    mqtt_admin,
+    monkeypatch,
+):
+    import redis
+
+    tenant = _create_tenant(db_session)
+    _create_app(db_session, tenant, "App Redis Down")
+    user = User(email=f"redis-down-{uuid4()}@example.com", password_hash="x")
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(TenantUser(tenant_id=tenant.id, user_id=user.id))
+    db_session.commit()
+
+    class _BrokenRedis:
+        def get(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+        def exists(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+        def incr(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+        def set(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+    monkeypatch.setattr(
+        teardown_service.redis_client,
+        "get_auth_redis",
+        lambda: _BrokenRedis(),
+    )
+    response = client.delete(f"/api/v1/tenant/{tenant.id}")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth.version_unavailable"}
+    assert docker_provisioner.deprovisioned == []
+    assert chirpstack.deleted_applications == []
+    assert chirpstack.deleted_tenants == []
+    assert rabbitmq.deleted_users == []
+    assert mqtt_admin.deleted == []
+    db_session.expire_all()
+    assert db_session.get(Tenant, tenant.id) is not None
+
+
+def test_delete_tenant_commit_failure_restores_tenant_version(
+    db_session, chirpstack, docker_provisioner, mqtt_admin, rabbitmq
+):
+    from control_api.redis_client import get_auth_redis
+
+    tenant = _create_tenant(db_session)
+    _create_app(db_session, tenant, "App Rollback Bump")
+    user = User(
+        email=f"rollback-bump-{uuid4()}@example.com", password_hash="x"
+    )
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(TenantUser(tenant_id=tenant.id, user_id=user.id))
+    db_session.commit()
+    key = f"auth:tenant_ver:{user.id}:{tenant.id}"
+    auth_redis = get_auth_redis()
+    auth_redis.setex(key, 60, "2")
+
+    def fail_commit(session):
+        raise SQLAlchemyError("commit boom")
+
+    event.listen(db_session, "before_commit", fail_commit)
+    try:
+        response = client.delete(f"/api/v1/tenant/{tenant.id}")
+    finally:
+        event.remove(db_session, "before_commit", fail_commit)
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Failed to delete tenant!"}
+    assert auth_redis.get(key) == "2"
+    db_session.expire_all()
+    assert db_session.get(Tenant, tenant.id) is not None
+    auth_redis.delete(key)

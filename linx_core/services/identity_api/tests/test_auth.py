@@ -885,9 +885,11 @@ def test_logout_with_csrf_header_returns_204():
     assert response.status_code == 204
 
 
-def test_refresh_fails_open_when_redis_is_unavailable(
+def test_refresh_fails_closed_when_redis_is_unavailable(
     fake_redis, monkeypatch, caplog
 ):
+    from linx_shared.auth_revocation import get_auth_metric
+
     _create_user()
     refresh_token, _ = _login()
 
@@ -899,11 +901,62 @@ def test_refresh_fails_open_when_redis_is_unavailable(
     with caplog.at_level("INFO"):
         response = _post_refresh(refresh_token)
 
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth.refresh_revocation_unavailable"}
+    assert "auth.refresh_revocation_unavailable" in caplog.text
+    assert get_auth_metric("auth.refresh_fail_open") == 0
+
+
+def test_refresh_fail_open_flag_is_explicit_and_audited(
+    db_connection, fake_redis, monkeypatch, caplog
+):
+    from linx_shared.auth_revocation import (
+        get_auth_metric,
+        reset_auth_metrics,
+    )
+    from linx_shared.models.tenant import Tenant
+    from linx_shared.models.tenant_user import TenantUser
+
+    reset_auth_metrics()
+    monkeypatch.setattr(settings, "auth_refresh_fail_open", True)
+    user = _create_user()
+    tenant_id = uuid4()
+    session = Session(
+        bind=db_connection, join_transaction_mode="create_savepoint"
+    )
+    try:
+        session.add(
+            Tenant(id=tenant_id, name="Fail Open Tenant", description="")
+        )
+        session.add(
+            TenantUser(
+                tenant_id=tenant_id,
+                user_id=UUID(user["id"]),
+                is_admin=False,
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+    refresh_token, _ = _login()
+
+    def unavailable(*args, **kwargs):
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(fake_redis, "exists", unavailable)
+    monkeypatch.setattr(fake_redis, "get", unavailable)
+
+    with caplog.at_level("WARNING"):
+        response = _post_refresh(refresh_token)
+
     assert response.status_code == 200
-    assert "auth.refresh_revocation_check_failed" in caplog.text
+    assert "auth.refresh_fail_open" in caplog.text
+    assert "auth.revocation_fail_open" in caplog.text
+    assert get_auth_metric("auth.refresh_fail_open") == 1
+    assert get_auth_metric("auth.revocation_fail_open") >= 1
 
 
-def test_logout_with_redis_unavailable_still_returns_204(
+def test_logout_with_redis_unavailable_returns_503_and_keeps_cookie(
     fake_redis, monkeypatch, caplog
 ):
     _create_user()
@@ -915,9 +968,273 @@ def test_logout_with_redis_unavailable_still_returns_204(
 
     monkeypatch.setattr(fake_redis, "setex", unavailable)
 
-    with caplog.at_level("INFO"):
+    with caplog.at_level("ERROR"):
         response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
 
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth.logout_revocation_unavailable"}
+    assert "set-cookie" not in response.headers
+    assert client.cookies.get("refresh_token") == refresh_token
+    assert "auth.logout_revocation_unavailable" in caplog.text
+
+
+def test_login_access_and_refresh_share_sid():
+    _create_user()
+    response = client.post(
+        LOGIN_URL,
+        json={"email": "user@example.com", "password": "secret12345"},
+    )
+    assert response.status_code == 200
+    access = _claims(response.json()["access_token"])
+    refresh = _claims(response.cookies["refresh_token"])
+    assert access["sid"]
+    assert access["sid"] == refresh["sid"]
+    assert UUID(refresh["sid"]).version == 4
+    assert access["ver"] == 0
+    assert refresh["ver"] == 0
+
+
+def test_refresh_preserves_sid():
+    _create_user()
+    refresh_token, _ = _login()
+    sid = _claims(refresh_token)["sid"]
+
+    response = _post_refresh(refresh_token)
+
+    assert response.status_code == 200
+    assert _claims(response.json()["access_token"])["sid"] == sid
+
+
+def test_logout_revokes_refresh_jti_and_access_sid(fake_redis):
+    _create_user()
+    refresh_token, access_token = _login()
+    jti = _claims(refresh_token)["jti"]
+    sid = _claims(refresh_token)["sid"]
+    client.cookies.set("refresh_token", refresh_token)
+
+    response = client.post(LOGOUT_URL, headers=CSRF_HEADERS)
+
     assert response.status_code == 204
-    assert 'refresh_token=""' in response.headers["set-cookie"]
-    assert "auth.logout_revocation_failed" in caplog.text
+    assert fake_redis.get(f"refresh:revoked:{jti}") == "1"
+    assert fake_redis.get(f"auth:sid:revoked:{sid}") == "1"
+    assert fake_redis.ttl(f"auth:sid:revoked:{sid}") > 0
+    me = client.get(
+        "/api/v1/me",
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    assert me.status_code == 401
+
+
+def test_logout_does_not_affect_other_device_sessions(fake_redis):
+    _create_user()
+    refresh_one, access_one = _login()
+    refresh_two, access_two = _login()
+    client.cookies.set("refresh_token", refresh_one)
+
+    assert client.post(LOGOUT_URL, headers=CSRF_HEADERS).status_code == 204
+
+    assert (
+        client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {access_one}"},
+        ).status_code
+        == 401
+    )
+    assert (
+        client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {access_two}"},
+        ).status_code
+        == 200
+    )
+    assert _post_refresh(refresh_two).status_code == 200
+
+
+def test_deactivation_bumps_global_version_and_revokes_tokens(
+    db_connection, fake_redis
+):
+    user = _create_user()
+    refresh_token, access_token = _login()
+
+    response = client.delete(f"/api/v1/user/{user['id']}", headers=AUTH)
+
+    assert response.status_code == 204
+    version = db_connection.execute(
+        text('SELECT token_version FROM "user" WHERE id = :id'),
+        {"id": user["id"]},
+    ).scalar_one()
+    assert version == 1
+    assert fake_redis.get(f"auth:ver:{user['id']}") == "1"
+    assert (
+        client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        ).status_code
+        == 401
+    )
+    _assert_refresh_unauthorized(_post_refresh(refresh_token))
+
+
+def test_legacy_access_token_without_ver_is_version_zero():
+    user = _create_user()
+    now = int(datetime.now(timezone.utc).timestamp())
+    legacy = jwt.encode(
+        {
+            "sub": user["id"],
+            "email": user["email"],
+            "is_admin": False,
+            "type": "access",
+            "iss": JWT_ISSUER,
+            "aud": "linx-platform",
+            "iat": now,
+            "exp": now + 60,
+        },
+        settings.jwt_private_key,
+        algorithm="RS256",
+    )
+    headers = {"Authorization": f"Bearer {legacy}"}
+    assert client.get("/api/v1/me", headers=headers).status_code == 200
+
+    response = client.patch(
+        f"/api/v1/user/{user['id']}",
+        json={"role": "admin"},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    assert client.get("/api/v1/me", headers=headers).status_code == 401
+
+
+def test_legacy_refresh_without_ver_accepted_until_bump():
+    user = _create_user()
+    legacy = _encode_refresh(user["id"])
+    assert _post_refresh(legacy).status_code == 200
+
+    response = client.patch(
+        f"/api/v1/user/{user['id']}",
+        json={"role": "admin"},
+        headers=AUTH,
+    )
+    assert response.status_code == 200
+    _assert_refresh_unauthorized(_post_refresh(legacy))
+
+
+def test_protected_route_fails_closed_when_sid_check_redis_down(
+    fake_redis, monkeypatch, caplog
+):
+    _create_user()
+    _, access_token = _login()
+
+    def unavailable(*args, **kwargs):
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(fake_redis, "exists", unavailable)
+
+    with caplog.at_level("ERROR"):
+        response = client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth.revocation_unavailable"}
+    assert "auth.revocation_unavailable" in caplog.text
+
+
+def test_protected_route_revocation_fail_open_is_explicit_and_audited(
+    fake_redis, monkeypatch, caplog
+):
+    from linx_shared.auth_revocation import (
+        get_auth_metric,
+        reset_auth_metrics,
+    )
+
+    reset_auth_metrics()
+    monkeypatch.setattr(settings, "auth_revocation_fail_open", True)
+    _create_user()
+    _, access_token = _login()
+
+    def unavailable(*args, **kwargs):
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(fake_redis, "exists", unavailable)
+
+    with caplog.at_level("WARNING"):
+        response = client.get(
+            "/api/v1/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+
+    assert response.status_code == 200
+    assert "auth.revocation_fail_open" in caplog.text
+    assert get_auth_metric("auth.revocation_fail_open") == 1
+
+
+def test_user_commit_failure_restores_previous_user_version_in_redis(
+    db_connection, fake_redis, monkeypatch
+):
+    from sqlalchemy.orm import Session
+
+    user = _create_user()
+    key = f"auth:ver:{user['id']}"
+    fake_redis.setex(key, 60, "3")
+
+    def fail_commit(self):
+        raise RuntimeError("commit down")
+
+    monkeypatch.setattr(Session, "commit", fail_commit)
+    with pytest.raises(RuntimeError):
+        client.delete(f"/api/v1/user/{user['id']}", headers=AUTH)
+
+    assert fake_redis.get(key) == "3"
+    version = db_connection.execute(
+        text('SELECT token_version FROM "user" WHERE id = :id'),
+        {"id": user["id"]},
+    ).scalar_one()
+    assert version == 0
+
+
+def test_user_update_redis_failure_returns_503_before_db_mutation(
+    db_connection, fake_redis, monkeypatch
+):
+    user = _create_user()
+
+    def unavailable(*args, **kwargs):
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(fake_redis, "set", unavailable)
+    response = client.patch(
+        f"/api/v1/user/{user['id']}",
+        json={"role": "admin"},
+        headers=AUTH,
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth.version_unavailable"}
+    assert fake_redis.get(f"auth:ver:{user['id']}") is None
+    row = db_connection.execute(
+        text('SELECT token_version, is_admin FROM "user" WHERE id = :id'),
+        {"id": user["id"]},
+    ).one()
+    assert row.token_version == 0
+    assert row.is_admin is False
+
+
+def test_user_delete_redis_failure_returns_503_before_db_mutation(
+    db_connection, fake_redis, monkeypatch
+):
+    user = _create_user()
+
+    def unavailable(*args, **kwargs):
+        raise RedisError("redis down")
+
+    monkeypatch.setattr(fake_redis, "set", unavailable)
+    response = client.delete(f"/api/v1/user/{user['id']}", headers=AUTH)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth.version_unavailable"}
+    row = db_connection.execute(
+        text('SELECT token_version, is_active FROM "user" WHERE id = :id'),
+        {"id": user["id"]},
+    ).one()
+    assert row.token_version == 0
+    assert row.is_active is True

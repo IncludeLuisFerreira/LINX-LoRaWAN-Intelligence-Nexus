@@ -71,13 +71,22 @@ def test_redis_down_fail_closed_503():
     assert exc.value.status_code == 503
 
 
-def test_fail_open_allows():
+def test_fail_open_allows_and_is_audited(caplog):
+    from linx_shared.auth_revocation import (
+        get_auth_metric,
+        reset_auth_metrics,
+    )
+
+    reset_auth_metrics()
     limiter = RateLimiter(
         client=_BrokenRedis(), limit=10, window_seconds=60, fail_open=True
     )
-    result = rate_limit(CREDENTIAL_A, limiter=limiter)
+    with caplog.at_level("WARNING"):
+        result = rate_limit(CREDENTIAL_A, limiter=limiter)
     assert result.allowed
     assert result.limit == 10
+    assert "rate_limit.fail_open" in caplog.text
+    assert get_auth_metric("rate_limit_fail_open") == 1
 
 
 def test_tenant_rate_limit_uses_tenant_namespace(redis_client):
@@ -123,3 +132,29 @@ def test_tenant_rate_limit_fail_closed_and_fail_open():
         key_template="tenant:rl:{identifier}",
     )
     assert tenant_rate_limit(tenant_id, limiter=opened).allowed
+
+
+def test_redis_deployment_requires_noeviction():
+    from pathlib import Path
+
+    linx_core = Path(__file__).resolve().parents[3]
+    repo = linx_core.parent
+    paths = [
+        linx_core / "docker-compose.yml",
+        repo / "infra" / "docker-compose.yml",
+        repo / "infra" / "docker-compose.base.yml",
+        repo / "infra" / "kubernetes" / "base" / "redis.yaml",
+    ]
+    for path in paths:
+        text = path.read_text()
+        assert "maxmemory-policy" in text, path
+        assert "noeviction" in text, path
+
+    compose = (linx_core / "docker-compose.yml").read_text()
+    assert "AUTH_REDIS_URL=redis://redis:6379/1" in compose
+    helm = (
+        repo / "infra" / "kubernetes" / "base" / "linx-config.yaml"
+    ).read_text()
+    assert (
+        'AUTH_REDIS_URL: "redis://redis.linx.svc.cluster.local:6379/1"' in helm
+    )

@@ -371,3 +371,28 @@ def test_verify_service_token_rejects_wrong_token(monkeypatch):
         verify_service_token(x_service_token="y" * 32)
 
     assert exc.value.status_code == 401
+
+
+def test_access_token_includes_tenant_versions_from_redis(
+    db_session, monkeypatch
+):
+    import fakeredis
+
+    user = _user()
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    tenant = Tenant(id=uuid4(), name="Tenant Version", description="")
+    db_session.add(tenant)
+    db_session.add(TenantUser(tenant_id=tenant.id, user_id=user.id))
+    db_session.commit()
+    fake_redis = fakeredis.FakeRedis(decode_responses=True)
+    fake_redis.set(f"auth:tenant_ver:{user.id}:{tenant.id}", "3")
+
+    claims = _claims(
+        create_access_token(user, db_session, redis=fake_redis, sid="sid-1")
+    )
+
+    assert claims["ver"] == 0
+    assert claims["sid"] == "sid-1"
+    assert claims["tenant_ver"] == {str(tenant.id): 3}

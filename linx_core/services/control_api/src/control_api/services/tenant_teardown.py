@@ -27,14 +27,21 @@ from linx_shared.db.base_class import Base
 from linx_shared.logging import get_request_id
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_user import TenantUser
 from sqlalchemy import func, inspect, select
 from sqlalchemy.orm import Session
 
+from control_api import redis_client
 from control_api.authorization import ensure_tenant_access
 from control_api.chirpstack import ChirpStackClient
 from control_api.jobs import get_active_provisioning_job
 from control_api.mqtt_admin import MqttAdminClient
 from control_api.rabbitmq_client import RabbitMQClient
+from control_api.revocation import (
+    bump_tenant_version,
+    restore_tenant_version,
+    tenant_version_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -296,6 +303,12 @@ def teardown_tenant(
         db.rollback()
         raise
 
+    member_ids = list(
+        db.scalars(
+            select(TenantUser.user_id).where(TenantUser.tenant_id == tenant.id)
+        ).all()
+    )
+
     apps = list(
         db.scalars(
             select(Application)
@@ -325,59 +338,95 @@ def teardown_tenant(
                 ),
             )
 
-    for app in apps:
-        _deprovision_application(
-            db,
-            tenant_id=tenant.id,
-            actor_sub=actor_sub,
-            app_ids=app_ids,
-            app_id=app.id,
-            provisioner=provisioner,
-            chirpstack=chirpstack,
-            rabbitmq=rabbitmq,
-            mqtt_admin=mqtt_admin,
-        )
+    # Redis indisponível aborta ANTES de qualquer efeito externo. Bumps são
+    # compensados em qualquer falha até o commit (sem bump órfão, #446).
+    client = redis_client.get_auth_redis()
+    bumped: list[tuple[UUID, int, Any]] = []
+
+    def _restore_bumped() -> None:
+        for member_id, new_version, previous_raw in bumped:
+            restore_tenant_version(
+                client,
+                member_id,
+                tenant.id,
+                expected=new_version,
+                previous_raw=previous_raw,
+            )
 
     try:
-        chirpstack.delete_tenant(str(tenant.id))
-    except ExternalServiceError as exc:
-        if _is_chirpstack_not_found(exc):
-            logger.warning(
-                "Tenant %s already absent in ChirpStack; continuing",
-                tenant.id,
+        for member_id in member_ids:
+            previous_raw = tenant_version_snapshot(
+                client, member_id, tenant.id
             )
-        else:
-            _abort(
+            new_version = bump_tenant_version(client, member_id, tenant.id)
+            bumped.append((member_id, new_version, previous_raw))
+    except Exception:
+        db.rollback()
+        _restore_bumped()
+        raise
+
+    try:
+        for app in apps:
+            _deprovision_application(
                 db,
                 tenant_id=tenant.id,
                 actor_sub=actor_sub,
                 app_ids=app_ids,
-                dependency="chirpstack_tenant",
-                detail=f"Failed to delete tenant in ChirpStack: {exc.message}",
-                error=exc.message,
-                error_type=type(exc).__name__,
+                app_id=app.id,
+                provisioner=provisioner,
+                chirpstack=chirpstack,
+                rabbitmq=rabbitmq,
+                mqtt_admin=mqtt_admin,
             )
 
-    try:
-        db.delete(tenant)
-        db.flush()
-        _ensure_cascade_complete(db, tenant.id, app_ids)
-        db.commit()
-    except Exception as exc:  # noqa: BLE001 - rollback em qualquer falha
-        db.rollback()
-        _audit(
-            "tenant.teardown.failed",
-            tenant_id=tenant.id,
-            actor_sub=actor_sub,
-            app_ids=app_ids,
-            failed_dependency="database",
-            error=str(exc),
-            error_type=type(exc).__name__,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to delete tenant!",
-        ) from exc
+        try:
+            chirpstack.delete_tenant(str(tenant.id))
+        except ExternalServiceError as exc:
+            if _is_chirpstack_not_found(exc):
+                logger.warning(
+                    "Tenant %s already absent in ChirpStack; continuing",
+                    tenant.id,
+                )
+            else:
+                _abort(
+                    db,
+                    tenant_id=tenant.id,
+                    actor_sub=actor_sub,
+                    app_ids=app_ids,
+                    dependency="chirpstack_tenant",
+                    detail=(
+                        "Failed to delete tenant in ChirpStack: "
+                        f"{exc.message}"
+                    ),
+                    error=exc.message,
+                    error_type=type(exc).__name__,
+                )
+
+        try:
+            db.delete(tenant)
+            db.flush()
+            _ensure_cascade_complete(db, tenant.id, app_ids)
+            db.commit()
+        except Exception as exc:  # noqa: BLE001 - rollback em qualquer falha
+            db.rollback()
+            _audit(
+                "tenant.teardown.failed",
+                tenant_id=tenant.id,
+                actor_sub=actor_sub,
+                app_ids=app_ids,
+                failed_dependency="database",
+                error=str(exc),
+                error_type=type(exc).__name__,
+            )
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to delete tenant!",
+            ) from exc
+    except Exception:
+        _restore_bumped()
+        raise
 
     _audit(
         "tenant.teardown.succeeded",

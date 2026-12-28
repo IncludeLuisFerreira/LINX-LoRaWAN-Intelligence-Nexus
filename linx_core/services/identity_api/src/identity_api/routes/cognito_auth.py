@@ -568,4 +568,4 @@ def exchange_cognito_code(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Usuário inválido.",
         )
-    return _issue_session(user, response, db)
+    return _issue_session(user, response, db, redis=redis)

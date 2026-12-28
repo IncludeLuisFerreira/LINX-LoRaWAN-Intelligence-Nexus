@@ -18,6 +18,14 @@ def _request(token: str):
     return HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
 
+class _FakeAuthRedis:
+    def get(self, key):
+        return None
+
+    def exists(self, key):
+        return 0
+
+
 def test_valid_access_token_returns_claims(jwt_private_key):
     now = datetime.now(timezone.utc)
     token = jwt.encode(
@@ -32,7 +40,10 @@ def test_valid_access_token_returns_claims(jwt_private_key):
         jwt_private_key,
         algorithm="RS256",
     )
-    assert require_access_token(_request(token))["type"] == "access"
+    assert (
+        require_access_token(_request(token), redis=_FakeAuthRedis())["type"]
+        == "access"
+    )
 
 
 def test_missing_credentials_returns_401():
@@ -131,3 +142,54 @@ def test_require_admin_rejects_non_admin_claim():
         require_admin({"sub": "user-1", "is_admin": False})
     assert exc.value.status_code == 403
     assert exc.value.detail == "Admin privileges required"
+
+
+def test_require_access_token_without_redis_client_fails_closed_503(
+    jwt_private_key,
+):
+    now = datetime.now(timezone.utc)
+    token = jwt.encode(
+        {
+            "sub": "3f1b6d3a-6c2e-4a1f-9c8b-2f0d5a7e1b44",
+            "type": "access",
+            "iss": JWT_ISSUER,
+            "aud": ACCESS_TOKEN_AUDIENCE,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=15)).timestamp()),
+        },
+        jwt_private_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(HTTPException) as exc:
+        require_access_token(_request(token), redis=None)
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "auth.revocation_unavailable"
+
+
+def test_require_access_token_with_invalid_redis_client_fails_closed_503(
+    jwt_private_key,
+):
+    now = datetime.now(timezone.utc)
+    token = jwt.encode(
+        {
+            "sub": "3f1b6d3a-6c2e-4a1f-9c8b-2f0d5a7e1b44",
+            "type": "access",
+            "iss": JWT_ISSUER,
+            "aud": ACCESS_TOKEN_AUDIENCE,
+            "iat": int(now.timestamp()),
+            "exp": int((now + timedelta(minutes=15)).timestamp()),
+        },
+        jwt_private_key,
+        algorithm="RS256",
+    )
+    with pytest.raises(HTTPException) as exc:
+        require_access_token(_request(token), redis=object())
+    assert exc.value.status_code == 503
+    assert exc.value.detail == "auth.revocation_unavailable"
+
+
+def test_auth_redis_url_rejects_db2():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="database 1"):
+        ControleSettings(auth_redis_url="redis://redis:6379/2")

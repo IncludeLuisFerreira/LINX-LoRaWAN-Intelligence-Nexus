@@ -4,6 +4,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
+from linx_shared.auth_revocation import verify_redis_noeviction_policy
 from linx_shared.db.base import get_db
 from linx_shared.grpc import linx_agent_pb2_grpc
 from linx_shared.logging import (
@@ -35,6 +36,7 @@ from control_api.notifications_client import (
     NotificationsClient,
     ensure_notifications_configured,
 )
+from control_api.redis_client import get_redis
 from control_api.routes.alerts import router as alerts_router
 from control_api.routes.api_credentials import router as api_credentials_router
 from control_api.routes.application import router as application_router
@@ -86,6 +88,8 @@ async def lifespan(_app: FastAPI):
     notifier = None
 
     ensure_service_token_configured()
+    if settings.environment == "production":
+        verify_redis_noeviction_policy(get_redis())
 
     try:
         if settings.grpc_enabled:

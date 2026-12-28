@@ -15,11 +15,18 @@ from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 from pydantic import BaseModel, ConfigDict
+from redis import Redis
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from control_api.auth import get_current_principal
 from control_api.authorization import ensure_tenant_access
+from control_api.redis_client import get_auth_redis
+from control_api.revocation import (
+    bump_tenant_version,
+    restore_tenant_version,
+    tenant_version_snapshot,
+)
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant Members"])
 
@@ -100,6 +107,7 @@ def upsert_tenant_member(
     payload: TenantMemberUpsert,
     db: Session = Depends(get_db),
     principal: dict[str, Any] | None = Depends(get_current_principal),
+    redis: Redis = Depends(get_auth_redis),
 ):
     _tenant_or_404(db, tenant_id)
     ensure_tenant_access(principal, tenant_id, write=True)
@@ -131,6 +139,37 @@ def upsert_tenant_member(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=LAST_ADMIN_ERROR,
             )
+        changed = (
+            membership.is_admin != payload.is_admin
+            or membership.is_device_admin != payload.is_device_admin
+            or membership.is_gateway_admin != payload.is_gateway_admin
+        )
+        if changed:
+            # Invalida apenas o vínculo (sub, tenant) deste usuário (#446).
+            # O bump é compensado no rollback para não deixar drift no Redis.
+            previous_raw = tenant_version_snapshot(
+                redis, payload.user_id, tenant_id
+            )
+            new_version = bump_tenant_version(
+                redis, payload.user_id, tenant_id
+            )
+            try:
+                membership.is_admin = payload.is_admin
+                membership.is_device_admin = payload.is_device_admin
+                membership.is_gateway_admin = payload.is_gateway_admin
+                db.commit()
+            except Exception:
+                db.rollback()
+                restore_tenant_version(
+                    redis,
+                    payload.user_id,
+                    tenant_id,
+                    expected=new_version,
+                    previous_raw=previous_raw,
+                )
+                raise
+            db.refresh(membership)
+            return _member_response(membership, user)
         membership.is_admin = payload.is_admin
         membership.is_device_admin = payload.is_device_admin
         membership.is_gateway_admin = payload.is_gateway_admin
@@ -170,6 +209,7 @@ def delete_tenant_member(
     user_id: UUID4,
     db: Session = Depends(get_db),
     principal: dict[str, Any] | None = Depends(get_current_principal),
+    redis: Redis = Depends(get_auth_redis),
 ):
     _tenant_or_404(db, tenant_id)
     ensure_tenant_access(principal, tenant_id, write=True)
@@ -188,6 +228,19 @@ def delete_tenant_member(
             status_code=status.HTTP_409_CONFLICT,
             detail=LAST_ADMIN_ERROR,
         )
-    db.delete(membership)
-    db.commit()
+    previous_raw = tenant_version_snapshot(redis, user_id, tenant_id)
+    new_version = bump_tenant_version(redis, user_id, tenant_id)
+    try:
+        db.delete(membership)
+        db.commit()
+    except Exception:
+        db.rollback()
+        restore_tenant_version(
+            redis,
+            user_id,
+            tenant_id,
+            expected=new_version,
+            previous_raw=previous_raw,
+        )
+        raise
     return None

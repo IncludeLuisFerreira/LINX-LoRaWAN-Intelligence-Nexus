@@ -13,10 +13,13 @@ um bucket por URL. O middleware também roda as chamadas síncronas ao storage
 em threadpool para não bloquear o event loop quando o Redis demora.
 """
 
+import logging
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from fastapi.routing import iter_route_contexts
+from linx_shared.auth_revocation import record_auth_metric
+from redis.exceptions import RedisError
 from slowapi import Limiter
 from slowapi.middleware import (
     SlowAPIMiddleware,
@@ -35,15 +38,50 @@ from starlette.types import Scope
 
 from identity_api.config import settings
 
+logger = logging.getLogger(__name__)
+
+
+class RateLimitUnavailable(RuntimeError):
+    """Storage de rate limit indisponível em modo fail-closed."""
+
+
 # Timeouts curtos para o Redis: uma falha de rede não pode segurar o event
-# loop nem a requisição por mais de um segundo por operação. O
-# `swallow_errors=True` cobre o erro e a API segue (falha aberta).
+# loop nem a requisição por mais de um segundo por operação. O default é
+# fail-closed (#446): RedisError vira RateLimitUnavailable -> 503. A flag
+# RATE_LIMIT_FAIL_OPEN=true permite degradação explícita e auditada.
 _STORAGE_OPTIONS = {
     "socket_connect_timeout": 1.0,
     "socket_timeout": 1.0,
 }
 
-limiter = Limiter(
+
+class IdentityLimiter(Limiter):
+    """Limiter que converte falha de storage em 503 (ou fail-open flag)."""
+
+    def _check_request_limit(
+        self, request, endpoint_func, in_middleware: bool = True
+    ) -> None:
+        try:
+            super()._check_request_limit(request, endpoint_func, in_middleware)
+        except RedisError as exc:
+            if settings.rate_limit_fail_open:
+                record_auth_metric(
+                    "rate_limit_fail_open", reason="storage_error"
+                )
+                logger.warning(
+                    "rate_limit.fail_open reason=storage_error error=%s",
+                    type(exc).__name__,
+                )
+                request.state.view_rate_limit = None
+                return
+            record_auth_metric("rate_limit_unavailable")
+            logger.error("rate_limit.unavailable error=%s", type(exc).__name__)
+            raise RateLimitUnavailable(
+                "Rate limit storage unavailable"
+            ) from exc
+
+
+limiter = IdentityLimiter(
     key_func=get_remote_address,
     application_limits=[settings.rate_limit_default],
     storage_uri=settings.rate_limit_storage_uri,
@@ -51,7 +89,7 @@ limiter = Limiter(
     # float e converte o timeout; strings quebrariam settimeout.
     storage_options=_STORAGE_OPTIONS,  # type: ignore[arg-type]
     headers_enabled=True,
-    swallow_errors=True,
+    swallow_errors=False,
     key_prefix="identity_api",
 )
 
@@ -88,10 +126,9 @@ class IdentityRateLimitMiddleware(SlowAPIMiddleware):
     ) -> Response:
         app = request.app
         current_limiter: Limiter = app.state.limiter
-        # `view_rate_limit` só é definido após uma checagem bem-sucedida. Com
-        # o storage fora do ar e `swallow_errors=True` ele fica ausente;
-        # inicializar aqui preserva a falha aberta (sem 500), inclusive para
-        # endpoints com `@limiter.limit`, que leem o mesmo estado.
+        # `view_rate_limit` só é definido após uma checagem bem-sucedida;
+        # inicializar evita AttributeError quando o modo degradado explícito
+        # (`RATE_LIMIT_FAIL_OPEN=true`) segue sem headers de limite.
         request.state.view_rate_limit = None
 
         if not current_limiter.enabled:

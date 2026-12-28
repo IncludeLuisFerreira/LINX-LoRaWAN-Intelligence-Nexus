@@ -17,7 +17,7 @@ spec:
         - name: redis
           image: redis:7-alpine
           imagePullPolicy: IfNotPresent
-          args: ["redis-server", "--save", "", "--appendonly", "no"]
+          args: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction"]
           ports:
             - name: redis
               containerPort: 6379

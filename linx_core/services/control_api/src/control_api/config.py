@@ -1,6 +1,7 @@
 import secrets
 import uuid
 from typing import Literal
+from urllib.parse import urlparse
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -94,12 +95,47 @@ class ControleSettings(Settings):
     linx_encryption_key: str = Field(repr=False)
     edge_service_token: str = Field(repr=False)
     ext_redis_url: str = "redis://redis:6379/2"
+    # Estado de auth (versões/denylist) compartilhado com o identity_api.
+    # Precisa apontar para o MESMO Redis/DB do REDIS_URL do identity (DB 1);
+    # o EXT_REDIS_URL (DB 2) permanece só cache/rate-limit da API externa.
+    auth_redis_url: str = Field(default="redis://localhost:6379/1", repr=False)
     ext_cache_ttl_seconds: int = 30
     ext_api_rate_limit_default: str = "60/minute"
     ext_rate_limit_fail_open: bool = False
+    # Fail-closed para checagem de revogação/versão via Redis (#446).
+    ext_auth_revocation_fail_open: bool = False
     # Template determinístico do telemetry_edge por aplicação. Cada stack do
     # client/ sobe o serviço com alias DNS `telemetry-edge-<APP_ID>`.
     telemetry_edge_url_template: str = "http://telemetry-edge-{app_id}:8000"
+
+    @field_validator("auth_redis_url")
+    @classmethod
+    def _validate_auth_redis_url(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        try:
+            parsed = urlparse(cleaned)
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError(
+                "AUTH_REDIS_URL must include a numeric port between "
+                "1 and 65535."
+            ) from exc
+        if parsed.scheme not in {"redis", "rediss"} or not parsed.hostname:
+            raise ValueError(
+                "AUTH_REDIS_URL must be a redis:// or rediss:// URL with "
+                "host and port."
+            )
+        if port is None or not 1 <= port <= 65535:
+            raise ValueError(
+                "AUTH_REDIS_URL must include an explicit numeric port "
+                "between 1 and 65535."
+            )
+        if parsed.path != "/1":
+            raise ValueError(
+                "AUTH_REDIS_URL must point to database 1 (path '/1'), "
+                "same DB as identity_api REDIS_URL."
+            )
+        return cleaned
 
     @field_validator("environment", mode="before")
     @classmethod

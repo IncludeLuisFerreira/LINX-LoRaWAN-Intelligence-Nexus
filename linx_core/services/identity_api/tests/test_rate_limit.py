@@ -1,9 +1,15 @@
 import logging
 
+import pytest
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
+from linx_shared.auth_revocation import (
+    get_auth_metric,
+    reset_auth_metrics,
+)
 from linx_shared.db.base import get_db
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.applications import Starlette
@@ -12,8 +18,13 @@ from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+from identity_api.config import settings as identity_settings
 from identity_api.main import app
-from identity_api.rate_limit import IdentityRateLimitMiddleware
+from identity_api.rate_limit import (
+    IdentityLimiter,
+    IdentityRateLimitMiddleware,
+    RateLimitUnavailable,
+)
 
 client = TestClient(app)
 REFRESH_URL = "/api/v1/auth/refresh"
@@ -126,36 +137,101 @@ def test_health_head_is_exempt_from_global_limit(rate_limiter_enabled):
         app.dependency_overrides.pop(get_db, None)
 
 
-def test_storage_failure_is_swallowed(caplog):
+def _failing_rate_limit_app() -> FastAPI:
+    failing_limiter = IdentityLimiter(
+        key_func=get_remote_address,
+        default_limits=["1/minute"],
+        storage_uri="redis://127.0.0.1:1/0",
+        headers_enabled=True,
+        swallow_errors=False,
+    )
+    failing_app = FastAPI()
+    failing_app.state.limiter = failing_limiter
+    failing_app.add_exception_handler(
+        RateLimitExceeded, _rate_limit_exceeded_handler
+    )
+
+    def unavailable(request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Rate limit unavailable"},
+        )
+
+    failing_app.add_exception_handler(RateLimitUnavailable, unavailable)
+    failing_app.add_middleware(IdentityRateLimitMiddleware)
+
+    @failing_app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    return failing_app
+
+
+def _enable_auth_loggers():
+    names = ("identity_api.rate_limit", "linx_shared.auth_revocation")
+    previous = {}
+    for name in names:
+        logger = logging.getLogger(name)
+        previous[name] = logger.disabled
+        logger.disabled = False
+    return previous
+
+
+def _restore_auth_loggers(previous):
+    for name, disabled in previous.items():
+        logging.getLogger(name).disabled = disabled
+
+
+def test_storage_failure_returns_503_not_500(caplog, monkeypatch):
+    monkeypatch.setattr(identity_settings, "rate_limit_fail_open", False)
+    reset_auth_metrics()
     caplog.set_level(logging.ERROR)
-    # A suíte de migrations usa fileConfig(), que desabilita loggers já
-    # existentes; reabilitar o logger do slowapi isola este teste da ordem.
-    slowapi_logger = logging.getLogger("slowapi")
-    was_disabled = slowapi_logger.disabled
-    slowapi_logger.disabled = False
+    previous = _enable_auth_loggers()
     try:
-        failing_limiter = Limiter(
-            key_func=get_remote_address,
-            default_limits=["1/minute"],
-            storage_uri="redis://127.0.0.1:1/0",
-            headers_enabled=True,
-            swallow_errors=True,
-        )
-        failing_app = FastAPI()
-        failing_app.state.limiter = failing_limiter
-        failing_app.add_exception_handler(
-            RateLimitExceeded, _rate_limit_exceeded_handler
-        )
-        failing_app.add_middleware(IdentityRateLimitMiddleware)
-
-        @failing_app.get("/ping")
-        def ping():
-            return {"ok": True}
-
-        response = TestClient(failing_app).get("/ping")
-
-        assert response.status_code == 200
-        assert response.json() == {"ok": True}
-        assert "Failed to rate limit" in caplog.text
+        response = TestClient(_failing_rate_limit_app()).get("/ping")
     finally:
-        slowapi_logger.disabled = was_disabled
+        _restore_auth_loggers(previous)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Rate limit unavailable"}
+    assert "rate_limit.unavailable" in caplog.text
+    assert get_auth_metric("rate_limit_unavailable") == 1
+
+
+def test_storage_failure_fail_open_explicit_is_audited(caplog, monkeypatch):
+    monkeypatch.setattr(identity_settings, "rate_limit_fail_open", True)
+    reset_auth_metrics()
+    caplog.set_level(logging.WARNING)
+    previous = _enable_auth_loggers()
+    try:
+        response = TestClient(_failing_rate_limit_app()).get("/ping")
+    finally:
+        _restore_auth_loggers(previous)
+
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+    assert "rate_limit.fail_open" in caplog.text
+    assert get_auth_metric("rate_limit_fail_open") == 1
+
+
+def test_limiter_is_fail_closed_by_default():
+    from identity_api.rate_limit import limiter
+
+    assert limiter._swallow_errors is False
+
+
+def test_redis_noeviction_policy_required():
+    from linx_shared.auth_revocation import verify_redis_noeviction_policy
+
+    class _Policy:
+        def __init__(self, policy):
+            self.policy = policy
+
+        def config_get(self, name):
+            return {"maxmemory-policy": self.policy}
+
+    assert verify_redis_noeviction_policy(_Policy("noeviction")) == (
+        "noeviction"
+    )
+    with pytest.raises(RuntimeError, match="noeviction"):
+        verify_redis_noeviction_policy(_Policy("allkeys-lru"))

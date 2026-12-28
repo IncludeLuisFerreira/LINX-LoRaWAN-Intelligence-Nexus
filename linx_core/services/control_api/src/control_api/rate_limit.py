@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import redis
 from fastapi import HTTPException, status
+from linx_shared.auth_revocation import record_auth_metric
 
 from control_api.config import settings
 from control_api.redis_client import get_redis
@@ -140,6 +141,16 @@ class RateLimiter:
                 "rate limit redis unavailable: %s", type(exc).__name__
             )
             if self._fail_open:
+                record_auth_metric(
+                    "rate_limit_fail_open",
+                    service="control_api",
+                    reason="ext_rate_limit",
+                )
+                logger.warning(
+                    "rate_limit.fail_open service=control_api "
+                    "reason=ext_rate_limit error=%s",
+                    type(exc).__name__,
+                )
                 return RateLimitResult(
                     limit=self._limit,
                     remaining=self._limit,

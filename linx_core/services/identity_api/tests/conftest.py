@@ -31,6 +31,25 @@ os.environ["JWT_PRIVATE_KEY"] = _generate_jwt_private_key()
 
 
 @pytest.fixture(autouse=True)
+def _fake_redis_for_auth_checks():
+    """Redis em memória para checagens de revogação/versão (#446)."""
+    import fakeredis
+
+    from identity_api.main import app
+    from identity_api.redis_client import get_redis
+
+    fake = fakeredis.FakeRedis(decode_responses=True)
+
+    def override():
+        return fake
+
+    app.dependency_overrides[get_redis] = override
+    yield fake
+    app.dependency_overrides.pop(get_redis, None)
+    fake.flushall()
+
+
+@pytest.fixture(autouse=True)
 def service_token(monkeypatch) -> None:
     """Configura um SERVICE_TOKEN válido para todos os testes."""
     from linx_shared.core.config import settings as shared_settings

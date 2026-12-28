@@ -10,6 +10,13 @@ from fastapi import (
     Response,
     status,
 )
+from linx_shared.auth_revocation import (
+    record_auth_metric,
+    restore_version_if_unchanged,
+    snapshot_version_raw,
+    user_version_key,
+    write_version,
+)
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.user import User
@@ -18,10 +25,13 @@ from linx_shared.schemas.user import (
     UserResponse,
     UserUpdate,
 )
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from identity_api.redis_client import get_redis
 from identity_api.security import hash_password
 
 logger = logging.getLogger(__name__)
@@ -67,6 +77,54 @@ def get_user_or_404(user_id: UUID4, db: Session = Depends(get_db)) -> User:
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found!"
         )
     return user
+
+
+def _prepare_global_user_version(
+    user: User, redis: Redis
+) -> tuple[int, object]:
+    """Snapshot + SET exato no Redis ANTES do commit do DB.
+
+    Se o Redis falhar, responde 503 sem persistir mutação no DB. Retorna o
+    novo valor e o snapshot bruto para compensação em falha de commit.
+    """
+    key = user_version_key(str(user.id))
+    new_version = int(getattr(user, "token_version", 0) or 0) + 1
+    try:
+        previous_raw = snapshot_version_raw(redis, key)
+        write_version(redis, key, new_version)
+    except RedisError as exc:
+        record_auth_metric("auth.version_bump_unavailable", scope="user")
+        logger.error("auth.version_bump_unavailable scope=user")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="auth.version_unavailable",
+        ) from exc
+    record_auth_metric("auth.version_bumped", scope="user")
+    return new_version, previous_raw
+
+
+def _restore_global_user_version(
+    user: User,
+    redis: Redis,
+    *,
+    expected: int,
+    previous_raw: object,
+) -> None:
+    """Compensa o SET do bump quando o commit do DB falha."""
+    key = user_version_key(str(user.id))
+    try:
+        restore_version_if_unchanged(
+            redis,
+            key,
+            expected=expected,
+            previous_raw=previous_raw,
+        )
+    except RedisError as exc:
+        record_auth_metric("auth.version_restore_failed", scope="user")
+        logger.error(
+            "auth.version_restore_failed scope=user error=%s",
+            type(exc).__name__,
+        )
 
 
 def _has_other_active_admin(db: Session, user_id) -> bool:
@@ -168,9 +226,12 @@ def update_user(
     payload: UserUpdate,
     user: User = Depends(get_user_or_404),
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ):
     password_changed = False
     was_active_admin = user.is_admin and user.is_active
+    was_admin = user.is_admin
+    was_active = user.is_active
     for key, value in payload.model_dump(exclude_unset=True).items():
         if key == "role":
             if value is not None:
@@ -190,11 +251,44 @@ def update_user(
                 detail="Cannot remove the last active admin",
             )
 
+    version_changed = user.is_admin != was_admin or (
+        was_active and not user.is_active
+    )
+    new_version = None
+    previous_raw: object = None
+    if version_changed:
+        try:
+            new_version, previous_raw = _prepare_global_user_version(
+                user, redis
+            )
+        except HTTPException:
+            db.rollback()
+            raise
+        user.token_version = new_version
+
     try:
         db.commit()
         db.refresh(user)
     except IntegrityError as exc:
+        db.rollback()
+        if version_changed and new_version is not None:
+            _restore_global_user_version(
+                user,
+                redis,
+                expected=new_version,
+                previous_raw=previous_raw,
+            )
         _raise_email_conflict(db, exc)
+    except Exception:
+        db.rollback()
+        if version_changed and new_version is not None:
+            _restore_global_user_version(
+                user,
+                redis,
+                expected=new_version,
+                previous_raw=previous_raw,
+            )
+        raise
 
     logger.info(
         "user.updated user_id=%s password_changed=%s",
@@ -218,6 +312,7 @@ def update_user(
 def delete_user(
     user: User = Depends(get_user_or_404),
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ):
     if (
         user.is_admin
@@ -229,7 +324,30 @@ def delete_user(
             detail="Cannot remove the last active admin",
         )
 
+    was_active = user.is_active
+    new_version = None
+    previous_raw: object = None
+    if was_active:
+        try:
+            new_version, previous_raw = _prepare_global_user_version(
+                user, redis
+            )
+        except HTTPException:
+            raise
     user.is_active = False
-    db.commit()
+    if new_version is not None:
+        user.token_version = new_version
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if was_active and new_version is not None:
+            _restore_global_user_version(
+                user,
+                redis,
+                expected=new_version,
+                previous_raw=previous_raw,
+            )
+        raise
     logger.info("user.deactivated user_id=%s", user.id)
     return None

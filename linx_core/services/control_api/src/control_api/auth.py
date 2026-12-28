@@ -19,11 +19,14 @@ from linx_shared.security.secrets import (
     verify_api_key,
     verify_ingest_token,
 )
+from redis import Redis
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
 from control_api.rate_limit import rate_limit
+from control_api.redis_client import get_auth_redis
+from control_api.revocation import validate_access_claims
 from control_api.services.api_credential_service import ApiCredentialService
 
 AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
@@ -78,15 +81,18 @@ def require_service_token(
 
 def require_access_token(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    redis: Redis = Depends(get_auth_redis),
 ) -> dict[str, Any]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise _unauthorized()
     try:
-        return decode_access_token(
+        claims = decode_access_token(
             credentials.credentials, settings.jwt_public_key
         )
     except InvalidAccessToken as exc:
         raise _unauthorized() from exc
+    validate_access_claims(claims, redis)
+    return claims
 
 
 def get_current_principal(
@@ -94,6 +100,7 @@ def get_current_principal(
         default=None, alias=SERVICE_TOKEN_HEADER
     ),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    redis: Redis = Depends(get_auth_redis),
 ) -> dict[str, Any] | None:
     """Autentica access JWT de usuário ou token de serviço interno.
 
@@ -103,11 +110,13 @@ def get_current_principal(
     """
     if credentials is not None and credentials.scheme.lower() == "bearer":
         try:
-            return decode_access_token(
+            claims = decode_access_token(
                 credentials.credentials, settings.jwt_public_key
             )
         except InvalidAccessToken as exc:
             raise _unauthorized() from exc
+        validate_access_claims(claims, redis)
+        return claims
 
     _validate_service_token(x_service_token)
     return None

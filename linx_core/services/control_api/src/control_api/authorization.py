@@ -5,10 +5,10 @@ emitiu o token com `is_admin` e `permissions`; aqui só validamos o escopo do
 tenant. Token de serviço interno (``principal is None``) tem bypass, pois o
 chamador já validou o recurso.
 
-Revogação de membership ou desativação de usuário só passa a valer no
-control_api quando o access token expira (TTL de 15 min). O `identity_api`
-continua sendo a fonte de verdade para vínculos; essa é uma consequência
-aceita da autorização stateless nesta fase.
+A revogação usa versões no Redis compartilhado (#446): ``ver`` global do
+usuário (desativação/remoção/papel global) e ``tenant_ver`` por vínculo
+(remoção/rebaixamento de membership). A checagem é fail-closed por padrão;
+ver ADR 0002 (emenda) e ADR 0004.
 """
 
 from typing import Any
@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import Depends, HTTPException, status
 
 from control_api.auth import get_current_principal
+from control_api.revocation import validate_tenant_version
 
 TENANT_ACCESS_DENIED = "Tenant access denied"
 TENANT_ADMIN_REQUIRED = "Tenant admin privileges required"
@@ -73,6 +74,18 @@ def ensure_tenant_access(
 
     permissions = _permissions(principal)
     tenant_key = str(tenant_id)
+    tenant_ver = principal.get("tenant_ver")
+    has_tenant_snapshot = isinstance(tenant_ver, dict) and (
+        tenant_key in tenant_ver
+    )
+    has_tenant_claim = any(
+        permission.startswith(
+            (f"tenant:{tenant_key}:", f"device:{tenant_key}:")
+        )
+        for permission in permissions
+    )
+    if has_tenant_snapshot or has_tenant_claim:
+        validate_tenant_version(principal, tenant_id)
     tenant_admin = f"tenant:{tenant_key}:admin"
     tenant_read = f"tenant:{tenant_key}:read"
 

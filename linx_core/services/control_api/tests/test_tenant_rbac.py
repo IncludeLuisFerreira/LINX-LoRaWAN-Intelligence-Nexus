@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 import jwt
 import pytest
+import redis
 from fastapi.testclient import TestClient
 from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.models.tenant import Tenant
@@ -85,6 +86,9 @@ def _auth(
     *,
     permissions: list[str] | None = None,
     is_admin: bool | None = None,
+    sid: str | None = None,
+    tenant_ver: dict[str, int] | None = None,
+    ver: int = 0,
 ) -> dict[str, str]:
     now = datetime.now(timezone.utc)
     resolved_admin = (
@@ -101,7 +105,11 @@ def _auth(
         "aud": ACCESS_TOKEN_AUDIENCE,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=5)).timestamp()),
+        "ver": ver,
+        "tenant_ver": tenant_ver or {},
     }
+    if sid:
+        claims["sid"] = sid
     token = jwt.encode(claims, jwt_private_key, algorithm="RS256")
     return {"Authorization": f"Bearer {token}"}
 
@@ -323,9 +331,11 @@ def test_admin_manages_membership_and_token_grants_access(
     assert after.status_code == 200
     assert removed.status_code == 204
     assert db_session.get(TenantUser, (tenant.id, target.id)) is None
-    # A revogação só vale quando o token expira: o token antigo continua
-    # autorizado, mas um token recém-emitido sem o vínculo recebe 403.
-    assert after_removal_same_token.status_code == 200
+    # #446: remoção faz bump de tenant_ver e invalida o token antigo (401).
+    assert after_removal_same_token.status_code == 401
+    assert after_removal_same_token.json() == {
+        "detail": "Token revoked, refresh required"
+    }
     assert after_removal_new_token.status_code == 403
 
 
@@ -397,3 +407,178 @@ def test_tenant_route_without_credentials_returns_401():
     assert response.status_code == 401
     assert response.json() == {"detail": "Could not validate credentials"}
     assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_membership_role_change_bumps_only_that_tenant(
+    db_session: Session, jwt_private_key: str
+):
+    admin = _create_user(db_session, is_admin=True)
+    target = _create_user(db_session)
+    other_admin = _create_user(db_session)
+    tenant_a = _create_tenant(db_session, "Tenant A")
+    tenant_b = _create_tenant(db_session, "Tenant B")
+    _add_membership(db_session, tenant_a, target, is_admin=True)
+    _add_membership(db_session, tenant_a, other_admin, is_admin=True)
+    _add_membership(db_session, tenant_b, target)
+    admin_headers = _auth(jwt_private_key, admin, is_admin=True)
+    target_headers = _auth(
+        jwt_private_key,
+        target,
+        permissions=[
+            f"tenant:{tenant_a.id}:read",
+            f"tenant:{tenant_a.id}:admin",
+            f"tenant:{tenant_b.id}:read",
+        ],
+        tenant_ver={str(tenant_a.id): 0, str(tenant_b.id): 0},
+    )
+
+    assert (
+        client.get(
+            f"/api/v1/tenant/{tenant_a.id}", headers=target_headers
+        ).status_code
+        == 200
+    )
+    downgrade = client.post(
+        f"/api/v1/tenant/{tenant_a.id}/members",
+        headers=admin_headers,
+        json={"user_id": str(target.id), "is_admin": False},
+    )
+    assert downgrade.status_code == 201
+
+    stale_a = client.get(
+        f"/api/v1/tenant/{tenant_a.id}", headers=target_headers
+    )
+    fresh_b = client.get(
+        f"/api/v1/tenant/{tenant_b.id}", headers=target_headers
+    )
+    assert stale_a.status_code == 401
+    assert stale_a.json() == {"detail": "Token revoked, refresh required"}
+    assert fresh_b.status_code == 200
+
+
+def test_control_api_redis_down_is_fail_closed_503(
+    db_session: Session, jwt_private_key: str, monkeypatch
+):
+    from control_api.main import app as control_app
+    from control_api.redis_client import get_auth_redis
+
+    user = _create_user(db_session)
+    headers = _auth(jwt_private_key, user)
+
+    class _BrokenRedis:
+        def get(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+        def exists(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+    control_app.dependency_overrides[get_auth_redis] = lambda: _BrokenRedis()
+    try:
+        response = client.get("/api/v1/tenant", headers=headers)
+    finally:
+        control_app.dependency_overrides.pop(get_auth_redis, None)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "auth.revocation_unavailable"}
+
+
+def test_control_api_rejects_revoked_sid_and_old_user_version(
+    db_session: Session, jwt_private_key: str
+):
+    from control_api.redis_client import get_auth_redis
+
+    client_redis = get_auth_redis()
+    user = _create_user(db_session)
+    sid = str(uuid4())
+    headers = _auth(jwt_private_key, user, sid=sid)
+    sid_key = f"auth:sid:revoked:{sid}"
+    ver_key = f"auth:ver:{user.id}"
+
+    try:
+        client_redis.setex(sid_key, 60, "1")
+        revoked = client.get("/api/v1/tenant", headers=headers)
+        assert revoked.status_code == 401
+        client_redis.delete(sid_key)
+
+        client_redis.setex(ver_key, 60, "1")
+        stale = client.get("/api/v1/tenant", headers=headers)
+        assert stale.status_code == 401
+        assert stale.json() == {"detail": "Token revoked, refresh required"}
+
+        fresh_headers = _auth(jwt_private_key, user, sid=sid, ver=1)
+        fresh = client.get("/api/v1/tenant", headers=fresh_headers)
+        assert fresh.status_code == 200
+    finally:
+        client_redis.delete(sid_key, ver_key)
+
+
+def test_control_api_revocation_fail_open_flag_is_audited(
+    db_session: Session, jwt_private_key: str, monkeypatch, caplog
+):
+    from linx_shared.auth_revocation import (
+        get_auth_metric,
+        reset_auth_metrics,
+    )
+
+    from control_api.config import settings
+    from control_api.main import app as control_app
+    from control_api.redis_client import get_auth_redis
+
+    reset_auth_metrics()
+    monkeypatch.setattr(settings, "ext_auth_revocation_fail_open", True)
+    user = _create_user(db_session)
+    headers = _auth(jwt_private_key, user)
+
+    class _BrokenRedis:
+        def get(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+        def exists(self, *args, **kwargs):
+            raise redis.ConnectionError("redis down")
+
+    control_app.dependency_overrides[get_auth_redis] = lambda: _BrokenRedis()
+    try:
+        with caplog.at_level("WARNING"):
+            response = client.get("/api/v1/tenant", headers=headers)
+    finally:
+        control_app.dependency_overrides.pop(get_auth_redis, None)
+
+    assert response.status_code == 200
+    assert "auth.revocation_fail_open" in caplog.text
+    assert get_auth_metric("auth.revocation_fail_open") == 1
+
+
+def test_membership_commit_failure_restores_tenant_version(
+    db_session: Session, jwt_private_key: str, monkeypatch
+):
+    from control_api.redis_client import get_auth_redis
+    from control_api.revocation import tenant_version
+    from control_api.routes.membership import (
+        TenantMemberUpsert,
+        upsert_tenant_member,
+    )
+
+    admin = _create_user(db_session, is_admin=True)
+    target = _create_user(db_session)
+    tenant = _create_tenant(db_session)
+    _add_membership(db_session, tenant, target, is_admin=False)
+    auth_redis = get_auth_redis()
+    key = f"auth:tenant_ver:{target.id}:{tenant.id}"
+    auth_redis.delete(key)
+    assert tenant_version(auth_redis, target.id, tenant.id) == 0
+
+    def fail_commit():
+        raise RuntimeError("commit down")
+
+    monkeypatch.setattr(db_session, "commit", fail_commit)
+    with pytest.raises(RuntimeError):
+        upsert_tenant_member(
+            tenant.id,
+            TenantMemberUpsert(user_id=target.id, is_device_admin=True),
+            db=db_session,
+            principal={"is_admin": True, "sub": str(admin.id)},
+            redis=auth_redis,
+        )
+
+    assert auth_redis.get(key) is None
+    assert tenant_version(auth_redis, target.id, tenant.id) == 0

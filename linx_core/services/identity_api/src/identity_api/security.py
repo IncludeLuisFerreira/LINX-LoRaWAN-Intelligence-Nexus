@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -21,14 +22,26 @@ from fastapi.security import (
 # enquanto esta dependência lê settings.service_token: são instâncias distintas
 # (IdentitySettings herda de Settings), mas ambas resolvem do mesmo ambiente.
 # Ao mudar a origem do token, ajuste as duas pontas.
+from linx_shared.auth_revocation import (
+    claim_version,
+    read_version,
+    record_auth_metric,
+    sid_revoked_key,
+    tenant_version_key,
+)
 from linx_shared.core.config import settings
 from linx_shared.db.base import get_db
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
+from identity_api.redis_client import get_redis
+
+logger = logging.getLogger(__name__)
 
 SERVICE_TOKEN_HEADER = "X-Service-Token"
 JWT_ALGORITHM = "RS256"
@@ -157,30 +170,62 @@ def _permissions_for_user(user: User, db: Session | None) -> list[str]:
     return sorted(permissions)
 
 
-def create_access_token(user: User, db: Session | None = None) -> str:
-    return _encode_token(
-        {
-            "sub": str(user.id),
-            "email": user.email,
-            "is_admin": user.is_admin,
-            "type": ACCESS_TOKEN_TYPE,
-            "permissions": _permissions_for_user(user, db),
-        },
-        ACCESS_TOKEN_TTL,
-        ACCESS_TOKEN_AUDIENCE,
-    )
+def _tenant_versions(
+    user: User,
+    db: Session | None,
+    redis: Redis | None,
+) -> dict[str, int]:
+    """Snapshot das versões de vínculo para a claim ``tenant_ver``."""
+    if db is None:
+        return {}
+    memberships = db.scalars(
+        select(TenantUser).where(TenantUser.user_id == user.id)
+    ).all()
+    versions: dict[str, int] = {}
+    for membership in memberships:
+        tenant_key = str(membership.tenant_id)
+        versions[tenant_key] = (
+            read_version(
+                redis,
+                tenant_version_key(str(user.id), tenant_key),
+            )
+            if redis is not None
+            else 0
+        )
+    return versions
 
 
-def create_refresh_token(user: User) -> str:
-    return _encode_token(
-        {
-            "sub": str(user.id),
-            "type": REFRESH_TOKEN_TYPE,
-            "jti": str(uuid4()),
-        },
-        REFRESH_TOKEN_TTL,
-        REFRESH_TOKEN_AUDIENCE,
-    )
+def create_access_token(
+    user: User,
+    db: Session | None = None,
+    *,
+    sid: str | None = None,
+    redis: Redis | None = None,
+) -> str:
+    claims: dict[str, Any] = {
+        "sub": str(user.id),
+        "email": user.email,
+        "is_admin": user.is_admin,
+        "type": ACCESS_TOKEN_TYPE,
+        "ver": int(getattr(user, "token_version", 0) or 0),
+        "tenant_ver": _tenant_versions(user, db, redis),
+        "permissions": _permissions_for_user(user, db),
+    }
+    if sid:
+        claims["sid"] = sid
+    return _encode_token(claims, ACCESS_TOKEN_TTL, ACCESS_TOKEN_AUDIENCE)
+
+
+def create_refresh_token(user: User, *, sid: str | None = None) -> str:
+    claims: dict[str, Any] = {
+        "sub": str(user.id),
+        "type": REFRESH_TOKEN_TYPE,
+        "jti": str(uuid4()),
+        "ver": int(getattr(user, "token_version", 0) or 0),
+    }
+    if sid:
+        claims["sid"] = sid
+    return _encode_token(claims, REFRESH_TOKEN_TTL, REFRESH_TOKEN_AUDIENCE)
 
 
 def create_ws_ticket(user: User, app_id: str) -> str:
@@ -284,8 +329,8 @@ def _configured_service_token() -> str:
     return (settings.service_token or "").strip()
 
 
-def decode_refresh_token(token: str) -> tuple[UUID, str]:
-    """Valida um refresh token RS256 e devolve o sujeito e o `jti`."""
+def decode_refresh_claims(token: str) -> dict[str, Any]:
+    """Valida um refresh token RS256 e devolve as claims completas."""
     try:
         claims = jwt.decode(
             token,
@@ -305,11 +350,17 @@ def decode_refresh_token(token: str) -> tuple[UUID, str]:
     jti = claims.get("jti")
     if not isinstance(subject, str) or not isinstance(jti, str) or not jti:
         raise ValueError("invalid refresh token")
-
     try:
-        return UUID(subject), jti
+        UUID(subject)
     except ValueError as exc:
         raise ValueError("invalid refresh token") from exc
+    return claims
+
+
+def decode_refresh_token(token: str) -> tuple[UUID, str]:
+    """Valida um refresh token RS256 e devolve o sujeito e o `jti`."""
+    claims = decode_refresh_claims(token)
+    return UUID(claims["sub"]), claims["jti"]
 
 
 def validate_service_token(token: str) -> None:
@@ -406,7 +457,34 @@ def _user_from_claims(claims: dict[str, Any], db: Session) -> User:
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise _unauthorized()
+    if claim_version(claims) != int(getattr(user, "token_version", 0) or 0):
+        record_auth_metric("auth.token_version_rejected")
+        raise _unauthorized()
     return user
+
+
+def _ensure_sid_not_revoked(claims: dict[str, Any], redis: Redis) -> None:
+    raw_sid = claims.get("sid")
+    if not isinstance(raw_sid, str) or not raw_sid:
+        return
+    try:
+        revoked = redis.exists(sid_revoked_key(raw_sid))
+    except RedisError as exc:
+        if identity_settings.auth_revocation_fail_open:
+            record_auth_metric("auth.revocation_fail_open", reason="sid_check")
+            logger.warning(
+                "auth.revocation_fail_open reason=sid_check error=%s",
+                type(exc).__name__,
+            )
+            return
+        logger.error("auth.revocation_unavailable reason=sid_check")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="auth.revocation_unavailable",
+        ) from exc
+    if revoked:
+        record_auth_metric("auth.sid_rejected")
+        raise _unauthorized()
 
 
 def get_current_principal(
@@ -415,6 +493,7 @@ def get_current_principal(
     ),
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> User | None:
     """Autentica access JWT de usuário ou token de serviço interno.
 
@@ -428,6 +507,7 @@ def get_current_principal(
 
     if credentials is not None and credentials.scheme.lower() == BEARER_SCHEME:
         claims = decode_access_token(credentials.credentials)
+        _ensure_sid_not_revoked(claims, redis)
         return _user_from_claims(claims, db)
 
     if x_service_token is not None:

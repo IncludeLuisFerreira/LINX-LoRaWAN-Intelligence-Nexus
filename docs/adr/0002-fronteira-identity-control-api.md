@@ -63,10 +63,15 @@ depois, dentro do `control_api`.
   pública compartilhada (`linx_shared.auth`) e aplica RBAC pelas claims
   (`is_admin`, `permissions`). Ele nunca abre sessão no banco do `identity_api`;
   quem precisar de dados de identidade consulta a API, não a tabela.
-- **Revogação:** a autorização no `control_api` é stateless, então revogação de
-  membership ou desativação de usuário só passa a valer lá quando o access
-  token expira (TTL de 15 min). O `identity_api` continua sendo a fonte de
-  verdade dos vínculos.
+- **Revogação (emendado pela #446 / ADR 0004):** o `control_api` continua sem
+  ler tabelas do `identity_api`, mas consulta no Redis compartilhado a
+  denylist de `sid` e as versões `auth:ver:{sub}` / `auth:tenant_ver:{sub}:{tenant_id}`.
+  Access token carrega `ver` (legado=0), `tenant_ver` e `sid`; remoção/
+  rebaixamento de membership faz bump tenant, desativação/remoção de usuário
+  faz bump global, e logout revoga `jti`+`sid` da sessão corrente. Chave
+  ausente=0 só é segura com Redis `maxmemory-policy noeviction` e TTL de
+  versão (8 dias) maior que access+refresh. Redis indisponível é fail-closed
+  (503); flags fail-open explícitas são auditadas.
 - A fronteira é deliberada e revisável: mudá-la exige um novo ADR.
 
 ## Consequências

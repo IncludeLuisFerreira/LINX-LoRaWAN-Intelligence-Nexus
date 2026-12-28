@@ -1,5 +1,6 @@
 import logging
 from typing import Annotated, NoReturn, cast
+from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
@@ -12,6 +13,13 @@ from fastapi import (
     status,
 )
 from fastapi.security import OAuth2PasswordRequestForm
+from linx_shared.auth_revocation import (
+    SID_REVOKED_TTL_SECONDS,
+    claim_version,
+    record_auth_metric,
+    refresh_revoked_key,
+    sid_revoked_key,
+)
 from linx_shared.db.base import get_db
 from linx_shared.models.user import User
 from pydantic import (
@@ -38,7 +46,7 @@ from identity_api.security import (
     create_access_token,
     create_refresh_token,
     create_ws_ticket,
-    decode_refresh_token,
+    decode_refresh_claims,
     hash_password,
     password_needs_rehash,
     require_user,
@@ -158,13 +166,40 @@ def _authenticate(email: str, password: str, db: Session) -> User:
 
 
 def _token_response(
-    user: User, response: Response, db: Session
+    user: User,
+    response: Response,
+    db: Session,
+    *,
+    sid: str | None = None,
+    redis: Redis | None = None,
+    allow_version_degraded: bool = False,
 ) -> TokenResponse:
     """Monta o contrato de token e aplica os headers de cache."""
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
+    try:
+        access_token = create_access_token(user, db, sid=sid, redis=redis)
+    except RedisError as exc:
+        if (
+            identity_settings.auth_revocation_fail_open
+            or allow_version_degraded
+        ):
+            record_auth_metric(
+                "auth.revocation_fail_open", reason="version_read"
+            )
+            logger.warning(
+                "auth.revocation_fail_open reason=version_read error=%s",
+                type(exc).__name__,
+            )
+            access_token = create_access_token(user, db, sid=sid)
+        else:
+            logger.error("auth.version_unavailable reason=version_read")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="auth.version_unavailable",
+            ) from exc
     return TokenResponse(
-        access_token=create_access_token(user, db),
+        access_token=access_token,
         token_type="bearer",
         expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
     )
@@ -185,16 +220,26 @@ def _require_csrf_header(value: str | None) -> None:
 
 
 def _issue_session(
-    user: User, response: Response, db: Session
+    user: User,
+    response: Response,
+    db: Session,
+    *,
+    redis: Redis | None = None,
 ) -> TokenResponse:
-    """Emite access token e define o refresh token em cookie httpOnly."""
-    token_response = _token_response(user, response, db)
+    """Emite access + refresh com o mesmo ``sid`` de sessão.
+
+    Cada login gera um ``sid`` novo. O refresh preserva esse ``sid`` (não
+    rotaciona) para que o logout, que só recebe o cookie de refresh, consiga
+    revogar o access token corrente pela denylist.
+    """
+    sid = str(uuid4())
+    token_response = _token_response(user, response, db, sid=sid, redis=redis)
     is_production = (
         identity_settings.environment.strip().lower() == "production"
     )
     response.set_cookie(
         key=REFRESH_COOKIE_NAME,
-        value=create_refresh_token(user),
+        value=create_refresh_token(user, sid=sid),
         max_age=int(REFRESH_TOKEN_TTL.total_seconds()),
         httponly=True,
         # `Secure` vem da origem canônica (`site_url` https), não do nome do
@@ -232,9 +277,10 @@ def login(
     payload: LoginRequest,
     response: Response,
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
     user = _authenticate(payload.email, payload.password, db)
-    return _issue_session(user, response, db)
+    return _issue_session(user, response, db, redis=redis)
 
 
 @router.post(
@@ -255,10 +301,11 @@ def token(
     ] = None,
     form: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
     _require_csrf_header(x_requested_with)
     user = _authenticate(form.username, form.password, db)
-    return _issue_session(user, response, db)
+    return _issue_session(user, response, db, redis=redis)
 
 
 @router.post(
@@ -285,17 +332,36 @@ def refresh(
         _refresh_unauthorized()
 
     try:
-        user_id, jti = decode_refresh_token(refresh_token)
-    except ValueError:
+        claims = decode_refresh_claims(refresh_token)
+        user_id = UUID(claims["sub"])
+        jti = claims["jti"]
+    except (KeyError, TypeError, ValueError):
         _refresh_unauthorized()
+    raw_sid = claims.get("sid")
+    sid = raw_sid if isinstance(raw_sid, str) and raw_sid else None
 
+    revocation_degraded = False
     try:
-        revoked = redis.exists(f"{REFRESH_REVOKED_KEY_PREFIX}:{jti}")
-    except RedisError:
-        # Política fail-open (Q5): sem Redis, não derruba o refresh; o cookie
-        # httpOnly continua sendo o controle primário da sessão.
-        logger.info("auth.refresh_revocation_check_failed")
-        revoked = False
+        revoked = bool(redis.exists(refresh_revoked_key(jti)))
+        if sid is not None:
+            revoked = revoked or bool(redis.exists(sid_revoked_key(sid)))
+    except RedisError as exc:
+        if identity_settings.auth_refresh_fail_open:
+            record_auth_metric(
+                "auth.refresh_fail_open", reason="revocation_check"
+            )
+            logger.warning(
+                "auth.refresh_fail_open reason=revocation_check error=%s",
+                type(exc).__name__,
+            )
+            revoked = False
+            revocation_degraded = True
+        else:
+            logger.error("auth.refresh_revocation_unavailable")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="auth.refresh_revocation_unavailable",
+            ) from exc
     if revoked:
         logger.info("auth.refresh_revoked")
         _refresh_unauthorized()
@@ -303,8 +369,21 @@ def refresh(
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         _refresh_unauthorized()
+    if claim_version(claims) != int(getattr(user, "token_version", 0) or 0):
+        record_auth_metric("auth.token_version_rejected", source="refresh")
+        _refresh_unauthorized()
 
-    token_response = _token_response(user, response, db)
+    # O refresh preserva o `sid` original da sessão (#446). Se o fail-open
+    # explícito de refresh já degradou o Redis, o modo é propagado à emissão
+    # para não exigir uma segunda flag para a mesma falha.
+    token_response = _token_response(
+        user,
+        response,
+        db,
+        sid=sid,
+        redis=redis,
+        allow_version_degraded=revocation_degraded,
+    )
     logger.info("auth.refresh_succeeded user_id=%s", user.id)
     return token_response
 
@@ -326,31 +405,47 @@ def logout(
     refresh_token: Annotated[str | None, Cookie()] = None,
     redis: Redis = Depends(get_redis),
 ) -> None:
-    """Revoga o refresh token e apaga o cookie httpOnly.
+    """Revoga a sessão corrente e apaga o cookie httpOnly.
 
-    A revogação é best-effort: a limpeza do cookie continua sendo o controle
-    primário e o logout é idempotente (`204` mesmo sem cookie ou com token
-    inválido/expirado). O header anti-CSRF impede que um formulário cross-site
-    force o logout.
+    Grava denylist do ``jti`` do refresh (7 dias) e do ``sid`` compartilhado
+    com o access token (TTL do access). Não altera ``token_version`` global:
+    outros dispositivos/sessões continuam válidos. Com Redis indisponível
+    responde 503 e NÃO apaga o cookie; cookie ausente/inválido continua 204
+    idempotente. O header anti-CSRF impede logout forçado cross-site.
     """
     _require_csrf_header(x_requested_with)
 
     if refresh_token:
         try:
-            _, jti = decode_refresh_token(refresh_token)
-        except ValueError:
+            claims = decode_refresh_claims(refresh_token)
+            jti = claims["jti"]
+        except (KeyError, TypeError, ValueError):
             jti = None
+            claims = {}
+        sid = claims.get("sid") if isinstance(claims, dict) else None
+        if not isinstance(sid, str) or not sid:
+            sid = None
         if jti:
             try:
                 redis.setex(
-                    f"{REFRESH_REVOKED_KEY_PREFIX}:{jti}",
+                    refresh_revoked_key(jti),
                     int(REFRESH_TOKEN_TTL.total_seconds()),
                     "1",
                 )
-            except RedisError:
-                logger.info("auth.logout_revocation_failed")
-            else:
-                logger.info("auth.logout_revoked jti=%s", jti)
+                if sid is not None:
+                    redis.setex(
+                        sid_revoked_key(sid),
+                        SID_REVOKED_TTL_SECONDS,
+                        "1",
+                    )
+            except RedisError as exc:
+                logger.error("auth.logout_revocation_unavailable")
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="auth.logout_revocation_unavailable",
+                ) from exc
+            record_auth_metric("auth.logout_revoked")
+            logger.info("auth.logout_revoked jti=%s sid=%s", jti, sid)
     response.delete_cookie(
         key=REFRESH_COOKIE_NAME,
         path=REFRESH_COOKIE_PATH,

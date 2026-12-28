@@ -1,8 +1,10 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from linx_shared.auth_revocation import verify_redis_noeviction_policy
 from linx_shared.db.base import get_db
 from linx_shared.logging import (
     configure_logging,
@@ -15,8 +17,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from identity_api.config import settings as identity_settings
-from identity_api.rate_limit import IdentityRateLimitMiddleware, limiter
-from identity_api.redis_client import close_redis
+from identity_api.rate_limit import (
+    IdentityRateLimitMiddleware,
+    RateLimitUnavailable,
+    limiter,
+)
+from identity_api.redis_client import close_redis, get_redis
 from identity_api.routes.auth import router as auth_router
 from identity_api.routes.auth0_auth import router as auth0_auth_router
 from identity_api.routes.cognito_auth import (
@@ -35,6 +41,8 @@ from identity_api.security import (
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     ensure_service_token_configured()
+    if identity_settings.environment == "production":
+        verify_redis_noeviction_policy(get_redis())
     try:
         yield
     finally:
@@ -64,6 +72,17 @@ def create_app() -> FastAPI:
     application.add_exception_handler(
         RateLimitExceeded,
         _rate_limit_exceeded_handler,  # type: ignore[arg-type]
+    )
+
+    def _rate_limit_unavailable(request: Request, exc: Exception):
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "Rate limit unavailable"},
+        )
+
+    application.add_exception_handler(
+        RateLimitUnavailable,
+        _rate_limit_unavailable,  # type: ignore[arg-type]
     )
     application.add_middleware(IdentityRateLimitMiddleware)
 

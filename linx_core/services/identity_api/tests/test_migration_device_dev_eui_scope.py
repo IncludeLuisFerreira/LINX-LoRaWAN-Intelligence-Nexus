@@ -8,7 +8,6 @@ import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
-from alembic.script import ScriptDirectory
 
 ALEMBIC_INI = Path(__file__).resolve().parents[3] / "alembic.ini"
 PARENT_REVISION = "a444b8c9d0e1"
@@ -141,12 +140,13 @@ def test_upgrade_dedups_remaps_fk_and_backfills_lowercase(migration_db):
             dev_eui="CCDDEEFF00112233",
         )
 
-    command.upgrade(migration_db.config, "head")
+    command.upgrade(migration_db.config, TARGET_REVISION)
 
-    assert (
-        ScriptDirectory.from_config(migration_db.config).get_current_head()
-        == TARGET_REVISION
-    )
+    with migration_db.engine.connect() as connection:
+        current = connection.execute(
+            sa.text("SELECT version_num FROM alembic_version")
+        ).scalar_one()
+    assert current == TARGET_REVISION
     with migration_db.engine.connect() as connection:
         devices = connection.execute(
             sa.text(

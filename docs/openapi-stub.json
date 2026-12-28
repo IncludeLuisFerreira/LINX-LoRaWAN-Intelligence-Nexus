@@ -203,7 +203,7 @@
           "Auth"
         ],
         "summary": "Logout",
-        "description": "Revoga o refresh token e apaga o cookie httpOnly.\n\nA revoga\u00e7\u00e3o \u00e9 best-effort: a limpeza do cookie continua sendo o controle\nprim\u00e1rio e o logout \u00e9 idempotente (`204` mesmo sem cookie ou com token\ninv\u00e1lido/expirado). O header anti-CSRF impede que um formul\u00e1rio cross-site\nforce o logout.",
+        "description": "Revoga a sess\u00e3o corrente e apaga o cookie httpOnly.\n\nGrava denylist do ``jti`` do refresh (7 dias) e do ``sid`` compartilhado\ncom o access token (TTL do access). N\u00e3o altera ``token_version`` global:\noutros dispositivos/sess\u00f5es continuam v\u00e1lidos. Com Redis indispon\u00edvel\nresponde 503 e N\u00c3O apaga o cookie; cookie ausente/inv\u00e1lido continua 204\nidempotente. O header anti-CSRF impede logout for\u00e7ado cross-site.",
         "operationId": "logout_api_v1_auth_logout_post",
         "parameters": [
           {

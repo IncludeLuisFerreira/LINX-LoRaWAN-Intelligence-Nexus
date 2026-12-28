@@ -16,11 +16,13 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from linx_shared.db.base import get_db
 from pydantic import BaseModel, Field
+from redis import Redis
 from sqlalchemy.orm import Session
 
 from identity_api import auth0
 from identity_api.config import settings
 from identity_api.federated_identity import resolve_federated_identity
+from identity_api.redis_client import get_redis
 from identity_api.routes.auth import (
     TokenResponse,
     _issue_session,
@@ -83,6 +85,7 @@ def exchange_auth0_code(
     payload: Auth0ExchangeRequest,
     response: Response,
     db: Session = Depends(get_db),
+    redis: Redis = Depends(get_redis),
 ) -> TokenResponse:
     _require_auth0()
     redirect_uri = _validated_redirect_uri(payload.redirect_uri)
@@ -112,4 +115,4 @@ def exchange_auth0_code(
         ) from exc
 
     user, _tenant = resolve_federated_identity(db, claims, provider="auth0")
-    return _issue_session(user, response, db)
+    return _issue_session(user, response, db, redis=redis)

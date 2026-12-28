@@ -47,6 +47,11 @@ class IdentitySettings(Settings):
     rate_limit_storage_uri: str = Field(default="memory://", repr=False)
     rate_limit_default: str = "100/minute"
     rate_limit_login: str = "10/minute"
+    # Fail-closed por padrão (#446). As flags só existem para degradação
+    # operacional explícita e auditada (log/métrica dedicados).
+    rate_limit_fail_open: bool = False
+    auth_refresh_fail_open: bool = False
+    auth_revocation_fail_open: bool = False
 
     # Redis de aplicação (issue #80). Separado do storage do rate limit:
     # convites ficam no DB 1. A URI pode conter credenciais, então fica fora
