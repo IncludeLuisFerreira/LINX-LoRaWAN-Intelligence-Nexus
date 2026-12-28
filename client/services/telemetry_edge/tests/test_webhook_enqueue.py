@@ -199,6 +199,10 @@ async def test_transient_failure_schedules_retry():
 
 
 async def test_one_delivery_failure_does_not_break_others():
+    import pytest
+
+    from telemetry_edge.webhook_dispatch import WebhookDispatchError
+
     app_id = uuid4()
     failing = _endpoint(app_id)
     healthy = _endpoint(app_id)
@@ -207,9 +211,9 @@ async def test_one_delivery_failure_does_not_break_others():
         FakeEndpointRepository([failing, healthy]), delivery
     )
 
-    dispatched = await dispatcher.dispatch(str(app_id), _event(app_id=app_id))
+    with pytest.raises(WebhookDispatchError):
+        await dispatcher.dispatch(str(app_id), _event(app_id=app_id))
 
-    assert dispatched == 1
     assert [call[0].id for call in delivery.calls] == [healthy.id]
 
 

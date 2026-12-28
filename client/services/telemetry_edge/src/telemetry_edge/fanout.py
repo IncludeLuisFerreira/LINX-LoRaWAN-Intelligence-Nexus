@@ -108,6 +108,8 @@ class Fanout:
         max_connections: int = 100,
         maxlen: int = 1000,
         read_count: int = 100,
+        webhook_queue: Any | None = None,
+        app_id: str | None = None,
     ) -> None:
         if not (redis_url or "").strip() and client is None:
             raise ValueError("EXT_REDIS_URL é obrigatório para o fan-out")
@@ -127,6 +129,8 @@ class Fanout:
         self._read_count = int(read_count)
         self._semaphore = asyncio.Semaphore(self._max_connections)
         self._active_connections = 0
+        self._webhook_queue = webhook_queue
+        self.app_id = app_id
 
     @property
     def client(self) -> Any:
@@ -161,24 +165,50 @@ class Fanout:
             await self._client.aclose()
             self._client = None
 
+    @property
+    def webhook_queue(self) -> Any | None:
+        return self._webhook_queue
+
+    def set_webhook_queue(self, queue: Any) -> None:
+        self._webhook_queue = queue
+
     async def publish(self, app_id: str, item: TelemetryItem) -> str:
         """Anexa o evento ao stream da app e enfileira-o para webhooks.
 
         Retorna o stream ID atribuído pelo ``XADD``; cada conexão SSE lê o
         stream de forma independente (sem pub/sub efémero).
         """
+        from telemetry_edge.webhook_queue import make_envelope
+
         if not (app_id or "").strip():
             raise ValueError("app_id é obrigatório")
         stream_payload = _encode_stream_event(app_id, item)
-        webhook_payload = _encode_item(app_id, item)
+        event = {"app_id": app_id, **item.to_dict()}
         stream_id = await self.client.xadd(
             stream_channel(app_id),
             {"data": stream_payload},
             maxlen=self._maxlen,
             approximate=True,
         )
-        await self.client.rpush(webhook_queue(app_id), webhook_payload)
+        if self._webhook_queue is not None:
+            await self._webhook_queue.enqueue(make_envelope(app_id, event))
+        else:
+            await self.client.rpush(
+                webhook_queue(app_id), make_envelope(app_id, event).to_json()
+            )
         return str(stream_id)
+
+    async def enqueue_webhook(self, app_id: str, event: dict[str, Any]) -> None:
+        from telemetry_edge.webhook_queue import make_envelope
+
+        if not (app_id or "").strip():
+            raise ValueError("app_id é obrigatório")
+        if self._webhook_queue is not None:
+            await self._webhook_queue.enqueue(make_envelope(app_id, event))
+        else:
+            await self.client.rpush(
+                webhook_queue(app_id), make_envelope(app_id, event).to_json()
+            )
 
     def _decode_entry(
         self, app_id: str, entry_id: str, fields: Any
@@ -381,8 +411,13 @@ class Fanout:
             self._semaphore.release()
 
     async def dequeue_webhook(self, app_id: str) -> dict[str, Any] | None:
-        """Retira o próximo evento da fila de webhooks da app (slice H)."""
+        from telemetry_edge.webhook_queue import QueueEnvelope
+
         raw = await self.client.lpop(webhook_queue(app_id))
         if raw is None:
             return None
-        return json.loads(raw)
+        try:
+            env = QueueEnvelope.from_json(raw)
+            return env.payload
+        except (ValueError, KeyError):
+            return json.loads(raw)

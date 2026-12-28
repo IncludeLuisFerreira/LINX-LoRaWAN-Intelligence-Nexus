@@ -47,11 +47,38 @@ CREATE TABLE IF NOT EXISTS webhook_endpoints (
     credential_id UUID NULL,
     url TEXT NOT NULL,
     secret BYTEA NOT NULL,
+    secret_key_id TEXT NULL,
+    secret_provider TEXT NULL,
+    secret_version INTEGER NOT NULL DEFAULT 1 CHECK (secret_version >= 1),
+    previous_secret BYTEA NULL,
+    previous_secret_key_id TEXT NULL,
+    previous_secret_version INTEGER NULL,
+    previous_secret_expires_at TIMESTAMPTZ NULL,
     events JSONB NOT NULL DEFAULT '["up"]'::jsonb,
     enabled BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT ck_webhook_endpoints_previous_window CHECK (
+        previous_secret IS NULL
+        OR previous_secret_expires_at IS NOT NULL
+    )
 );
+
+-- Expansão idempotente para bancos existentes (expand/contract).
+ALTER TABLE webhook_endpoints
+    ADD COLUMN IF NOT EXISTS secret_key_id TEXT NULL;
+ALTER TABLE webhook_endpoints
+    ADD COLUMN IF NOT EXISTS secret_provider TEXT NULL;
+ALTER TABLE webhook_endpoints
+    ADD COLUMN IF NOT EXISTS secret_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE webhook_endpoints
+    ADD COLUMN IF NOT EXISTS previous_secret BYTEA NULL;
+ALTER TABLE webhook_endpoints
+    ADD COLUMN IF NOT EXISTS previous_secret_key_id TEXT NULL;
+ALTER TABLE webhook_endpoints
+    ADD COLUMN IF NOT EXISTS previous_secret_version INTEGER NULL;
+ALTER TABLE webhook_endpoints
+    ADD COLUMN IF NOT EXISTS previous_secret_expires_at TIMESTAMPTZ NULL;
 
 CREATE INDEX IF NOT EXISTS webhook_endpoints_application_enabled_idx
     ON webhook_endpoints (application_id, enabled);
@@ -68,8 +95,29 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
     last_error TEXT NULL,
     next_attempt_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    completed_at TIMESTAMPTZ NULL
+    completed_at TIMESTAMPTZ NULL,
+    payload JSONB NULL,
+    replay_id UUID NULL,
+    replay_of_id BIGINT NULL,
+    replay_idempotency_key TEXT NULL
 );
+
+ALTER TABLE webhook_deliveries
+    ADD COLUMN IF NOT EXISTS payload JSONB NULL;
+ALTER TABLE webhook_deliveries
+    ADD COLUMN IF NOT EXISTS replay_id UUID NULL;
+ALTER TABLE webhook_deliveries
+    ADD COLUMN IF NOT EXISTS replay_of_id BIGINT NULL;
+ALTER TABLE webhook_deliveries
+    ADD COLUMN IF NOT EXISTS replay_idempotency_key TEXT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS webhook_deliveries_replay_idempotency_uidx
+    ON webhook_deliveries
+        (application_id, webhook_id, replay_idempotency_key)
+    WHERE replay_idempotency_key IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS webhook_deliveries_replay_idx
+    ON webhook_deliveries (application_id, webhook_id, replay_of_id);
 
 CREATE INDEX IF NOT EXISTS webhook_deliveries_webhook_created_idx
     ON webhook_deliveries (webhook_id, created_at DESC);

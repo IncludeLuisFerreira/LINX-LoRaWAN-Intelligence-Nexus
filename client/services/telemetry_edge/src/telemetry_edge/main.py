@@ -38,8 +38,10 @@ from telemetry_edge.webhook_delivery import WebhookDeliveryService
 from telemetry_edge.webhook_dispatch import (
     SqlAlchemyWebhookRepository,
     WebhookDispatcher,
+    WebhookReaper,
     WebhookWorker,
 )
+from telemetry_edge.webhook_queue import RedisWebhookQueue
 from telemetry_edge.webhook_retry import (
     RedisRetryQueue,
     WebhookRetryExecutor,
@@ -68,16 +70,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         block_ms=app_settings.stream_block_ms,
         max_connections=app_settings.stream_max_connections,
         maxlen=app_settings.stream_maxlen,
+        app_id=app_settings.app_id,
     )
-    webhook_repository = SqlAlchemyWebhookRepository(app_settings.store_dsn)
+    webhook_repository = SqlAlchemyWebhookRepository(
+        app_settings.store_dsn, settings=app_settings
+    )
     webhook_admin_repository = SqlAlchemyWebhookAdminRepository(
-        app_settings.store_dsn
+        app_settings.store_dsn, settings=app_settings
     )
     await store.connect()
     await ensure_webhook_schema(
         app_settings.store_dsn, schema=app_settings.store_schema
     )
     await fanout.connect()
+    redis_client = getattr(fanout, "client", None)
+    durable_queue = None
+    if redis_client is not None:
+        durable_queue = RedisWebhookQueue(
+            redis_client,
+            max_length=app_settings.webhook_queue_max_length,
+            dlq_max_length=app_settings.webhook_dlq_max_length,
+            max_age_seconds=app_settings.webhook_queue_max_age_seconds,
+            lease_ttl_seconds=app_settings.webhook_lease_ttl_seconds,
+            consumer_ttl_seconds=app_settings.webhook_consumer_ttl_seconds,
+            max_attempts=8,
+        )
+        fanout.set_webhook_queue(durable_queue)
     await webhook_repository.connect()
     await webhook_admin_repository.connect()
 
@@ -90,7 +108,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         webhook_repository,
         timeout=app_settings.webhook_http_timeout_seconds,
     )
-    retry_queue = RedisRetryQueue(getattr(fanout, "client", None))
+    retry_queue = None
+    if redis_client is not None:
+        retry_queue = RedisRetryQueue(
+            redis_client,
+            app_id=app_settings.app_id,
+            max_attempts=8,
+            dlq_max_length=app_settings.webhook_dlq_max_length,
+        )
     dispatcher = WebhookDispatcher(
         webhook_repository,
         delivery_service,
@@ -99,8 +124,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     webhook_worker = WebhookWorker(
         fanout,
         dispatcher,
+        queue=durable_queue,
+        app_id=app_settings.app_id,
         batch_size=app_settings.webhook_worker_batch_size,
         poll_interval=app_settings.webhook_worker_poll_seconds,
+    )
+    webhook_reaper = (
+        WebhookReaper(
+            durable_queue,
+            app_settings.app_id,
+            poll_interval=app_settings.webhook_reaper_poll_seconds,
+        )
+        if durable_queue is not None
+        else None
     )
     retry_executor = WebhookRetryExecutor(
         retry_queue,
@@ -108,6 +144,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         delivery_service,
         batch_size=app_settings.webhook_retry_batch_size,
         poll_interval=app_settings.webhook_retry_poll_seconds,
+        app_id=app_settings.app_id,
     )
     credential_cache = CredentialCache(app_settings)
     webhook_task = asyncio.create_task(
@@ -117,6 +154,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     retry_task = asyncio.create_task(
         retry_executor.run(),
         name="telemetry-edge-webhook-retries",
+    )
+    reaper_task = (
+        asyncio.create_task(
+            webhook_reaper.run(),
+            name="telemetry-edge-webhook-reaper",
+        )
+        if webhook_reaper is not None
+        else None
     )
     credential_task = asyncio.create_task(
         credential_cache.run(),
@@ -132,6 +177,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.webhook_delivery_service = delivery_service
     app.state.webhook_worker = webhook_worker
     app.state.webhook_retry_executor = retry_executor
+    app.state.webhook_queue = durable_queue
+    app.state.webhook_reaper = webhook_reaper
     consumer.start(asyncio.get_running_loop())
     logger.info(
         "telemetry-edge do tenant iniciado (app_id=%s, fila=%s)",
@@ -144,10 +191,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         consumer.stop()
         webhook_task.cancel()
         retry_task.cancel()
+        if reaper_task is not None:
+            reaper_task.cancel()
         credential_task.cancel()
         await asyncio.gather(
             webhook_task,
             retry_task,
+            *([reaper_task] if reaper_task is not None else []),
             credential_task,
             return_exceptions=True,
         )

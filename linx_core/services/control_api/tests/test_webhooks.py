@@ -382,3 +382,27 @@ def test_patch_rejects_empty_url_with_422(edge, edge_app):
     )
     assert invalid.status_code == 422
     assert len(edge.requests) == 1
+
+
+def test_rotate_secret_propagates_no_store_and_write_scope(edge, edge_app):
+    credential = edge_app.credential(["webhooks:read", "webhooks:write"])
+    created = _create_webhook(edge_app, credential)
+
+    response = client.post(
+        _url(edge_app, f"/{created['id']}/rotate-secret"),
+        headers=edge_app.headers(credential),
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["secret"] == "whsec_rotated"
+    assert edge.requests[-1].method == "POST"
+    assert edge.requests[-1].url.path == (
+        f"/internal/v1/webhooks/{created['id']}/rotate-secret"
+    )
+
+    read_only = edge_app.credential(["webhooks:read"])
+    denied = client.post(
+        _url(edge_app, f"/{created['id']}/rotate-secret"),
+        headers=edge_app.headers(read_only),
+    )
+    assert denied.status_code == 403

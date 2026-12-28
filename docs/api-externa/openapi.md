@@ -44,6 +44,9 @@ Essa garantia é implementada em
 | `PATCH` | `/apps/{app_id}/webhooks/{webhook_id}` | `webhooks:write` |
 | `DELETE` | `/apps/{app_id}/webhooks/{webhook_id}` | `webhooks:write` |
 | `GET` | `/apps/{app_id}/webhooks/{webhook_id}/deliveries` | `webhooks:read` |
+| `POST` | `/apps/{app_id}/webhooks/{webhook_id}/rotate-secret` | `webhooks:write` |
+| `POST` | `/apps/{app_id}/webhooks/{webhook_id}/deliveries/{delivery_id}/replay` | `webhooks:write` |
+| `GET` | `/apps/{app_id}/webhooks/{webhook_id}/dlq` | `webhooks:read` |
 | `POST` | `/apps/{app_id}/stream/tickets` | `telemetry:read` |
 | `GET` | `/apps/{app_id}/stream` | `telemetry:read` |
 

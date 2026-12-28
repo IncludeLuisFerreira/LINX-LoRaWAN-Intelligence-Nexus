@@ -500,7 +500,9 @@ curl -N -sS "$LINX_API/apps/$LINX_APP_ID/stream" \
 ## 5. Webhooks
 
 Webhooks entregam eventos de telemetria em tempo real para um endpoint HTTP seu.
-A entrega é **at-least-once**, assinada e com retry.
+A entrega é **at-least-once**, assinada e com retry. Um crash do worker pode
+reentregar o mesmo evento; deduplique por `X-Linx-Event-Id`. A fila e a DLQ
+são isoladas por aplicação e possuem tetos de tamanho e idade configuráveis.
 
 ### 5.1 Registrar um endpoint
 
@@ -542,6 +544,9 @@ segredo.
 | Editar | `PATCH /apps/{app_id}/webhooks/{webhook_id}` com `url`, `events` e/ou `enabled` |
 | Excluir | `DELETE /apps/{app_id}/webhooks/{webhook_id}` → `204` |
 | Entregas | `GET /apps/{app_id}/webhooks/{webhook_id}/deliveries?skip=0&limit=100` |
+| Rotacionar segredo | `POST /apps/{app_id}/webhooks/{webhook_id}/rotate-secret` → `200` (exige `webhooks:write`; `409` se janela ativa) |
+| Replay manual | `POST /apps/{app_id}/webhooks/{webhook_id}/deliveries/{delivery_id}/replay` → `202` (exige `webhooks:write`; aceita `Idempotency-Key`) |
+| Dead-letter queue | `GET /apps/{app_id}/webhooks/{webhook_id}/dlq` (exige `webhooks:read`) |
 
 Exemplo de edição:
 
@@ -574,28 +579,36 @@ Headers enviados:
 | Header | Conteúdo |
 |---|---|
 | `Content-Type` | `application/json` |
-| `X-Linx-Signature` | `t=<unix>,v1=<hex>` |
+| `X-Linx-Signature` | `t=<unix>,key_id=<atual>,v1=<hmac_atual>`; durante rotação também `,v2=<hmac_anterior>` |
 | `X-Linx-Event` | Tipo do evento (`up`, `join`, ...) |
 | `X-Linx-Event-Id` | UUID idempotente do evento |
-| `X-Linx-Delivery` | UUID estável da entrega (igual entre retries) |
+| `X-Linx-Delivery-Id` | UUID estável da entrega (igual entre retries); alias legado `X-Linx-Delivery` |
+| `X-Linx-Attempt` | Número da tentativa (1, 2, ...) |
 
 ### 5.4 Verificar a assinatura (obrigatório)
 
 A assinatura segue o padrão Stripe:
 
 ```text
-v1 = HMAC-SHA256(secret, t + "." + corpo_cru)
-X-Linx-Signature: t=<t>,v1=<v1>
+v1 = HMAC-SHA256(secret_atual, t + "." + corpo_cru)
+v2 = HMAC-SHA256(secret_anterior, t + "." + corpo_cru)  # só na janela de rotação
+X-Linx-Signature: t=<t>,key_id=<atual>,v1=<v1>[,v2=<v2>]
 ```
 
 Regras:
 
 1. Use o **corpo cru** (bytes recebidos), nunca o JSON re-serializado.
-2. Extraia `t` e `v1` do header.
-3. Calcule o HMAC-SHA256 com o segredo do endpoint.
-4. Compare em tempo constante.
+2. Extraia `t`, `key_id`, `v1` e, se presente, `v2` do header.
+3. Calcule o HMAC-SHA256 com seu segredo atual e, durante a janela de
+   rotação (24h configurável), também com o segredo anterior.
+4. Compare `v1`/`v2` em tempo constante.
 5. Rejeite `t` fora de uma tolerância (ex.: 5 minutos) para limitar replay.
 6. Só processe o evento após validar a assinatura.
+
+Use `POST .../rotate-secret` para gerar um novo segredo; a resposta traz o
+novo `secret` uma única vez (`Cache-Control: no-store`). O segredo anterior
+continua aceito como `v2` até `previous_secret_expires_at` (24h). Uma nova
+rotação durante a janela ativa responde `409`.
 
 Python (FastAPI/Flask, corpo cru):
 
@@ -605,21 +618,30 @@ import hmac
 import time
 
 
-def verify_linx_signature(secret: str, raw_body: bytes, header: str) -> bool:
+def verify_linx_signature(
+    current_secret: str,
+    previous_secret: str | None,
+    raw_body: bytes,
+    header: str,
+) -> bool:
     parts = dict(
         part.split("=", 1) for part in header.split(",") if "=" in part
     )
     timestamp = int(parts.get("t", "0"))
-    signature = parts.get("v1", "")
-    if not signature or abs(time.time() - timestamp) > 300:
+    signatures = [parts.get("v1", ""), parts.get("v2", "")]
+    if not any(signatures) or abs(time.time() - timestamp) > 300:
         return False
-
-    expected = hmac.new(
-        secret.encode("utf-8"),
-        f"{timestamp}.".encode("utf-8") + raw_body,
-        hashlib.sha256,
-    ).hexdigest()
-    return hmac.compare_digest(expected, signature)
+    secrets = [current_secret] + ([previous_secret] if previous_secret else [])
+    for secret in secrets:
+        expected = hmac.new(
+            secret.encode("utf-8"),
+            f"{timestamp}.".encode("utf-8") + raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        for candidate in signatures:
+            if candidate and hmac.compare_digest(expected, candidate):
+                return True
+    return False
 
 
 # Exemplo (FastAPI):
@@ -678,8 +700,8 @@ chave_idempotencia = X-Linx-Event-Id
 - Persista os IDs processados (banco/Redis) por uma janela compatível com seus
   retries.
 - Se o ID já foi processado, responda `2xx` sem repetir o efeito colateral.
-- `X-Linx-Delivery` é estável entre retries do mesmo evento/endpoint e pode ser
-  usado para rastreio.
+- `X-Linx-Delivery-Id` é estável entre retries do mesmo evento/endpoint e pode
+  ser usado para rastreio (`X-Linx-Delivery` é mantido como alias legado).
 
 Fluxo recomendado: valide a assinatura → deduplique por `X-Linx-Event-Id` →
 persista/enfileire o evento → responda `2xx` rapidamente. Processe o trabalho
@@ -688,10 +710,13 @@ pesado de forma assíncrona.
 ### 5.6 Retry, backoff e limites
 
 - Uma resposta `2xx` em até 10 segundos é considerada sucesso.
-- Qualquer status fora de `2xx`, timeout ou erro de rede agenda retry com
-  backoff exponencial: aproximadamente **5 s, 25 s, 2 min, 10 min, 30 min,
-  1 h, 2 h, 4 h** (máximo de **8 tentativas**).
-- Após a última tentativa, a entrega é marcada como `dead`.
+- `5xx`, `408`, `429`, timeout ou erro de rede agenda retry com backoff
+  exponencial: aproximadamente **5 s, 25 s, 2 min, 10 min, 30 min, 1 h, 2 h,
+  4 h** (máximo de **8 tentativas**).
+- `4xx` permanente (exceto `408`/`429`) vai direto para `dead` e para a DLQ.
+- Após a última tentativa, a entrega é marcada como `dead` e aparece na DLQ.
+  O replay manual é assíncrono (`202` com `replay_id` e nova entrega); a
+  entrega original `dead` permanece imutável no histórico.
 - Entregas são isoladas por endpoint e por aplicação: a falha de um webhook não
   afeta o stream nem os demais webhooks.
 - Consulte o histórico em `GET /apps/{app_id}/webhooks/{webhook_id}/deliveries`.

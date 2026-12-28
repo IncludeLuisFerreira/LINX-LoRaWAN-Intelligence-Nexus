@@ -295,6 +295,28 @@ def register_external_routes(router: APIRouter) -> None:
         ),
         (
             "POST",
+            "/apps/{app_id}/webhooks/{webhook_id}/rotate-secret",
+            "webhooks:write",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "POST",
+            "/apps/{app_id}/webhooks/{webhook_id}/deliveries/"
+            "{delivery_id}/replay",
+            "webhooks:write",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "GET",
+            "/apps/{app_id}/webhooks/{webhook_id}/dlq",
+            "webhooks:read",
+            BACKEND_CONTROL,
+            False,
+        ),
+        (
+            "POST",
             "/apps/{app_id}/stream/tickets",
             "telemetry:read",
             BACKEND_TELEMETRY,

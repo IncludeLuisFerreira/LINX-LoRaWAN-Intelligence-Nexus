@@ -86,7 +86,30 @@ class FakeEdge:
             and request.method == "GET"
         ):
             return self._deliveries(request, app_id, parts[3])
+        if (
+            len(parts) == 5
+            and parts[2] == "webhooks"
+            and parts[4] == "rotate-secret"
+            and request.method == "POST"
+        ):
+            return self._rotate(app_id, parts[3])
         return httpx.Response(404, json={"detail": "Not found"})
+
+    def _rotate(self, app_id, webhook_id):
+        endpoint = self._find(app_id, webhook_id)
+        if endpoint is None:
+            return httpx.Response(404, json={"detail": "Webhook not found!"})
+        now = datetime.now(timezone.utc)
+        endpoint["updated_at"] = now
+        return httpx.Response(
+            200,
+            json={
+                **self._public(endpoint, include_secret=True),
+                "secret": "whsec_rotated",
+                "previous_secret_expires_at": now.isoformat(),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     def _create(self, request, app_id):
         payload = json.loads(request.content or b"{}")

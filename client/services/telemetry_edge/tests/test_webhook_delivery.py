@@ -302,7 +302,7 @@ async def test_redirect_response_is_not_followed():
         await service.close()
 
     assert record is not None
-    assert record.status == "failed"
+    assert record.status == "dead"
     assert record.last_status_code == 302
     assert record.last_error == "HTTP 302"
     assert len(seen) == 1
@@ -347,7 +347,7 @@ def test_sign_payload_matches_stripe_style_hmac():
         f"{timestamp}.".encode() + body,
         hashlib.sha256,
     ).hexdigest()
-    assert header == f"t={timestamp},v1={expected}"
+    assert header == f"t={timestamp},key_id=default,v1={expected}"
 
 
 def test_retry_record_preserves_backoff_schedule():

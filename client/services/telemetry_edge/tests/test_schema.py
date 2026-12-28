@@ -36,8 +36,11 @@ async def test_schema_statements_are_idempotent_and_cover_both_tables():
     assert (
         "create index if not exists webhook_deliveries_retry_pending" in joined
     )
-    assert "drop " not in joined
-    assert "alter " not in joined
+    assert "drop table" not in joined
+    assert "add column if not exists secret_key_id" in joined
+    assert "add column if not exists previous_secret" in joined
+    assert "add column if not exists replay_id" in joined
+    assert "not valid" in joined
     assert conn.statements[0] == 'SET search_path TO "public"'
 
 

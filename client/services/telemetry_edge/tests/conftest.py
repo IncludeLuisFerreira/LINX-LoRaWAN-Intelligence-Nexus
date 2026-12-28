@@ -19,3 +19,9 @@ from tests.tokens import token_for  # noqa: E402
 os.environ.setdefault("APP_SERVICE_TOKEN", token_for("app-a"))
 os.environ.setdefault("STREAM_TICKET_SECRET", "test-stream-ticket-secret")
 os.environ.setdefault("CONTROL_API_URL", "http://control_api.test")
+# Fallback local de criptografia é permitido apenas em dev/test (explícito).
+os.environ.setdefault("WEBHOOK_SECRET_ALLOW_LOCAL_FALLBACK", "true")
+os.environ.setdefault(
+    "LINX_ENCRYPTION_KEY",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+)

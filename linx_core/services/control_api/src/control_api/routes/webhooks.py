@@ -17,7 +17,15 @@ from datetime import datetime
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    status,
+)
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
@@ -32,6 +40,7 @@ from sqlalchemy.orm import Session
 from control_api.config import _tenant_edge_base_url, settings
 from control_api.edge_proxy import (
     WEBHOOKS_PATH,
+    response_detail,
     json_body,
     proxy_request,
     validate,
@@ -103,6 +112,17 @@ class WebhookEndpointCreated(WebhookEndpointResponse):
     secret: str
 
 
+class WebhookSecretRotated(WebhookEndpointResponse):
+    secret: str
+    previous_secret_expires_at: datetime | None = None
+
+
+class WebhookReplayResponse(BaseModel):
+    replay_id: UUID4
+    delivery: WebhookDeliveryResponse
+    idempotent_replay: bool = False
+
+
 class WebhookDeliveryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -143,8 +163,49 @@ def _proxy(
     json: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     not_found_detail: str = "Webhook not found!",
+    headers: dict[str, str] | None = None,
 ) -> httpx.Response:
     base_url = _tenant_edge_base_url(db, app_id)
+    if headers:
+        from control_api.edge_proxy import edge_headers
+
+        merged = edge_headers(app_id, settings.app_service_token_pepper)
+        merged.update(headers)
+        try:
+            with _get_edge_client() as client:
+                response = client.request(
+                    method,
+                    f"{base_url}{path}",
+                    json=json,
+                    params=params,
+                    headers=merged,
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Telemetry edge unavailable",
+            ) from exc
+        if response.status_code == expected_status:
+            return response
+        if response.status_code == status.HTTP_404_NOT_FOUND:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=response_detail(response, not_found_detail),
+            )
+        if response.status_code in (
+            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_409_CONFLICT,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status.HTTP_429_TOO_MANY_REQUESTS,
+        ):
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=response_detail(response, "Invalid webhook request"),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Telemetry edge error",
+        )
     return proxy_request(
         method,
         f"{base_url}{path}",
@@ -283,3 +344,80 @@ def list_webhook_deliveries(
         params={"skip": skip, "limit": limit},
     )
     return validate_list(WebhookDeliveryResponse, json_body(response))
+
+
+@router.post(
+    "/apps/{app_id}/webhooks/{webhook_id}/rotate-secret",
+    status_code=status.HTTP_200_OK,
+    response_model=WebhookSecretRotated,
+)
+def rotate_webhook_secret(
+    app_id: UUID4,
+    webhook_id: UUID4,
+    response: Response,
+    db: Session = Depends(get_db),
+    credential: ApiCredential = Depends(require_scope("webhooks:write")),
+):
+    _ensure_app(credential, app_id)
+    edge_response = _proxy(
+        "POST",
+        f"{WEBHOOKS_PATH}/{webhook_id}/rotate-secret",
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_200_OK,
+    )
+    response.headers["Cache-Control"] = (
+        edge_response.headers.get("cache-control") or "no-store"
+    )
+    return validate(WebhookSecretRotated, json_body(edge_response))
+
+
+@router.post(
+    "/apps/{app_id}/webhooks/{webhook_id}/deliveries/{delivery_id}/replay",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=WebhookReplayResponse,
+)
+def replay_webhook_delivery(
+    app_id: UUID4,
+    webhook_id: UUID4,
+    delivery_id: int,
+    db: Session = Depends(get_db),
+    credential: ApiCredential = Depends(require_scope("webhooks:write")),
+    idempotency_key: str | None = Header(
+        default=None, alias="Idempotency-Key"
+    ),
+):
+    _ensure_app(credential, app_id)
+    headers = {}
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    response = _proxy(
+        "POST",
+        f"{WEBHOOKS_PATH}/{webhook_id}/deliveries/{delivery_id}/replay",
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_202_ACCEPTED,
+        headers=headers or None,
+    )
+    return validate(WebhookReplayResponse, json_body(response))
+
+
+@router.get(
+    "/apps/{app_id}/webhooks/{webhook_id}/dlq",
+    status_code=status.HTTP_200_OK,
+)
+def list_webhook_dlq(
+    app_id: UUID4,
+    webhook_id: UUID4,
+    db: Session = Depends(get_db),
+    credential: ApiCredential = Depends(require_scope("webhooks:read")),
+):
+    _ensure_app(credential, app_id)
+    response = _proxy(
+        "GET",
+        f"{WEBHOOKS_PATH}/{webhook_id}/dlq",
+        app_id=app_id,
+        db=db,
+        expected_status=status.HTTP_200_OK,
+    )
+    return json_body(response)

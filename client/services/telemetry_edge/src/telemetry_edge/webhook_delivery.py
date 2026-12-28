@@ -59,18 +59,77 @@ def _as_secret_bytes(secret: bytes | str) -> bytes:
     return secret.encode("utf-8")
 
 
-def sign_payload(
-    secret: bytes | str,
-    timestamp: int,
-    body: bytes,
-) -> str:
-    """Monta o header ``X-Linx-Signature`` para um corpo já serializado."""
-    digest = hmac.new(
+def _hmac_hex(secret: bytes | str, timestamp: int, body: bytes) -> str:
+    return hmac.new(
         _as_secret_bytes(secret),
         f"{timestamp}.".encode("utf-8") + body,
         hashlib.sha256,
     ).hexdigest()
-    return f"t={timestamp},v1={digest}"
+
+
+def sign_payload(
+    secret: bytes | str,
+    timestamp: int,
+    body: bytes,
+    *,
+    key_id: str = "default",
+    previous_secret: bytes | str | None = None,
+) -> str:
+    """Monta ``t=<t>,key_id=<id>,v1=<atual>[,v2=<anterior>]``.
+
+    ``v1`` assina com o segredo atual; ``v2`` só é incluído durante a janela
+    de rotação (segredo anterior fornecido pelo chamador).
+    """
+    digest = _hmac_hex(secret, timestamp, body)
+    header = f"t={timestamp},key_id={key_id},v1={digest}"
+    if previous_secret is not None:
+        old = _hmac_hex(previous_secret, timestamp, body)
+        header += f",v2={old}"
+    return header
+
+
+def parse_signature(header: str) -> dict[str, str]:
+    parts: dict[str, str] = {}
+    for part in (header or "").split(","):
+        if "=" in part:
+            key, value = part.split("=", 1)
+            parts[key.strip()] = value.strip()
+    return parts
+
+
+def verify_signature(
+    secret: bytes | str | list[bytes | str] | tuple[bytes | str, ...],
+    raw_body: bytes,
+    header: str,
+    *,
+    now: datetime | None = None,
+    tolerance: int = 300,
+    key_id: str | None = None,
+) -> bool:
+    """Verifica ``v1``/``v2`` em tempo constante e rejeita relógio skew."""
+    parts = parse_signature(header)
+    try:
+        timestamp = int(parts.get("t", "0"))
+    except ValueError:
+        return False
+    reference = int((now or utcnow()).timestamp())
+    if timestamp <= 0 or abs(reference - timestamp) > tolerance:
+        return False
+    if key_id is not None and parts.get("key_id") != key_id:
+        return False
+    candidates = [parts.get("v1", ""), parts.get("v2", "")]
+    if not any(candidates):
+        return False
+    secrets_list = (
+        list(secret) if isinstance(secret, (list, tuple)) else [secret]
+    )
+    valid = False
+    for candidate_secret in secrets_list:
+        expected = _hmac_hex(candidate_secret, timestamp, raw_body)
+        for candidate in candidates:
+            if candidate and hmac.compare_digest(expected, candidate):
+                valid = True
+    return valid
 
 
 def encode_payload(payload: dict[str, Any]) -> bytes:
@@ -114,6 +173,10 @@ class DeliveryRecord:
     next_attempt_at: datetime | None = None
     completed_at: datetime | None = None
     created_at: datetime | None = None
+    payload: dict[str, Any] | None = None
+    replay_id: uuid.UUID | None = None
+    replay_of_id: int | None = None
+    replay_idempotency_key: str | None = None
 
 
 class DeliveryRepository(Protocol):
@@ -208,6 +271,8 @@ class WebhookDeliveryService:
                 and reference < record.next_attempt_at
             ):
                 return record
+            if record.payload is None:
+                record.payload = payload
         else:
             record = DeliveryRecord(
                 id=None,
@@ -216,17 +281,37 @@ class WebhookDeliveryService:
                 event_id=event_id,
                 event_type=event_type,
                 created_at=reference,
+                payload=payload,
             )
             record = await self._repository.save(record)
 
+        attempt_number = record.attempts + 1
         body = encode_payload(payload)
         timestamp = int(reference.timestamp())
+        secret_key_id = getattr(endpoint, "secret_key_id", None) or "default"
+        previous = getattr(endpoint, "previous_secret", None)
+        prev_expires = getattr(endpoint, "previous_secret_expires_at", None)
+        if previous is not None and (
+            prev_expires is None or reference < prev_expires
+        ):
+            previous_secret: bytes | str | None = previous
+        else:
+            previous_secret = None
+        delivery_id = str(delivery_uuid(endpoint.id, event_id))
         headers = {
             "Content-Type": "application/json",
-            "X-Linx-Signature": sign_payload(endpoint.secret, timestamp, body),
+            "X-Linx-Signature": sign_payload(
+                endpoint.secret,
+                timestamp,
+                body,
+                key_id=str(secret_key_id),
+                previous_secret=previous_secret,
+            ),
             "X-Linx-Event": event_type,
             "X-Linx-Event-Id": str(event_id),
-            "X-Linx-Delivery": str(delivery_uuid(endpoint.id, event_id)),
+            "X-Linx-Delivery-Id": delivery_id,
+            "X-Linx-Delivery": delivery_id,
+            "X-Linx-Attempt": str(attempt_number),
         }
 
         status_code: int | None = None
@@ -272,16 +357,22 @@ class WebhookDeliveryService:
         record.attempts += 1
         record.last_status_code = status_code
         record.last_error = (error or "erro desconhecido")[:MAX_ERROR_LENGTH]
-        if record.attempts >= self._max_attempts:
+        retryable = (
+            status_code is None
+            or status_code in (408, 429)
+            or (status_code >= 500)
+        )
+        if not retryable or record.attempts >= self._max_attempts:
             record.status = "dead"
             record.next_attempt_at = None
             record.completed_at = reference
             logger.error(
-                "webhook marcado dead após %s tentativas webhook_id=%s "
-                "event_id=%s",
-                record.attempts,
+                "webhook marcado dead webhook_id=%s event_id=%s "
+                "attempts=%s retryable=%s",
                 endpoint.id,
                 event_id,
+                record.attempts,
+                retryable,
             )
         else:
             record.status = "failed"

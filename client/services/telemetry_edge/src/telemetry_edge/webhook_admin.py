@@ -14,10 +14,18 @@ from __future__ import annotations
 import logging
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, NoReturn, Protocol
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
 from linx_shared.security.egress import (
@@ -27,6 +35,7 @@ from linx_shared.security.egress import (
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     async_sessionmaker,
@@ -42,11 +51,19 @@ from telemetry_edge.auth import (
 from telemetry_edge.config import ConsumerSettings
 from telemetry_edge.webhook_delivery import DeliveryRecord
 from telemetry_edge.webhook_dispatch import (
+    ReplayIdempotencyConflict,
     WebhookDeliveryModel,
     WebhookEndpointModel,
     _async_database_url,
     _to_endpoint,
     _to_record,
+)
+from telemetry_edge.webhook_queue import QueueEnvelope
+from telemetry_edge.webhook_secrets import (
+    SecretCipher,
+    build_secret_cipher,
+    generate_webhook_secret,
+    rotation_expires_at,
 )
 
 logger = logging.getLogger(__name__)
@@ -110,6 +127,21 @@ class WebhookEndpointCreated(WebhookEndpointResponse):
     """Resposta de criação: único momento em que o segredo é exibido."""
 
     secret: str
+
+
+class WebhookSecretRotated(WebhookEndpointResponse):
+    secret: str
+    previous_secret_expires_at: datetime | None = None
+
+
+class WebhookReplayResponse(BaseModel):
+    replay_id: UUID4
+    delivery: WebhookDeliveryResponse
+    idempotent_replay: bool = False
+
+
+class SecretRotationConflict(Exception):
+    """Já existe janela de rotação ativa (previous_secret não expirou)."""
 
 
 class WebhookDeliveryResponse(BaseModel):
@@ -229,24 +261,124 @@ class WebhookAdminRepository(Protocol):
     ) -> list[DeliveryRecord]:
         """Lista entregas do webhook na aplicação."""
 
+    async def rotate_endpoint_secret(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        *,
+        now: datetime,
+        window_seconds: int,
+    ) -> tuple[WebhookEndpoint, str] | None:
+        """Gera novo segredo e move o atual para previous_secret."""
+
+    async def get_delivery_by_id(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        delivery_id: int,
+    ) -> DeliveryRecord | None:
+        """Carrega uma entrega do webhook/app."""
+
+    async def find_replay_by_idempotency_key(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        key: str,
+    ) -> DeliveryRecord | None:
+        """Busca replay já criado pela mesma chave idempotente."""
+
+    async def count_replays_since(
+        self, application_id: uuid.UUID, since: datetime
+    ) -> int:
+        """Conta replays criados recentemente para aplicar rate limit."""
+
+    async def create_replay_delivery(
+        self,
+        *,
+        original: DeliveryRecord,
+        payload: dict[str, Any],
+        idempotency_key: str | None,
+    ) -> DeliveryRecord:
+        """Cria uma nova entrega pending preservando a dead original."""
+
+    async def delete_delivery(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        delivery_id: int,
+    ) -> bool:
+        """Remove uma entrega criada por compensação de replay."""
+
 
 class SqlAlchemyWebhookAdminRepository:
     """Implementação SQLAlchemy async nas tabelas locais do tenant."""
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(
+        self,
+        database_url: str,
+        *,
+        cipher: SecretCipher | None = None,
+        settings: Any | None = None,
+    ) -> None:
         self._database_url = _async_database_url(database_url)
+        self._cipher = cipher
+        self._settings = settings
         self._engine: AsyncEngine | None = None
         self._sessions: async_sessionmaker | None = None
+
+    def _get_cipher(self) -> SecretCipher:
+        if self._cipher is None:
+            self._cipher = build_secret_cipher(
+                self._settings or config_module.settings
+            )
+        return self._cipher
+
+    async def _endpoint_from_row(
+        self,
+        row: WebhookEndpointModel,
+        session: Any,
+        *,
+        now: datetime | None = None,
+    ) -> WebhookEndpoint:
+        cipher = self._get_cipher()
+        reference = now or datetime.now(timezone.utc)
+        if (
+            row.previous_secret is not None
+            and row.previous_secret_expires_at is not None
+            and row.previous_secret_expires_at <= reference
+        ):
+            row.previous_secret = None
+            row.previous_secret_key_id = None
+            row.previous_secret_version = None
+            row.previous_secret_expires_at = None
+            await session.commit()
+        endpoint = _to_endpoint(row, cipher)
+        if (
+            cipher.is_legacy(row.secret)
+            or row.secret.startswith(b"v1|")
+            or row.secret_key_id is None
+        ):
+            version = int(row.secret_version or 1)
+            encrypted = cipher.encrypt(
+                bytes(endpoint.secret),
+                app_id=str(row.application_id),
+                webhook_id=str(row.id),
+                version=version,
+            )
+            row.secret = encrypted.blob
+            row.secret_key_id = encrypted.key_id
+            row.secret_provider = encrypted.provider
+            row.secret_version = version
+            await session.commit()
+        return endpoint
 
     async def connect(self) -> None:
         if self._engine is None:
             self._engine = create_async_engine(
-                self._database_url,
-                pool_pre_ping=True,
+                self._database_url, pool_pre_ping=True
             )
             self._sessions = async_sessionmaker(
-                self._engine,
-                expire_on_commit=False,
+                self._engine, expire_on_commit=False
             )
 
     async def close(self) -> None:
@@ -273,12 +405,22 @@ class SqlAlchemyWebhookAdminRepository:
     ) -> WebhookEndpoint:
         session_factory = self._require_sessions()
         now = datetime.now(timezone.utc)
+        webhook_id = uuid.uuid4()
+        encrypted = self._get_cipher().encrypt(
+            secret,
+            app_id=str(application_id),
+            webhook_id=str(webhook_id),
+            version=1,
+        )
         row = WebhookEndpointModel(
-            id=uuid.uuid4(),
+            id=webhook_id,
             application_id=application_id,
             credential_id=None,
             url=url,
-            secret=secret,
+            secret=encrypted.blob,
+            secret_key_id=encrypted.key_id,
+            secret_provider=encrypted.provider,
+            secret_version=encrypted.version,
             events=list(events),
             enabled=enabled,
             created_at=now,
@@ -288,7 +430,7 @@ class SqlAlchemyWebhookAdminRepository:
             session.add(row)
             await session.commit()
             await session.refresh(row)
-            return _to_endpoint(row)
+            return await self._endpoint_from_row(row, session, now=now)
 
     async def list_endpoints(
         self, application_id: uuid.UUID, *, skip: int, limit: int
@@ -305,7 +447,10 @@ class SqlAlchemyWebhookAdminRepository:
                 .offset(skip)
                 .limit(limit)
             )
-            return [_to_endpoint(row) for row in result.all()]
+            return [
+                await self._endpoint_from_row(row, session)
+                for row in result.all()
+            ]
 
     async def get_endpoint(
         self, application_id: uuid.UUID, webhook_id: uuid.UUID
@@ -318,7 +463,9 @@ class SqlAlchemyWebhookAdminRepository:
                     WebhookEndpointModel.application_id == application_id,
                 )
             )
-            return _to_endpoint(row) if row is not None else None
+            if row is None:
+                return None
+            return await self._endpoint_from_row(row, session)
 
     async def update_endpoint(
         self,
@@ -342,7 +489,7 @@ class SqlAlchemyWebhookAdminRepository:
             row.updated_at = datetime.now(timezone.utc)
             await session.commit()
             await session.refresh(row)
-            return _to_endpoint(row)
+            return await self._endpoint_from_row(row, session)
 
     async def delete_endpoint(
         self, application_id: uuid.UUID, webhook_id: uuid.UUID
@@ -386,6 +533,182 @@ class SqlAlchemyWebhookAdminRepository:
             )
             return [_to_record(row) for row in result.all()]
 
+    async def rotate_endpoint_secret(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        *,
+        now: datetime,
+        window_seconds: int,
+    ) -> tuple[WebhookEndpoint, str] | None:
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            row = await session.scalar(
+                select(WebhookEndpointModel).where(
+                    WebhookEndpointModel.id == webhook_id,
+                    WebhookEndpointModel.application_id == application_id,
+                )
+            )
+            if row is None:
+                return None
+            if (
+                row.previous_secret is not None
+                and row.previous_secret_expires_at is not None
+                and row.previous_secret_expires_at > now
+            ):
+                raise SecretRotationConflict(
+                    "exist um secret anterior ainda na janela de rotação"
+                )
+            cipher = self._get_cipher()
+            if (
+                row.previous_secret is not None
+                and row.previous_secret_expires_at is not None
+                and row.previous_secret_expires_at <= now
+            ):
+                row.previous_secret = None
+                row.previous_secret_key_id = None
+                row.previous_secret_version = None
+                row.previous_secret_expires_at = None
+            new_version = int(row.secret_version or 1) + 1
+            new_secret = generate_webhook_secret()
+            encrypted = cipher.encrypt(
+                new_secret.encode("utf-8"),
+                app_id=str(application_id),
+                webhook_id=str(webhook_id),
+                version=new_version,
+            )
+            row.previous_secret = row.secret
+            row.previous_secret_key_id = row.secret_key_id
+            row.previous_secret_version = row.secret_version
+            row.previous_secret_expires_at = rotation_expires_at(
+                now, window_seconds
+            )
+            row.secret = encrypted.blob
+            row.secret_key_id = encrypted.key_id
+            row.secret_provider = encrypted.provider
+            row.secret_version = new_version
+            row.updated_at = now
+            await session.commit()
+            await session.refresh(row)
+            endpoint = await self._endpoint_from_row(row, session, now=now)
+            return endpoint, new_secret
+
+    async def get_delivery_by_id(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        delivery_id: int,
+    ) -> DeliveryRecord | None:
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            row = await session.get(WebhookDeliveryModel, delivery_id)
+            if (
+                row is None
+                or row.application_id != application_id
+                or row.webhook_id != webhook_id
+            ):
+                return None
+            return _to_record(row)
+
+    async def find_replay_by_idempotency_key(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        key: str,
+    ) -> DeliveryRecord | None:
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            row = await session.scalar(
+                select(WebhookDeliveryModel).where(
+                    WebhookDeliveryModel.application_id == application_id,
+                    WebhookDeliveryModel.webhook_id == webhook_id,
+                    WebhookDeliveryModel.replay_idempotency_key == key,
+                )
+            )
+            return _to_record(row) if row is not None else None
+
+    async def count_replays_since(
+        self, application_id: uuid.UUID, since: datetime
+    ) -> int:
+        from sqlalchemy import func
+
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            count = await session.scalar(
+                select(func.count(WebhookDeliveryModel.id)).where(
+                    WebhookDeliveryModel.application_id == application_id,
+                    WebhookDeliveryModel.replay_id.is_not(None),
+                    WebhookDeliveryModel.created_at >= since,
+                )
+            )
+            return int(count or 0)
+
+    async def create_replay_delivery(
+        self,
+        *,
+        original: DeliveryRecord,
+        payload: dict[str, Any],
+        idempotency_key: str | None,
+    ) -> DeliveryRecord:
+        replay_id = uuid.uuid4()
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            row = WebhookDeliveryModel(
+                webhook_id=original.webhook_id,
+                application_id=original.application_id,
+                event_id=original.event_id,
+                event_type=original.event_type,
+                status="pending",
+                attempts=0,
+                created_at=datetime.now(timezone.utc),
+                payload=payload,
+                replay_id=replay_id,
+                replay_of_id=original.id,
+                replay_idempotency_key=idempotency_key,
+            )
+            session.add(row)
+            try:
+                await session.commit()
+            except IntegrityError:
+                await session.rollback()
+                if idempotency_key is None:
+                    raise
+                existing = await session.scalar(
+                    select(WebhookDeliveryModel).where(
+                        WebhookDeliveryModel.application_id
+                        == original.application_id,
+                        WebhookDeliveryModel.webhook_id == original.webhook_id,
+                        WebhookDeliveryModel.replay_idempotency_key
+                        == idempotency_key,
+                    )
+                )
+                if existing is not None:
+                    raise ReplayIdempotencyConflict(
+                        _to_record(existing)
+                    ) from None
+                raise
+            await session.refresh(row)
+            return _to_record(row)
+
+    async def delete_delivery(
+        self,
+        application_id: uuid.UUID,
+        webhook_id: uuid.UUID,
+        delivery_id: int,
+    ) -> bool:
+        session_factory = self._require_sessions()
+        async with session_factory() as session:
+            row = await session.get(WebhookDeliveryModel, delivery_id)
+            if (
+                row is None
+                or row.application_id != application_id
+                or row.webhook_id != webhook_id
+            ):
+                return False
+            await session.delete(row)
+            await session.commit()
+            return True
+
 
 def _require_repository(request: Request) -> WebhookAdminRepository:
     repository = getattr(request.app.state, "webhook_admin_repository", None)
@@ -413,7 +736,7 @@ async def create_webhook(
         _not_found()
 
     await _ensure_public_destination(payload.url)
-    secret = secrets.token_urlsafe(32)
+    secret = generate_webhook_secret()
     webhook = await repository.create_endpoint(
         application_id=app_id,
         url=payload.url,
@@ -498,3 +821,207 @@ async def list_webhook_deliveries(
     return await repository.list_deliveries(
         app_id, webhook_id, skip=skip, limit=limit
     )
+
+
+@router.post(
+    "/webhooks/{webhook_id}/rotate-secret",
+    status_code=status.HTTP_200_OK,
+    response_model=WebhookSecretRotated,
+)
+async def rotate_webhook_secret(
+    webhook_id: UUID4,
+    response: Response,
+    request: Request,
+    app_id: uuid.UUID = Depends(require_admin_app),
+    repository: WebhookAdminRepository = Depends(_require_repository),
+):
+    settings = _settings_for_request(request)
+    now = datetime.now(timezone.utc)
+    try:
+        result = await repository.rotate_endpoint_secret(
+            app_id,
+            webhook_id,
+            now=now,
+            window_seconds=settings.webhook_secret_rotation_window_seconds,
+        )
+    except SecretRotationConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    if result is None:
+        _webhook_not_found()
+    webhook, new_secret = result
+    response.headers["Cache-Control"] = "no-store"
+    return WebhookSecretRotated(
+        **WebhookEndpointResponse.model_validate(webhook).model_dump(),
+        secret=new_secret,
+        previous_secret_expires_at=getattr(
+            webhook, "previous_secret_expires_at", None
+        ),
+    )
+
+
+@router.post(
+    "/webhooks/{webhook_id}/deliveries/{delivery_id}/replay",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=WebhookReplayResponse,
+)
+async def replay_webhook_delivery(
+    webhook_id: UUID4,
+    delivery_id: int,
+    request: Request,
+    app_id: uuid.UUID = Depends(require_admin_app),
+    repository: WebhookAdminRepository = Depends(_require_repository),
+):
+    settings = _settings_for_request(request)
+    queue = getattr(request.app.state, "webhook_queue", None)
+    if queue is None:
+        fanout = getattr(request.app.state, "fanout", None)
+        queue = getattr(fanout, "webhook_queue", None)
+    if queue is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook queue unavailable",
+        )
+    webhook = await repository.get_endpoint(app_id, webhook_id)
+    if webhook is None:
+        _webhook_not_found()
+    original = await repository.get_delivery_by_id(
+        app_id, webhook_id, delivery_id
+    )
+    if original is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Delivery not found!",
+        )
+    if original.status != "dead":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only dead deliveries can be replayed",
+        )
+    idempotency_key = (
+        request.headers.get("Idempotency-Key") or ""
+    ).strip() or None
+    if idempotency_key:
+        existing = await repository.find_replay_by_idempotency_key(
+            app_id, webhook_id, idempotency_key
+        )
+        if existing is not None and existing.replay_id is not None:
+            return WebhookReplayResponse(
+                replay_id=existing.replay_id,
+                delivery=WebhookDeliveryResponse.model_validate(existing),
+                idempotent_replay=True,
+            )
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(
+        seconds=settings.webhook_replay_window_seconds
+    )
+    recent = await repository.count_replays_since(app_id, window_start)
+    if recent >= settings.webhook_replay_max_per_window:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Replay rate limit exceeded",
+        )
+    payload = dict(original.payload or {})
+    payload["envelope_id"] = str(original.event_id)
+    try:
+        replay = await repository.create_replay_delivery(
+            original=original,
+            payload=payload,
+            idempotency_key=idempotency_key,
+        )
+    except ReplayIdempotencyConflict as exc:
+        existing = exc.existing
+        return WebhookReplayResponse(
+            replay_id=existing.replay_id,
+            delivery=WebhookDeliveryResponse.model_validate(existing),
+            idempotent_replay=True,
+        )
+    envelope = QueueEnvelope(
+        delivery_id=str(uuid.uuid4()),
+        event_id=str(original.event_id),
+        app_id=str(app_id),
+        enqueued_at=now.timestamp(),
+        payload=payload,
+        webhook_id=str(webhook_id),
+    )
+    try:
+        await queue.enqueue(envelope)
+    except Exception as exc:  # noqa: BLE001
+        logger.error(
+            "falha ao enfileirar replay webhook_id=%s delivery_id=%s erro=%s",
+            webhook_id,
+            replay.id,
+            exc,
+        )
+        try:
+            if replay.id is not None:
+                await repository.delete_delivery(app_id, webhook_id, replay.id)
+        except Exception as cleanup_exc:  # noqa: BLE001
+            logger.error(
+                "falha ao compensar replay delivery_id=%s erro=%s",
+                replay.id,
+                cleanup_exc,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook queue unavailable",
+        ) from exc
+    assert replay.replay_id is not None
+    return WebhookReplayResponse(
+        replay_id=replay.replay_id,
+        delivery=WebhookDeliveryResponse.model_validate(replay),
+    )
+
+
+def _normalize_dlq_entry(
+    entry: Any, webhook_id: uuid.UUID
+) -> dict[str, Any] | None:
+    """Normaliza shape e restringe DLQ ao webhook da app autenticada."""
+    if not isinstance(entry, dict):
+        return None
+    inner = entry.get("entry")
+    if isinstance(inner, dict):
+        normalized = {
+            **inner,
+            **{key: value for key, value in entry.items() if key != "entry"},
+        }
+        owner = inner.get("webhook_id") or entry.get("webhook_id")
+    else:
+        normalized = dict(entry)
+        owner = entry.get("webhook_id") or entry.get("endpoint_id")
+    if owner is None or str(owner) != str(webhook_id):
+        return None
+    normalized["webhook_id"] = str(owner)
+    return normalized
+
+
+@router.get(
+    "/webhooks/{webhook_id}/dlq",
+    status_code=status.HTTP_200_OK,
+)
+async def list_webhook_dlq(
+    webhook_id: UUID4,
+    request: Request,
+    app_id: uuid.UUID = Depends(require_admin_app),
+    repository: WebhookAdminRepository = Depends(_require_repository),
+):
+    webhook = await repository.get_endpoint(app_id, webhook_id)
+    if webhook is None:
+        _webhook_not_found()
+    queue = getattr(request.app.state, "webhook_queue", None)
+    if queue is None:
+        fanout = getattr(request.app.state, "fanout", None)
+        queue = getattr(fanout, "webhook_queue", None)
+    if queue is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Webhook queue unavailable",
+        )
+    entries = await queue.dlq_entries(str(app_id))
+    normalized: list[dict[str, Any]] = []
+    for entry in entries:
+        item = _normalize_dlq_entry(entry, webhook_id)
+        if item is not None:
+            normalized.append(item)
+    return normalized

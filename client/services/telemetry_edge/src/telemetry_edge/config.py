@@ -102,6 +102,19 @@ class ConsumerSettings(BaseSettings):
     webhook_worker_batch_size: int = 50
     webhook_retry_poll_seconds: float = 1.0
     webhook_retry_batch_size: int = 50
+    webhook_queue_max_length: int = 1000
+    webhook_dlq_max_length: int = 1000
+    webhook_queue_max_age_seconds: float = 86400.0
+    webhook_lease_ttl_seconds: float = 30.0
+    webhook_consumer_ttl_seconds: float = 30.0
+    webhook_reaper_poll_seconds: float = 1.0
+    webhook_replay_max_per_window: int = 100
+    webhook_replay_window_seconds: float = 3600.0
+    webhook_secret_kms_key_id: str = ""
+    webhook_secret_allow_local_fallback: bool = False
+    linx_encryption_key: str = Field(default="", repr=False)
+    webhook_secret_rotation_window_seconds: int = 86400
+    webhook_signature_tolerance_seconds: int = 300
     http_host: str = "0.0.0.0"
     http_port: int = 8000
 
