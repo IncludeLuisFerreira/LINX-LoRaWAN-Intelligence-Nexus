@@ -89,7 +89,10 @@ def test_alembic_has_single_head():
 def test_upgrade_creates_table_without_seed_rows(migration_db):
     command.upgrade(migration_db.config, "head")
 
-    assert _current_revision(migration_db) == "a444b8c9d0e1"
+    expected_head = ScriptDirectory.from_config(
+        migration_db.config
+    ).get_current_head()
+    assert _current_revision(migration_db) == expected_head
     assert NEW_TABLE in _table_names(migration_db)
     with migration_db.engine.connect() as connection:
         count = connection.execute(

@@ -343,6 +343,34 @@ def test_create_device_duplicate_dev_eui_returns_409(chirpstack):
     assert len(chirpstack.created) == 1
 
 
+def test_create_device_same_dev_eui_in_other_app_and_tenant_allowed(
+    chirpstack,
+):
+    tenant_id = chirpstack.create_tenant()
+    app_same_tenant = chirpstack.create_application(tenant_id)
+    app_other_tenant = chirpstack.create_application(
+        chirpstack.create_tenant("Outro tenant")
+    )
+
+    first = client.post("/api/v1/devices", json=_payload(app_same_tenant))
+    same_tenant = client.post(
+        "/api/v1/devices", json=_payload(app_same_tenant)
+    )
+    other_tenant = client.post(
+        "/api/v1/devices", json=_payload(app_other_tenant)
+    )
+
+    assert first.status_code == 201
+    assert same_tenant.status_code == 409
+    assert same_tenant.json() == {"detail": "Device already exists!"}
+    assert other_tenant.status_code == 201
+    assert other_tenant.json()["dev_eui"] == first.json()["dev_eui"]
+    app_other = chirpstack.create_application(tenant_id, "Outra app")
+    other_app = client.post("/api/v1/devices", json=_payload(app_other))
+    assert other_app.status_code == 201
+    assert len(chirpstack.created) == 3
+
+
 def test_create_device_invalid_dev_eui_returns_422(chirpstack):
     tenant_id = chirpstack.create_tenant()
     app_id = chirpstack.create_application(tenant_id)
@@ -390,7 +418,7 @@ def test_create_device_create_failure_does_not_delete(chirpstack):
     assert chirpstack.count_devices(UUID(app_id)) == 0
 
 
-def test_create_device_commit_integrity_error_returns_409_without_delete():
+def test_create_device_commit_other_unique_error_returns_409_no_delete():
     fake = FakeChirpStackClient()
     fake.profiles = [api.DeviceProfileListItem(id=PROFILE_ID, name="perfil")]
     app_id = uuid4()
@@ -438,7 +466,14 @@ def test_create_device_commit_integrity_error_returns_409_without_delete():
             return None
 
         def commit(self) -> None:
-            raise IntegrityError("stmt", {}, Exception("duplicate"))
+            class _Orig(Exception):
+                diag = SimpleNamespace(
+                    constraint_name=(
+                        "uq_devices_network_connection_external_id"
+                    )
+                )
+
+            raise IntegrityError("stmt", {}, _Orig("duplicate"))
 
         def rollback(self) -> None:
             self.rolled_back = True
@@ -457,6 +492,7 @@ def test_create_device_commit_integrity_error_returns_409_without_delete():
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == "Device already exists!"
+    assert fake.created != []
     assert fake.deleted == []
     assert db.rolled_back is True
 

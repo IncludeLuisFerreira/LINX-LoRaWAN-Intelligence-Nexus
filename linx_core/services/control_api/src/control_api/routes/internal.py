@@ -48,7 +48,11 @@ from control_api.require_scope import (
     require_scope,
 )
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
-from control_api.services.device_service import expand_telemetry_fields
+from control_api.services.device_service import (
+    DEVICE_APP_DEV_EUI_CONSTRAINT,
+    expand_telemetry_fields,
+    integrity_constraint_name,
+)
 from control_api.services.downlink_service import DownlinkService
 from control_api.telemetry_read_credentials import decrypt_credentials
 
@@ -282,8 +286,12 @@ def create_app_device(
             detail="Device profile not found for this tenant!",
         )
 
+    normalized = device_payload.dev_eui.strip().lower()
     existing = db.scalar(
-        select(Device).where(Device.dev_eui == device_payload.dev_eui)
+        select(Device).where(
+            Device.app_id == app_id,
+            Device.dev_eui == normalized,
+        )
     )
     if existing is not None:
         raise HTTPException(
@@ -300,8 +308,8 @@ def create_app_device(
     )
 
     chirpstack_device = api.Device(
-        dev_eui=device_payload.dev_eui,
-        name=f"device-{device_payload.dev_eui}",
+        dev_eui=normalized,
+        name=f"device-{normalized}",
         application_id=str(app_id),
         device_profile_id=str(device_payload.device_profile_id),
         join_eui=device_payload.join_eui,
@@ -310,19 +318,17 @@ def create_app_device(
     try:
         chirpstack.create_device(chirpstack_device)
         created = True
-        chirpstack.create_device_keys(
-            device_payload.dev_eui, device_payload.app_key
-        )
+        chirpstack.create_device_keys(normalized, device_payload.app_key)
     except ExternalServiceError as exc:
         if created:
-            _delete_device_best_effort(chirpstack, device_payload.dev_eui)
+            _delete_device_best_effort(chirpstack, normalized)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Failed to provision device in ChirpStack: {exc.message}",
         ) from exc
 
     new_device = Device(
-        dev_eui=device_payload.dev_eui,
+        dev_eui=normalized,
         app_id=app_id,
         join_eui=device_payload.join_eui,
         app_key=encrypted_app_key,
@@ -334,8 +340,34 @@ def create_app_device(
     db.add(new_device)
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
+        constraint = integrity_constraint_name(exc)
         db.rollback()
+        winner = db.scalar(
+            select(Device.id).where(
+                Device.app_id == app_id,
+                Device.dev_eui == normalized,
+            )
+        )
+        if winner is not None:
+            logger.warning(
+                "internal device commit conflict; winner exists app_id=%s "
+                "dev_eui=%s constraint=%s; skipping provider deprovision",
+                app_id,
+                normalized,
+                constraint,
+            )
+        elif created and constraint == DEVICE_APP_DEV_EUI_CONSTRAINT:
+            _delete_device_best_effort(chirpstack, normalized)
+        else:
+            logger.warning(
+                "internal device commit conflict constraint=%s app_id=%s "
+                "dev_eui=%s created=%s; skipping deprovision",
+                constraint,
+                app_id,
+                normalized,
+                created,
+            )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device already exists!",

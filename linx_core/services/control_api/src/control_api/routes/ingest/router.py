@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
+from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.network_connection import NetworkConnection
 from sqlalchemy import select
@@ -66,6 +67,10 @@ def ingest_uplink(
         # Provider divergente nunca revela a conexão de outro tipo.
         raise _not_found()
 
+    application = db.get(Application, connection.app_id)
+    if application is None or application.tenant_id != connection.tenant_id:
+        raise _not_found()
+
     payload_app_id = _payload_app_id(payload)
     if payload_app_id is not None and payload_app_id != connection.app_id:
         raise _not_found()
@@ -85,13 +90,14 @@ def ingest_uplink(
 
     # Exige vínculo real: o device precisa existir na app da conexão e estar
     # associado exatamente a esta conexão southbound. Um dev_eui de outra app
-    # (ou de outra conexão) nunca é aceito.
-    device = db.scalar(select(Device).where(Device.dev_eui == event.dev_eui))
-    if (
-        device is None
-        or device.app_id != connection.app_id
-        or device.network_connection_id != connection.id
-    ):
+    # (ou de outra conexão) nunca é aceito; a busca é escopada por app_id.
+    device = db.scalar(
+        select(Device).where(
+            Device.app_id == connection.app_id,
+            Device.dev_eui == event.dev_eui,
+        )
+    )
+    if device is None or device.network_connection_id != connection.id:
         raise _not_found()
 
     if publisher is None:

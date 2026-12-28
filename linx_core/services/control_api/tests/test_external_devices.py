@@ -1,11 +1,17 @@
 """Rotas internas de devices (#367)."""
 
+from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from chirpstack_api import api
+from fastapi import HTTPException
+from linx_shared.models.application import Application
 from linx_shared.models.device import Device
+from sqlalchemy.exc import IntegrityError
 
 from tests.external_helpers import PROFILE_ID, client
+from tests.fakes import FakeChirpStackClient
 
 DEV_EUI = "1122334455667788"
 
@@ -110,6 +116,40 @@ def test_device_delete_of_other_app_404(external_context):
     assert external_context.chirpstack.deleted == []
 
 
+def test_device_create_same_dev_eui_in_other_app_allowed(
+    external_context,
+):
+    first = external_context.credential(["devices:write"])
+    other_app = external_context.create_app()
+    second = external_context.credential(
+        ["devices:write"], application=other_app
+    )
+    external_context.chirpstack.profiles = [
+        api.DeviceProfileListItem(id=PROFILE_ID, name="perfil")
+    ]
+    payload = {
+        "dev_eui": DEV_EUI,
+        "join_eui": "0011223344556677",
+        "app_key": "00112233445566778899aabbccddeeff",
+        "device_profile_id": PROFILE_ID,
+    }
+
+    created_one = client.post(
+        f"/internal/v1/apps/{external_context.application.id}/devices",
+        headers=external_context.headers(first),
+        json=payload,
+    )
+    created_two = client.post(
+        f"/internal/v1/apps/{other_app.id}/devices",
+        headers=external_context.headers(second),
+        json=payload,
+    )
+
+    assert created_one.status_code == 201, created_one.text
+    assert created_two.status_code == 201, created_two.text
+    assert len(external_context.chirpstack.created) == 2
+
+
 def _sensor_payload(sensor_type: str) -> dict:
     return {
         "dev_eui": DEV_EUI,
@@ -168,3 +208,102 @@ def test_device_create_unknown_sensor_type_400(external_context):
     assert created.status_code == 400
     assert created.json()["detail"] == "Unknown sensor_type"
     assert external_context.chirpstack.created == []
+
+
+class _InternalConstraintOrig(Exception):
+    def __init__(self, constraint_name: str) -> None:
+        super().__init__("duplicate")
+        self.diag = SimpleNamespace(constraint_name=constraint_name)
+
+
+class _InternalRaceDb:
+    def __init__(
+        self,
+        application,
+        *,
+        constraint_name: str,
+        winner_exists: bool,
+    ) -> None:
+        self.application = application
+        self.constraint_name = constraint_name
+        self.winner_exists = winner_exists
+        self.rolled_back = False
+
+    def get(self, model, pk):
+        if model is Application:
+            return self.application
+        return None
+
+    def scalar(self, statement, *args, **kwargs):
+        if "FROM devices" in str(statement) and self.rolled_back:
+            return uuid4() if self.winner_exists else None
+        return None
+
+    def add(self, obj) -> None:
+        return None
+
+    def commit(self) -> None:
+        raise IntegrityError(
+            "insert", {}, _InternalConstraintOrig(self.constraint_name)
+        )
+
+    def rollback(self) -> None:
+        self.rolled_back = True
+
+
+def _internal_create_race(
+    *,
+    constraint_name: str,
+    winner_exists: bool,
+):
+    from control_api.routes import internal as internal_module
+
+    backend = FakeChirpStackClient()
+    backend.profiles = [
+        api.DeviceProfileListItem(id=PROFILE_ID, name="perfil")
+    ]
+    app_id = uuid4()
+    application = SimpleNamespace(id=app_id, tenant_id=uuid4())
+    db = _InternalRaceDb(
+        application,
+        constraint_name=constraint_name,
+        winner_exists=winner_exists,
+    )
+    credential = SimpleNamespace(application_id=app_id)
+    payload = internal_module.ExternalDeviceCreate(
+        dev_eui=DEV_EUI,
+        join_eui="0011223344556677",
+        app_key="00112233445566778899aabbccddeeff",
+        device_profile_id=PROFILE_ID,
+    )
+    with pytest.raises(HTTPException) as exc:
+        internal_module.create_app_device(
+            app_id=app_id,
+            payload=payload,
+            db=db,
+            chirpstack=backend,
+            credential=credential,
+        )
+    assert exc.value.status_code == 409
+    assert db.rolled_back is True
+    return backend
+
+
+def test_internal_device_race_winner_exists_does_not_delete():
+    backend = _internal_create_race(
+        constraint_name="uq_devices_app_id_dev_eui",
+        winner_exists=True,
+    )
+
+    assert len(backend.created) == 1
+    assert backend.deleted == []
+
+
+def test_internal_device_race_other_unique_does_not_delete():
+    backend = _internal_create_race(
+        constraint_name="uq_devices_network_connection_external_id",
+        winner_exists=False,
+    )
+
+    assert len(backend.created) == 1
+    assert backend.deleted == []

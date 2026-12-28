@@ -182,6 +182,75 @@ def test_enqueue_downlink_with_jwt_permission_returns_202(
     assert downlink_context.enqueued == [(DEV_EUI, b"\x01\x02\x03", 10, True)]
 
 
+def test_enqueue_downlink_collision_same_tenant_apps_returns_409(
+    downlink_context, jwt_private_key
+):
+    tenant_id = downlink_context.create_tenant()
+    app_one = downlink_context.create_application(tenant_id)
+    app_two = downlink_context.create_application(tenant_id, "App 2")
+    downlink_context.create_device(app_one)
+    downlink_context.create_device(app_two)
+
+    response = client.post(
+        "/api/v1/downlinks",
+        headers=_jwt_headers(
+            jwt_private_key,
+            permissions=["downlink:create", f"tenant:{tenant_id}:read"],
+        ),
+        json=_payload(),
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Multiple devices found for this dev_eui!"
+    }
+    assert downlink_context.enqueued == []
+
+
+def test_enqueue_downlink_cross_tenant_collision_scoped_by_principal(
+    downlink_context, jwt_private_key
+):
+    tenant_a = downlink_context.create_tenant("Tenant A")
+    app_a = downlink_context.create_application(tenant_a)
+    downlink_context.create_device(app_a)
+    tenant_b = downlink_context.create_tenant("Tenant B")
+    app_b = downlink_context.create_application(tenant_b)
+    downlink_context.create_device(app_b)
+
+    response = client.post(
+        "/api/v1/downlinks",
+        headers=_jwt_headers(
+            jwt_private_key,
+            permissions=[
+                "downlink:create",
+                f"tenant:{tenant_a}:read",
+            ],
+        ),
+        json=_payload(),
+    )
+
+    assert response.status_code == 202
+    assert downlink_context.enqueued == [(DEV_EUI, b"\x01\x02\x03", 10, True)]
+
+
+def test_enqueue_downlink_service_token_collision_returns_409(
+    downlink_context,
+):
+    tenant_a = downlink_context.create_tenant("Tenant A")
+    downlink_context.create_device(
+        downlink_context.create_application(tenant_a)
+    )
+    tenant_b = downlink_context.create_tenant("Tenant B")
+    downlink_context.create_device(
+        downlink_context.create_application(tenant_b)
+    )
+
+    response = client.post("/api/v1/downlinks", json=_payload())
+
+    assert response.status_code == 409
+    assert downlink_context.enqueued == []
+
+
 def test_enqueue_downlink_without_permission_is_forbidden(
     downlink_context, jwt_private_key
 ):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -34,6 +35,30 @@ from control_api.services.network_connection_service import (
 from control_api.services.quota import enforce_tenant_quota
 
 logger = logging.getLogger(__name__)
+
+DEVICE_APP_DEV_EUI_CONSTRAINT = "uq_devices_app_id_dev_eui"
+
+
+def integrity_constraint_name(exc: IntegrityError) -> str | None:
+    """Extrai o nome da constraint de um ``IntegrityError`` do Postgres."""
+    orig = getattr(exc, "orig", None)
+    candidates = [orig, getattr(orig, "__cause__", None)]
+    for candidate in candidates:
+        diag = getattr(candidate, "diag", None)
+        name = getattr(diag, "constraint_name", None)
+        if name:
+            return str(name)
+    text = f"{orig or ''} {exc}"
+    match = re.search(r"constraint \"([^\"]+)\"", text)
+    if match:
+        return match.group(1)
+    for name in (
+        DEVICE_APP_DEV_EUI_CONSTRAINT,
+        "uq_devices_network_connection_external_id",
+    ):
+        if name in text:
+            return name
+    return None
 
 
 def expand_telemetry_fields(sensor_type: str | None) -> list[TelemetryField]:
@@ -95,11 +120,16 @@ class DeviceService:
                 detail="Application not found!",
             )
 
+        normalized = payload.dev_eui.strip().lower()
+        provider_payload = payload.model_copy(update={"dev_eui": normalized})
         connection = resolve_default_connection(db, application)
         adapter = get_adapter(connection, chirpstack_client=chirpstack)
 
-        existing = (
-            db.query(Device).filter(Device.dev_eui == payload.dev_eui).first()
+        existing = db.scalar(
+            select(Device).where(
+                Device.app_id == payload.app_id,
+                Device.dev_eui == normalized,
+            )
         )
         if existing:
             raise HTTPException(
@@ -116,8 +146,12 @@ class DeviceService:
         # antes de provisionar no provedor.
         enforce_tenant_quota(db, application.tenant_id, QUOTA_DEVICES)
 
+        provider_created = False
         try:
-            adapter.provision_device(payload, payload.app_key, connection)
+            adapter.provision_device(
+                provider_payload, provider_payload.app_key, connection
+            )
+            provider_created = True
         except DeviceProfileNotFound as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -155,7 +189,7 @@ class DeviceService:
         )
 
         new_device = Device(
-            dev_eui=payload.dev_eui,
+            dev_eui=normalized,
             app_id=payload.app_id,
             join_eui=payload.join_eui,
             app_key=encrypted_app_key,
@@ -164,20 +198,59 @@ class DeviceService:
             sensor_type=payload.sensor_type,
             telemetry_fields=fields,
             network_connection_id=connection.id,
-            external_provider_device_id=payload.dev_eui,
+            external_provider_device_id=normalized,
         )
         db.add(new_device)
         try:
             db.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
+            constraint = integrity_constraint_name(exc)
             db.rollback()
-            # Não compensar o provedor aqui: numa corrida de dev_eui, o
-            # registro vencedor pode pertencer a outra request; deletar
-            # removeria o device correto. A UNIQUE do banco resolve.
+            # Só compensa se o conflito for comprovadamente do par
+            # (app_id, dev_eui), o adapter criou o recurso nesta chamada e
+            # nenhum vencedor já existe. Em corrida, o vencedor é dono do
+            # device no provedor e não pode ser removido pelo perdedor.
+            winner = db.scalar(
+                select(Device.id).where(
+                    Device.app_id == payload.app_id,
+                    Device.dev_eui == normalized,
+                )
+            )
+            if winner is not None:
+                logger.warning(
+                    "device commit conflict; winner exists app_id=%s "
+                    "dev_eui=%s constraint=%s; skipping provider deprovision",
+                    payload.app_id,
+                    normalized,
+                    constraint,
+                )
+            elif (
+                provider_created
+                and constraint == DEVICE_APP_DEV_EUI_CONSTRAINT
+            ):
+                self._delete_device_best_effort(
+                    adapter, connection, normalized
+                )
+            else:
+                logger.warning(
+                    "device commit conflict constraint=%s app_id=%s "
+                    "dev_eui=%s provider_created=%s; skipping deprovision",
+                    constraint,
+                    payload.app_id,
+                    normalized,
+                    provider_created,
+                )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Device already exists!",
             ) from None
+        except Exception:
+            db.rollback()
+            if provider_created:
+                self._delete_device_best_effort(
+                    adapter, connection, normalized
+                )
+            raise
         db.refresh(new_device)
         return new_device
 

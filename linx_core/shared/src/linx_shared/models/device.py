@@ -31,7 +31,6 @@ class Device(Base):
 
     dev_eui: Mapped[str] = mapped_column(
         String(16),
-        unique=True,
         index=True,
         nullable=False,
     )
@@ -101,6 +100,11 @@ class Device(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint(
+            "app_id",
+            "dev_eui",
+            name="uq_devices_app_id_dev_eui",
+        ),
         UniqueConstraint(
             "network_connection_id",
             "external_provider_device_id",

@@ -2,6 +2,7 @@
 
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from chirpstack_api import api
@@ -81,6 +82,145 @@ def test_provision_duplicate_409(db_session, application, chirpstack):
     assert exc.value.status_code == 409
     assert exc.value.detail == "Device already exists!"
     assert len(chirpstack.created) == 1
+
+
+def test_provision_same_dev_eui_in_other_app_allowed(
+    db_session, application, chirpstack
+):
+    other = Application(
+        id=uuid.uuid4(), tenant_id=application.tenant_id, name="Outra"
+    )
+    db_session.add(other)
+    db_session.commit()
+    service = DeviceService()
+    first = service.provision(db_session, chirpstack, _payload(application.id))
+    second = service.provision(db_session, chirpstack, _payload(other.id))
+
+    assert first.app_id == application.id
+    assert second.app_id == other.id
+    assert first.dev_eui == second.dev_eui == DEV_EUI
+
+
+class _ConstraintOrig(Exception):
+    def __init__(self, constraint_name: str) -> None:
+        super().__init__("duplicate")
+        self.diag = SimpleNamespace(constraint_name=constraint_name)
+
+
+class _RaceStubDb:
+    def __init__(
+        self,
+        application,
+        *,
+        constraint_name: str,
+        winner_exists: bool,
+    ) -> None:
+        self.application = application
+        self.constraint_name = constraint_name
+        self.winner_exists = winner_exists
+        self.rolled_back = False
+
+    def get(self, model, pk):
+        if model is Application:
+            return self.application
+        return None
+
+    def scalar(self, statement, *args, **kwargs):
+        text = str(statement)
+        if "FROM devices" in text and self.rolled_back:
+            if "count" in text:
+                return 0
+            return uuid.uuid4() if self.winner_exists else None
+        return None
+
+    def scalars(self, statement):
+        if "tenant_quota" in str(statement):
+            return SimpleNamespace(
+                one_or_none=lambda: None,
+                first=lambda: None,
+            )
+        return SimpleNamespace(
+            one_or_none=lambda: SimpleNamespace(
+                id=self.application.tenant_id,
+                max_device_count=0,
+                max_gateway_count=0,
+                can_have_gateways=False,
+            ),
+            first=lambda: None,
+        )
+
+    def add(self, obj) -> None:
+        return None
+
+    def commit(self) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        raise IntegrityError(
+            "insert", {}, _ConstraintOrig(self.constraint_name)
+        )
+
+    def rollback(self) -> None:
+        self.rolled_back = True
+
+    def refresh(self, obj) -> None:
+        return None
+
+
+def _provision_race(monkeypatch, *, constraint_name: str, winner_exists: bool):
+    application = SimpleNamespace(id=uuid.uuid4(), tenant_id=uuid.uuid4())
+    db = _RaceStubDb(
+        application,
+        constraint_name=constraint_name,
+        winner_exists=winner_exists,
+    )
+    adapter = RecordingAdapter()
+    monkeypatch.setattr(
+        device_service_module,
+        "get_adapter",
+        lambda connection, **kwargs: adapter,
+    )
+    with pytest.raises(HTTPException) as exc:
+        DeviceService().provision(db, None, _payload(application.id))
+    assert exc.value.status_code == 409
+    assert exc.value.detail == "Device already exists!"
+    assert db.rolled_back is True
+    return adapter
+
+
+def test_provision_commit_race_winner_exists_does_not_deprovision(
+    monkeypatch,
+):
+    adapter = _provision_race(
+        monkeypatch,
+        constraint_name="uq_devices_app_id_dev_eui",
+        winner_exists=True,
+    )
+
+    assert len(adapter.provisioned) == 1
+    assert adapter.deprovisioned == []
+
+
+def test_provision_commit_other_unique_does_not_deprovision(monkeypatch):
+    adapter = _provision_race(
+        monkeypatch,
+        constraint_name="uq_devices_network_connection_external_id",
+        winner_exists=False,
+    )
+
+    assert len(adapter.provisioned) == 1
+    assert adapter.deprovisioned == []
+
+
+def test_provision_commit_app_dev_eui_without_winner_deprovisions(
+    monkeypatch,
+):
+    adapter = _provision_race(
+        monkeypatch,
+        constraint_name="uq_devices_app_id_dev_eui",
+        winner_exists=False,
+    )
+
+    assert adapter.deprovisioned == [DEV_EUI]
 
 
 def test_provision_chirpstack_failure_rolls_back(

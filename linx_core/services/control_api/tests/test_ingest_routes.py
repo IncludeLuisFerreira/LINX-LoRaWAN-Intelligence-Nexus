@@ -161,6 +161,21 @@ def test_valid_ingest_publishes_one_event(context, publisher):
     assert "rx_metadata" not in serialized
 
 
+def test_ingest_normalizes_uppercase_dev_eui(context, publisher):
+    context.db.add(_linked_device(context, context.connection))
+    context.db.commit()
+
+    response = client.post(
+        _url(context.connection),
+        json=_ttn_payload(dev_eui=DEV_EUI.upper()),
+        headers=_auth(context.token),
+    )
+
+    assert response.status_code == 202, response.text
+    assert len(publisher.events) == 1
+    assert publisher.events[0].dev_eui == DEV_EUI
+
+
 def test_invalid_token_401(context, publisher):
     response = client.post(
         _url(context.connection),
@@ -291,6 +306,83 @@ def test_device_from_another_connection_is_rejected(context, publisher):
     )
 
     assert response.status_code == 404
+    assert publisher.events == []
+
+
+def test_same_dev_eui_in_two_tenants_ingested_by_own_connection(
+    context, publisher
+):
+    context.db.add(_linked_device(context, context.connection))
+    other_tenant = Tenant(id=uuid.uuid4(), name="Outro")
+    other_app = Application(
+        id=uuid.uuid4(), tenant_id=other_tenant.id, name="Outra"
+    )
+    other_token = generate_ingest_token()
+    other_connection = NetworkConnection(
+        id=uuid.uuid4(),
+        tenant_id=other_tenant.id,
+        app_id=other_app.id,
+        name="TTN Outro",
+        provider_type="ttn",
+        config_encrypted=None,
+        ingest_token_hash=hash_ingest_token(
+            other_token, settings.linx_key_pepper
+        ),
+        is_default=True,
+        status="active",
+    )
+    context.db.add_all([other_tenant, other_app])
+    context.db.commit()
+    context.db.add(other_connection)
+    context.db.commit()
+    context.db.add(
+        Device(
+            dev_eui=DEV_EUI,
+            app_id=other_app.id,
+            device_profile_id=uuid.uuid4(),
+            join_eui="0011223344556677",
+            app_key=b"encrypted",
+            network_connection_id=other_connection.id,
+        )
+    )
+    context.db.commit()
+
+    first = client.post(
+        _url(context.connection),
+        json=_ttn_payload(),
+        headers=_auth(context.token),
+    )
+    second = client.post(
+        _url(other_connection),
+        json=_ttn_payload(),
+        headers=_auth(other_token),
+    )
+
+    assert first.status_code == 202, first.text
+    assert second.status_code == 202, second.text
+    assert len(publisher.events) == 2
+    assert {event.network_connection_id for event in publisher.events} == {
+        context.connection.id,
+        other_connection.id,
+    }
+
+
+def test_connection_with_mismatched_app_tenant_is_rejected(context, publisher):
+    other_tenant = Tenant(id=uuid.uuid4(), name="Outro")
+    context.db.add(other_tenant)
+    context.db.commit()
+    context.application.tenant_id = other_tenant.id
+    context.db.add(_linked_device(context, context.connection))
+    context.db.commit()
+
+    response = client.post(
+        _url(context.connection),
+        json=_ttn_payload(),
+        headers=_auth(context.token),
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Connection not found!"}
     assert publisher.events == []
 
 

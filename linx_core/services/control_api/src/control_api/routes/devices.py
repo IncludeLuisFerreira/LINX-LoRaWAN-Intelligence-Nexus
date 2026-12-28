@@ -9,7 +9,6 @@ from linx_shared.schemas.device import (
     DeviceResponse,
     DeviceUpdate,
 )
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from control_api.auth import get_current_principal
@@ -18,6 +17,7 @@ from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
 from control_api.dependencies import get_chirpstack_client
 from control_api.rate_limit import tenant_rate_limit
+from control_api.services.device_lookup import resolve_device_for_principal
 from control_api.services.device_service import DeviceService
 from control_api.services.quota import TENANT_QUOTA_RESPONSES
 
@@ -160,25 +160,12 @@ def get_telemetry_history(
     """Histórico REST de telemetria, autorizado por dono do device.
 
     O gateway expõe esta rota no lugar do ``telemetry_consumer`` porque a
-    leitura REST interna exige ``X-Service-Token``. O `dev_eui` é único
-    global, então ele basta para resolver a aplicação e aplicar o escopo de
-    tenant. O token do consumer nunca sai do control_api.
+    leitura REST interna exige ``X-Service-Token``. Desde #445 o ``dev_eui``
+    é único apenas por aplicação; a resolução usa os apps/tenants do
+    principal e devolve 409 se houver mais de um device acessível. O token do
+    consumer nunca sai do control_api.
     """
-    device = db.scalar(
-        select(Device).where(Device.dev_eui == dev_eui.strip().lower())
-    )
-    if device is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Device not found!",
-        )
-    application = db.get(Application, device.app_id)
-    if application is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Application not found!",
-        )
-    ensure_tenant_access(principal, application.tenant_id)
+    device, application = resolve_device_for_principal(db, dev_eui, principal)
 
     base_url = (settings.telemetry_consumer_url or "").strip().rstrip("/")
     service_token = (settings.telemetry_service_token or "").strip()

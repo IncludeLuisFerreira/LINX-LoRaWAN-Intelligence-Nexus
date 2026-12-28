@@ -70,3 +70,4 @@ def test_device_unique_link_constraint() -> None:
         "network_connection_id",
         "external_provider_device_id",
     ) in unique_columns
+    assert ("app_id", "dev_eui") in unique_columns

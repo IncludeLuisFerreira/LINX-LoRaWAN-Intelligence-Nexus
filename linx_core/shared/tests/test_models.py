@@ -85,10 +85,18 @@ def test_application_tenant_foreign_key():
     assert fk.target_fullname == "tenant.id"
 
 
-def test_device_dev_eui_is_unique_and_indexed():
+def test_device_dev_eui_is_indexed_and_unique_per_application():
+    from sqlalchemy import UniqueConstraint
+
     column = Device.__table__.c.dev_eui
-    assert column.unique is True
+    assert column.unique is not True
     assert column.index is True
+    unique_columns = {
+        tuple(col.name for col in constraint.columns)
+        for constraint in Device.__table__.constraints
+        if isinstance(constraint, UniqueConstraint)
+    }
+    assert ("app_id", "dev_eui") in unique_columns
 
 
 def test_device_application_foreign_key():

@@ -178,6 +178,69 @@ def test_telemetry_forwards_consumer_token_and_params(
     assert request["headers"] == {"X-Service-Token": TELEMETRY_SERVICE_TOKEN}
 
 
+def test_telemetry_collision_same_tenant_apps_returns_409(
+    registered_device, jwt_private_key, db_session
+):
+    tenant, _, _ = registered_device
+    other_app = Application(id=uuid4(), tenant_id=tenant.id, name="Outra app")
+    db_session.add(other_app)
+    db_session.flush()
+    db_session.add(
+        Device(
+            id=uuid4(),
+            dev_eui=DEV_EUI,
+            app_id=other_app.id,
+            device_profile_id=uuid4(),
+            join_eui="0011223344556677",
+            app_key=b"encrypted",
+        )
+    )
+    db_session.commit()
+
+    response = client.get(
+        "/api/v1/telemetry",
+        params={"dev_eui": DEV_EUI},
+        headers=_jwt_headers(jwt_private_key, str(tenant.id)),
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {
+        "detail": "Multiple devices found for this dev_eui!"
+    }
+
+
+def test_telemetry_collision_resolves_device_of_principal_tenant(
+    registered_device, jwt_private_key, db_session, consumer
+):
+    tenant, _, _ = registered_device
+    other_tenant = Tenant(id=uuid4(), name="Outro")
+    other_app = Application(
+        id=uuid4(), tenant_id=other_tenant.id, name="Outra"
+    )
+    db_session.add_all([other_tenant, other_app])
+    db_session.flush()
+    db_session.add(
+        Device(
+            id=uuid4(),
+            dev_eui=DEV_EUI,
+            app_id=other_app.id,
+            device_profile_id=uuid4(),
+            join_eui="0011223344556677",
+            app_key=b"encrypted",
+        )
+    )
+    db_session.commit()
+
+    response = client.get(
+        "/api/v1/telemetry",
+        params={"dev_eui": DEV_EUI},
+        headers=_jwt_headers(jwt_private_key, str(tenant.id)),
+    )
+
+    assert response.status_code == 200
+    assert len(consumer.requests) == 1
+
+
 def test_telemetry_without_consumer_config_returns_503(
     registered_device, jwt_private_key, monkeypatch
 ):
