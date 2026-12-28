@@ -60,7 +60,7 @@ services:
       # é derivado de APP_ID + APP_SERVICE_TOKEN_PEPPER; sem ele o servidor
       # não sobe e o control_api apenas reenfileira o sync.
       # Bind em 0.0.0.0 é opt-in explícito para a rede interna do Compose.
-      - APP_SERVICE_TOKEN=${APP_SERVICE_TOKEN:-}
+      - APP_SERVICE_TOKEN=${APP_SERVICE_TOKEN:?APP_SERVICE_TOKEN must be set}
       - TENANT_AGENT_GRPC_HOST=${TENANT_AGENT_GRPC_HOST:-0.0.0.0}
       - TENANT_AGENT_GRPC_PORT=${TENANT_AGENT_GRPC_PORT:-50053}
     # Porta canônica do telemetry_consumer (loopback). Interno: 8000.
@@ -91,7 +91,7 @@ services:
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
-      - EDGE_SERVICE_TOKEN=${EDGE_SERVICE_TOKEN:?EDGE_SERVICE_TOKEN must be set}
+      - APP_SERVICE_TOKEN=${APP_SERVICE_TOKEN:?APP_SERVICE_TOKEN must be set}
       - CONTROL_API_URL=${CONTROL_API_URL:-http://control_api:8000}
       - STREAM_TICKET_SECRET=${STREAM_TICKET_SECRET:-}
     # Porta canônica do telemetry_edge do tenant (loopback). Interno: 8000.

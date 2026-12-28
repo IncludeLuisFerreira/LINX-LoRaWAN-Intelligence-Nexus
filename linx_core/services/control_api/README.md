@@ -98,7 +98,10 @@ escala do gauge) e serializa os campos em `GET /api/v1/devices`. Um
 
 ### API interna da borda — `/internal/v1`
 
-Exige `X-Edge-Service-Token` (constante `EDGE_SERVICE_TOKEN`). A identidade da
+Com `X-Linx-App-Id`, exige `X-Edge-Service-Token` igual ao
+`APP_SERVICE_TOKEN` derivado daquela app; chamadas core-only sem app usam
+assinatura HMAC `X-Linx-Edge-Timestamp`/`X-Linx-Edge-Signature` com
+`EDGE_SERVICE_TOKEN` (ou o token legado em transição). A identidade da
 credencial é revalidada no banco e o `app_id` do path precisa coincidir.
 
 | Método | Rota | Uso |
@@ -110,6 +113,14 @@ credencial é revalidada no banco e o `app_id` do path precisa coincidir.
 | `GET` | `/apps/{app_id}/alerts` | Alertas da aplicação. |
 | `POST` | `/apps/{app_id}/devices/{dev_eui}/downlinks` | Downlink. |
 | `*` | `/apps/{app_id}/webhooks...` | CRUD de webhooks e entregas. |
+
+### Egresso de URLs controladas pelo tenant (#439)
+
+URLs de webhook e `base_url` de provedores (TTN/Everynet) exigem `https`,
+rejeitam loopback/RFC1918/link-local/metadata e formas IPv4/IPv6 não públicas,
+e têm resolução DNS revalidada com IP pinado no momento do envio. Redirects
+HTTP não são seguidos (`3xx` falha). O `telemetry_edge` e os adapters de
+provedor aplicam a mesma política no envio de webhooks e chamadas externas.
 
 ### API externa — `/api/v1/ext/v1`
 
@@ -247,7 +258,7 @@ remover a linha do Postgres.
 | `NOTIFICATIONS_API_URL`, `NOTIFICATIONS_SERVICE_TOKEN`, `NOTIFICATIONS_TIMEOUT_SECONDS` | Notificações. |
 | `MOSQUITTO_ADMIN_*`, `MOSQUITTO_TENANT_SECRET` | Isolamento MQTT por tenant e publicação do evento `container_down`. |
 | `TENANT_HEALTH_MONITOR_ENABLED`, `TENANT_HEALTH_MONITOR_INTERVAL_SECONDS`, `TENANT_HEALTH_MONITOR_TIMEOUT_SECONDS`, `TENANT_HEALTH_MONITOR_DOWN_THRESHOLD_SECONDS`, `TENANT_HEALTH_MONITOR_HOST` | Monitor de `/health` dos tenants e evento `container_down`. |
-| `LINX_KEY_PEPPER`, `LINX_ENCRYPTION_KEY`, `EDGE_SERVICE_TOKEN`, `EXT_REDIS_URL`, `EXT_CACHE_TTL_SECONDS`, `EXT_API_RATE_LIMIT_DEFAULT`, `EXT_RATE_LIMIT_FAIL_OPEN` | API externa e borda. |
+| `LINX_KEY_PEPPER`, `LINX_ENCRYPTION_KEY`, `EDGE_SERVICE_TOKEN`, `EXT_REDIS_URL`, `EXT_CACHE_TTL_SECONDS`, `EXT_API_RATE_LIMIT_DEFAULT`, `EXT_RATE_LIMIT_FAIL_OPEN` | API externa e borda; `EDGE_SERVICE_TOKEN` assina chamadas HMAC core-only. |
 
 ## Como rodar e testar
 

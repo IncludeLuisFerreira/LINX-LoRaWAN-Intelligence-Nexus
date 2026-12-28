@@ -217,9 +217,9 @@ services:
       context: .
       dockerfile: services/integration_edge/Dockerfile
     restart: unless-stopped
-    # EDGE_SERVICE_TOKEN (e demais segredos da API externa) vêm do mesmo
-    # control_api.env usado pelo control_api, garantindo que os dois lados
-    # compartilhem exatamente o mesmo token.
+    # EDGE_SERVICE_TOKEN assina (HMAC) chamadas core-only sem app;
+    # APP_SERVICE_TOKEN_PEPPER deriva o token por app das chamadas com app.
+    # Ambos vêm do mesmo .env/control_api.env usado pelo control_api.
     env_file:
       - .env
       - path: control_api.env

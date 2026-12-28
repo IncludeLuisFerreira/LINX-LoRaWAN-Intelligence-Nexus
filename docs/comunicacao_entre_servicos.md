@@ -209,6 +209,8 @@ sequenceDiagram
   seu próprio token e o upsert nunca altera `app_id`.
 - A troca do antigo token estático por aplicação exige deploy coordenado de
   `control_api` e `telemetry_consumer`; não há fallback para o token antigo.
+- URLs de webhooks e `base_url` de provedores exigem HTTPS público; DNS é
+  revalidado com IP pinado no envio e redirects não são seguidos (#439).
 - A porta `50051` é `expose` no Compose — **nunca** `ports: "50051:50051"`.
 - mTLS (`GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`,
   `GRPC_PRIVATE_KEY_PATH` configurados juntos; configuração parcial aborta o
@@ -427,7 +429,7 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | Variável                 | Serviço                    | Exemplo                                    | Descrição                                                        |
 | :----------------------- | :------------------------- | :----------------------------------------- | :--------------------------------------------------------------- |
 | `AGENT_REPORT_TOKEN`     | `control_api`, `tenant (agent)` | `openssl rand -hex 32`                | Token Bearer obrigatório do `ReportViolation` (mín. 32 chars, distinto dos demais tokens). |
-| `APP_SERVICE_TOKEN`      | `control_api`, `telemetry_consumer`, `tenant_app` | derivado (HMAC) | Token Bearer por aplicação para `SyncRule`/`DeleteRule`; derivado de `APP_SERVICE_TOKEN_PEPPER` + `APP_ID`, validado contra o token do próprio receptor. |
+| `APP_SERVICE_TOKEN`      | `control_api`, `telemetry_consumer`, `telemetry_edge`, `tenant_app` | derivado (HMAC) | Token Bearer por aplicação para `SyncRule`/`DeleteRule` e chamadas internas de app; derivado de `APP_SERVICE_TOKEN_PEPPER` + `APP_ID`, validado contra o token do próprio receptor. |
 | `GRPC_PORT`              | `control_api`              | `50051`                                    | Porta de bind do servidor gRPC (`ReportViolation`).              |
 | `GRPC_CA_CERT_PATH`      | `control_api`              | `../certs/grpc/ca/ca.crt`                  | CA pública que assina os certificados mTLS.                      |
 | `GRPC_CERT_CHAIN_PATH`   | `control_api`              | `../certs/grpc/server/server.crt`          | Certificado do servidor gRPC.                                    |
@@ -459,7 +461,8 @@ os `.env` dos stacks `linx_core`, `client` e `infra`):
 | `CONTROL_API_URL`        | `identity_api` | `http://control_api:8000` | URL interna do plano de controle para provisionar tenant no signup Cognito. No Kubernetes use o Service `control-api` (`http://control-api.linx.svc.cluster.local:8000`). |
 | `CONTROL_API_TIMEOUT_SECONDS` | `identity_api` | `10` | Timeout (segundos) da chamada HTTP de provisionamento; há 1 retry apenas em timeout. |
 | `TELEMETRY_SERVICE_TOKEN` | `telemetry_consumer` | `openssl rand -hex 32` | Token do REST interno de telemetria; valor distinto do `SERVICE_TOKEN` do plano de controle. |
-| `APP_SERVICE_TOKEN_PEPPER` | `docker_provisioner`, `control_api` | `openssl rand -hex 32` | Pepper HMAC que deriva `APP_SERVICE_TOKEN` (base64url) por aplicação; o provisioner injeta o token derivado no container e valida `/info`; o `control_api` usa o mesmo derivador no Bearer do `SyncRule`/`DeleteRule`. Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
+| `APP_SERVICE_TOKEN_PEPPER` | `docker_provisioner`, `control_api`, `integration_edge` | `openssl rand -hex 32` | Pepper HMAC que deriva `APP_SERVICE_TOKEN` (base64url) por aplicação; o provisioner injeta o token derivado no container e valida `/info`; `control_api` e `integration_edge` derivam o Bearer/token interno por app. Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`. Não abre o plano de controle. |
+| `EDGE_SERVICE_TOKEN` | `control_api`, `integration_edge` | `openssl rand -hex 32` | Segredo HMAC das chamadas core-only sem app (timestamp+method+path+body); não é enviado como token em texto claro. |
 | `PROVISIONER_SERVICE_TOKEN` | `control_api`, `jobs_worker`, `docker_provisioner` | `openssl rand -hex 32` | Token Bearer da chamada gRPC ao provisioner; distinto de `SERVICE_TOKEN` e `APP_SERVICE_TOKEN_PEPPER`, nunca injetado no tenant. |
 | `JWT_PRIVATE_KEY` | `identity_api` | par RSA gerado com `openssl genpkey` | Chave privada PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Fica em `identity_api.env`/`linx-jwt-secret`, nunca no env/Secret compartilhado. A pública correspondente vai em `JWT_PUBLIC_KEY` no `telemetry_consumer`. |
 | `APP_KEY_ENCRYPTION_KEY` | `identity_api`, `control_api` | `openssl rand -base64 32` | Chave mestra AES-256-GCM para `devices.app_key`; use o mesmo valor nos dois serviços. Fica nos envs privados/`linx-app-key-secret`. |

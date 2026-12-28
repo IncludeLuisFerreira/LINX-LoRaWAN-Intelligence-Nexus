@@ -136,7 +136,7 @@ O compose sobe `timescaledb`, `telemetry_consumer`, `telemetry_edge`, `redis`,
 `control_api` para rotear webhooks/API externa por aplicação (sobrescreva o
 template no deploy se o DNS do edge for diferente). Variáveis obrigatórias no
 `.env`: `APP_ID`, `RABBIT_URL`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`,
-`TELEMETRY_SERVICE_TOKEN`, `JWT_PUBLIC_KEY`, `EDGE_SERVICE_TOKEN`,
+`TELEMETRY_SERVICE_TOKEN`, `JWT_PUBLIC_KEY`, `APP_SERVICE_TOKEN`,
 `CONTROL_API_URL`, `EXT_REDIS_URL`, `EXT_BACKEND_URL` e `BACKEND_URL`; para
 HTTPS, `FRONTEND_DOMAIN`, `LE_EMAIL` e `LE_STAGING`.
 
