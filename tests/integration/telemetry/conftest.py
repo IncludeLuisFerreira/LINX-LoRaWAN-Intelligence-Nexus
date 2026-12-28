@@ -13,9 +13,13 @@ Em falha de subida, imprime o estado de cada serviço e a dica de logs.
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
+import hmac
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -104,6 +108,23 @@ SERVICE_TOKEN = (
 )
 
 APP_ID = _ENV.get("APP_ID", "3a4b5c6d-1e2f-4a5b-8c7d-9e0f1a2b3c4d")
+
+
+def _derive_tenant_password(app_id: str, secret: str) -> str:
+    digest = hmac.new(
+        secret.encode(), app_id.encode(), hashlib.sha256
+    ).digest()
+    encoded = base64.urlsafe_b64encode(digest).decode().rstrip("=")
+    return encoded[:40]
+
+
+TENANT_USER = f"tenant.{APP_ID}"
+TENANT_RABBIT_PASSWORD = _derive_tenant_password(
+    APP_ID, _ENV.get("RABBITMQ_TENANT_SECRET", "")
+)
+TENANT_NAMESPACE_REGEX = rf"^linx\.telemetry\.{re.escape(APP_ID)}(\.|$)"
+os.environ["RABBITMQ_TENANT_PASSWORD"] = TENANT_RABBIT_PASSWORD
+
 AMQP_PORT = _ENV.get("RABBITMQ_AMQP_PORT", "5672")
 MGMT_PORT = _ENV.get("RABBITMQ_MGMT_PORT", "15672")
 AMQP_URL = os.environ.get("IT_AMQP_URL") or (
@@ -122,6 +143,64 @@ RABBIT_MGMT = os.environ.get("IT_RABBIT_MGMT", f"http://127.0.0.1:{MGMT_PORT}")
 MGMT_USER = _ENV.get("RABBITMQ_ADMIN_USER", "linx")
 MGMT_PASS = _ENV.get("RABBITMQ_ADMIN_PASSWORD", "changeme")
 DLQ_NAME = f"linx.telemetry.{APP_ID}.dlq"
+
+
+def _provision_tenant_rabbitmq(timeout: float = 30.0) -> None:
+    auth = (MGMT_USER, MGMT_PASS)
+    base = f"{RABBIT_MGMT}/api"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if httpx.get(
+                f"{base}/overview", auth=auth, timeout=2
+            ).status_code == 200:
+                break
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("management API do RabbitMQ não respondeu")
+
+    user_response = httpx.put(
+        f"{base}/users/{TENANT_USER}",
+        auth=auth,
+        json={"password": TENANT_RABBIT_PASSWORD, "tags": ""},
+        timeout=5,
+    )
+    if user_response.status_code >= 400:
+        raise RuntimeError(
+            f"falha ao provisionar usuário {TENANT_USER}: "
+            f"{user_response.status_code} {user_response.text}"
+        )
+
+    permissions = {
+        "configure": TENANT_NAMESPACE_REGEX,
+        "write": TENANT_NAMESPACE_REGEX,
+        "read": TENANT_NAMESPACE_REGEX,
+    }
+    permission_response = httpx.put(
+        f"{base}/permissions/%2F/{TENANT_USER}",
+        auth=auth,
+        json=permissions,
+        timeout=5,
+    )
+    if permission_response.status_code >= 400:
+        raise RuntimeError(
+            f"falha ao provisionar permissões de {TENANT_USER}: "
+            f"{permission_response.status_code} {permission_response.text}"
+        )
+
+
+def rabbit_queue_stats(queue_name: str) -> dict[str, Any]:
+    response = httpx.get(
+        f"{RABBIT_MGMT}/api/queues/%2F/{quote(queue_name, safe='')}",
+        auth=(MGMT_USER, MGMT_PASS),
+        timeout=5,
+    )
+    if response.status_code == 404:
+        return {}
+    response.raise_for_status()
+    return response.json()
 
 # Auth no broker (#208, allow_anonymous false): o probe publica via docker exec
 # dentro do proprio container mosquitto, entao -h localhost; usa a identidade
@@ -297,44 +376,60 @@ def stack() -> Iterator[None]:
     _ensure_network()
     _ensure_mosquitto_certs()
 
-    # check=False: deixa o bloco abaixo imprimir stdout/stderr do compose e
-    # os logs do broker em vez de estourar CalledProcessError sem diagnóstico.
-    infra_up = compose_infra(
-        "up",
-        "-d",
-        "--wait",
-        "--wait-timeout",
-        UP_TIMEOUT,
-        "mosquitto",
-        check=False,
-    )
-    if infra_up.returncode != 0:
-        print(infra_up.stdout)
-        print(infra_up.stderr)
-        _dump_infra_logs()
-        pytest.exit("falha ao subir o mosquitto do stack infra", returncode=1)
-
-    up = compose(
-        "up",
-        "-d",
-        "--build",
-        "--wait",
-        "--wait-timeout",
-        UP_TIMEOUT,
-        *SERVICES,
-        check=False,
-    )
-    if up.returncode != 0:
-        print(up.stdout)
-        print(up.stderr)
-        with contextlib.suppress(RuntimeError):
-            _preflight()
-        _dump_logs(iter(("telemetry_consumer", "routing", "rabbitmq")))
-        _dump_infra_logs()
-        compose_infra("down", "-v", "--remove-orphans", check=False)
-        pytest.exit("falha ao subir a stack de integração", returncode=1)
-
     try:
+        # check=False: deixa o bloco abaixo imprimir stdout/stderr do compose e
+        # os logs do broker em vez de estourar CalledProcessError sem diagnóstico.
+        infra_up = compose_infra(
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            UP_TIMEOUT,
+            "mosquitto",
+            check=False,
+        )
+        if infra_up.returncode != 0:
+            print(infra_up.stdout)
+            print(infra_up.stderr)
+            _dump_infra_logs()
+            pytest.exit("falha ao subir o mosquitto do stack infra", returncode=1)
+
+        rabbit_up = compose(
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            UP_TIMEOUT,
+            "rabbitmq",
+            check=False,
+        )
+        if rabbit_up.returncode != 0:
+            print(rabbit_up.stdout)
+            print(rabbit_up.stderr)
+            _dump_logs(iter(("rabbitmq",)))
+            pytest.exit("falha ao subir o rabbitmq", returncode=1)
+
+        _provision_tenant_rabbitmq()
+
+        up = compose(
+            "up",
+            "-d",
+            "--build",
+            "--wait",
+            "--wait-timeout",
+            UP_TIMEOUT,
+            *SERVICES,
+            check=False,
+        )
+        if up.returncode != 0:
+            print(up.stdout)
+            print(up.stderr)
+            with contextlib.suppress(RuntimeError):
+                _preflight()
+            _dump_logs(iter(("telemetry_consumer", "routing", "rabbitmq")))
+            _dump_infra_logs()
+            pytest.exit("falha ao subir a stack de integração", returncode=1)
+
         _preflight()
         _wait_consumer()
         _wait_pipeline()
@@ -507,7 +602,8 @@ finally:
 
 @pytest.fixture
 def publish_canonical() -> Any:
-    """Publica via CanonicalEventPublisher real em ``linx.events``.
+    """Publica via CanonicalEventPublisher real em
+    ``linx.telemetry.{app_id}.events``.
 
     É o mesmo publisher usado pela rota de ingestão externa
     (``control_api.routes.ingest``), inclusive com declaração de topologia em

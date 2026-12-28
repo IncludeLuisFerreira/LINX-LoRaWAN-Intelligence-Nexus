@@ -4,12 +4,20 @@ import grpc
 import pytest
 from fastapi.testclient import TestClient
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
+from linx_shared.security.secrets import derive_app_service_token
 
 from telemetry_consumer.app import create_app
 from telemetry_consumer.config import ConsumerSettings
-from telemetry_consumer.grpc_server import TenantAgentServicer
+from telemetry_consumer.grpc_server import (
+    UPSERT_RULE_QUERY,
+    TenantAgentServicer,
+)
 
-TOKEN = "tenant-agent-test-token-0123456789"
+APP_A = "app-abc123"
+APP_B = "app-other"
+PEPPER = "consumer-test-pepper-0123456789abcdef"
+TOKEN_A = derive_app_service_token(APP_A, PEPPER)
+TOKEN_B = derive_app_service_token(APP_B, PEPPER)
 
 
 class RecordingConnection:
@@ -28,10 +36,17 @@ class RecordingConnection:
             raise self.pool.error
         return "OK"
 
+    async def fetchval(self, query, *args):
+        self.pool.executions.append((query, args))
+        if self.pool.error is not None:
+            raise self.pool.error
+        return self.pool.fetchval_result
+
 
 class RecordingPool:
-    def __init__(self, error=None):
+    def __init__(self, error=None, fetchval_result="ok"):
         self.error = error
+        self.fetchval_result = fetchval_result
         self.executions = []
 
     def acquire(self):
@@ -95,13 +110,13 @@ async def _fake_probe(**kwargs):
     return True
 
 
-def _servicer(pool, repository, token=TOKEN):
+def _servicer(pool, repository, app_id=APP_A, token=TOKEN_A):
     async def ensure_pool():
         return pool
 
     return TenantAgentServicer(
-        app_id="app-abc123",
-        service_token=token,
+        app_id=app_id,
+        app_service_token=token,
         ensure_pool=ensure_pool,
         repository=repository,
     )
@@ -125,7 +140,7 @@ async def test_sync_rule_upserts_and_invalidates_cache():
     servicer = _servicer(pool, repository)
     request = _rule_request()
 
-    response = await servicer.SyncRule(request, FakeContext(TOKEN))
+    response = await servicer.SyncRule(request, FakeContext(TOKEN_A))
 
     assert response.ok is True
     assert repository.invalidated == 1
@@ -137,12 +152,35 @@ async def test_sync_rule_upserts_and_invalidates_cache():
     assert args[4] == 40.0
 
 
+async def test_sync_rule_upsert_never_reassigns_app_id():
+    assert "app_id = EXCLUDED.app_id," not in UPSERT_RULE_QUERY
+    assert "WHERE rules.app_id = EXCLUDED.app_id" in UPSERT_RULE_QUERY
+    assert "RETURNING id" in UPSERT_RULE_QUERY
+
+
+async def test_sync_rule_rejects_rule_id_from_another_application():
+    pool = RecordingPool(fetchval_result=None)
+    repository = FakeRepository()
+    servicer = _servicer(pool, repository)
+    request = _rule_request()
+
+    response = await servicer.SyncRule(request, FakeContext(TOKEN_A))
+
+    assert response.ok is False
+    assert response.error == "rule belongs to another application"
+    assert repository.invalidated == 0
+    query, args = pool.executions[0]
+    assert query == UPSERT_RULE_QUERY
+    assert str(args[0]) == request.id
+    assert args[1] == APP_A
+
+
 async def test_sync_rule_rejects_invalid_operator():
     pool = RecordingPool()
     servicer = _servicer(pool, FakeRepository())
 
     response = await servicer.SyncRule(
-        _rule_request(operator="~="), FakeContext(TOKEN)
+        _rule_request(operator="~="), FakeContext(TOKEN_A)
     )
 
     assert response.ok is False
@@ -154,7 +192,7 @@ async def test_sync_rule_reports_database_failure():
     pool = RecordingPool(error=RuntimeError("db down"))
     servicer = _servicer(pool, FakeRepository())
 
-    response = await servicer.SyncRule(_rule_request(), FakeContext(TOKEN))
+    response = await servicer.SyncRule(_rule_request(), FakeContext(TOKEN_A))
 
     assert response.ok is False
     assert "db down" in response.error
@@ -163,7 +201,7 @@ async def test_sync_rule_reports_database_failure():
 async def test_sync_rule_reports_unavailable_database():
     servicer = _servicer(None, FakeRepository())
 
-    response = await servicer.SyncRule(_rule_request(), FakeContext(TOKEN))
+    response = await servicer.SyncRule(_rule_request(), FakeContext(TOKEN_A))
 
     assert response.ok is False
     assert response.error == "database unavailable"
@@ -176,7 +214,7 @@ async def test_delete_rule_removes_row_and_invalidates_cache():
     rule_id = uuid4()
 
     response = await servicer.DeleteRule(
-        linx_agent_pb2.RuleId(id=str(rule_id)), FakeContext(TOKEN)
+        linx_agent_pb2.RuleId(id=str(rule_id)), FakeContext(TOKEN_A)
     )
 
     assert response.ok is True
@@ -192,7 +230,7 @@ async def test_delete_rule_rejects_invalid_id():
     servicer = _servicer(pool, FakeRepository())
 
     response = await servicer.DeleteRule(
-        linx_agent_pb2.RuleId(id="not-a-uuid"), FakeContext(TOKEN)
+        linx_agent_pb2.RuleId(id="not-a-uuid"), FakeContext(TOKEN_A)
     )
 
     assert response.ok is False
@@ -212,10 +250,28 @@ async def test_receiver_rejects_missing_or_wrong_token():
     assert pool.executions == []
 
 
+async def test_receiver_rejects_token_from_another_application():
+    pool = RecordingPool()
+    servicer = _servicer(pool, FakeRepository(), app_id=APP_A, token=TOKEN_A)
+
+    for call in (
+        lambda ctx: servicer.SyncRule(_rule_request(), ctx),
+        lambda ctx: servicer.DeleteRule(
+            linx_agent_pb2.RuleId(id=str(uuid4())), ctx
+        ),
+    ):
+        context = FakeContext(token=TOKEN_B)
+        with pytest.raises(PermissionError):
+            await call(context)
+        assert context.aborts[0][0] == grpc.StatusCode.UNAUTHENTICATED
+
+    assert pool.executions == []
+
+
 async def test_receiver_fails_closed_without_configured_token():
     pool = RecordingPool()
     servicer = _servicer(pool, FakeRepository(), token="")
-    context = FakeContext(TOKEN)
+    context = FakeContext(TOKEN_A)
 
     with pytest.raises(PermissionError):
         await servicer.DeleteRule(
@@ -232,7 +288,8 @@ def test_app_starts_grpc_receiver_when_token_configured():
         return pool
 
     settings = ConsumerSettings(
-        tenant_agent_service_token=TOKEN,
+        app_id=APP_A,
+        app_service_token=TOKEN_A,
         tenant_agent_grpc_port=0,
     )
     app = create_app(
@@ -253,7 +310,7 @@ def test_app_starts_grpc_receiver_when_token_configured():
             ack = stub.SyncRule(
                 _rule_request(),
                 timeout=2.0,
-                metadata=[("authorization", f"Bearer {TOKEN}")],
+                metadata=[("authorization", f"Bearer {TOKEN_A}")],
             )
         finally:
             channel.close()

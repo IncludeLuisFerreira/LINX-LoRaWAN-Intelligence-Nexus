@@ -1,9 +1,12 @@
+import re
+
 from linx_shared.core.rabbitmq import (
     build_tenant_rabbit_url,
     derive_tenant_password,
     tenant_namespace_regex,
     tenant_user,
 )
+from linx_shared.messaging.events import canonical_exchange
 
 
 def test_tenant_user_prefixes_app_id():
@@ -18,6 +21,12 @@ def test_tenant_namespace_regex_matches_only_app_namespace():
 def test_tenant_namespace_regex_escapes_special_characters():
     regex = tenant_namespace_regex("a.b+c")
     assert r"a\.b\+c" in regex
+
+
+def test_canonical_exchange_matches_only_tenant_namespace():
+    regex = tenant_namespace_regex("app-a")
+    assert re.match(regex, canonical_exchange("app-a"))
+    assert not re.match(regex, canonical_exchange("app-b"))
 
 
 def test_derive_tenant_password_is_deterministic():

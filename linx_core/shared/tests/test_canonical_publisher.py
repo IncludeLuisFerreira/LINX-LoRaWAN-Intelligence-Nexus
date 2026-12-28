@@ -4,8 +4,10 @@ import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from linx_shared.messaging.events import (
-    CANONICAL_EXCHANGE,
+    canonical_exchange,
     canonical_queue,
     canonical_routing_key,
 )
@@ -79,10 +81,21 @@ def test_routing_key_derivation() -> None:
     assert canonical_queue(APP_ID) == f"linx.telemetry.{APP_ID}.canonical"
 
 
+def test_canonical_exchange_is_namespaced_by_app() -> None:
+    assert canonical_exchange(APP_ID) == f"linx.telemetry.{APP_ID}.events"
+    assert canonical_queue(APP_ID) == f"linx.telemetry.{APP_ID}.canonical"
+    assert canonical_routing_key(APP_ID) == f"tenant.{APP_ID}.canonical"
+
+
+def test_canonical_exchange_rejects_blank_app_id() -> None:
+    with pytest.raises(ValueError):
+        canonical_exchange("   ")
+
+
 def test_topology_derivation() -> None:
     topology = canonical_topology(APP_ID)
 
-    assert topology.exchange == CANONICAL_EXCHANGE == "linx.events"
+    assert topology.exchange == f"linx.telemetry.{APP_ID}.events"
     assert topology.exchange_type == "topic"
     assert topology.durable is True
     assert topology.routing_key == f"tenant.{APP_ID}.canonical"
@@ -98,7 +111,7 @@ def test_publish_uses_canonical_exchange_and_key() -> None:
 
     assert len(fake.calls) == 1
     exchange, routing_key, payload, message_id = fake.calls[0]
-    assert exchange == "linx.events"
+    assert exchange == f"linx.telemetry.{APP_ID}.events"
     assert routing_key == f"tenant.{APP_ID}.canonical"
     assert message_id == str(event.event_id)
     assert payload["event"] == "uplink"
@@ -193,7 +206,7 @@ def test_pika_publisher_declares_canonical_topology() -> None:
 
     assert channel.exchanges == [
         {
-            "exchange": "linx.events",
+            "exchange": f"linx.telemetry.{APP_ID}.events",
             "exchange_type": "topic",
             "durable": True,
         }
@@ -204,7 +217,7 @@ def test_pika_publisher_declares_canonical_topology() -> None:
     assert channel.bindings == [
         {
             "queue": f"linx.telemetry.{APP_ID}.canonical",
-            "exchange": "linx.events",
+            "exchange": f"linx.telemetry.{APP_ID}.events",
             "routing_key": f"tenant.{APP_ID}.canonical",
         }
     ]
@@ -215,7 +228,7 @@ def test_declare_canonical_topology_derives_names() -> None:
 
     topology = declare_canonical_topology(channel, APP_ID)
 
-    assert topology.exchange == "linx.events"
+    assert topology.exchange == f"linx.telemetry.{APP_ID}.events"
     assert topology.queue == f"linx.telemetry.{APP_ID}.canonical"
     assert topology.binding_key == f"tenant.{APP_ID}.canonical"
     assert len(channel.exchanges) == 1

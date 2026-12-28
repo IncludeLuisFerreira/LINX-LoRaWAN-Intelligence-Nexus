@@ -169,7 +169,7 @@ publica `8000` no host e roteia `/api/v1/rules`, `/api/v1/device-profile`,
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
-| `POST` | `/api/v1/rules` | Persiste a regra no PostgreSQL global e replica ao tenant via gRPC `SyncRule`. |
+| `POST` | `/api/v1/rules` | Persiste a regra (exige `tenant:<id>:admin` no tenant da application) e replica ao tenant via gRPC `SyncRule`. |
 | `POST` | `/api/v1/tenant/` | Cria o tenant no ChirpStack e no banco (#334 Fase E). |
 | `GET`  | `/api/v1/tenant` | Lista os tenants visíveis ao principal. |
 | `GET`  | `/api/v1/tenant/{tenant_id}` | Busca um tenant (`404` se não existir). |
@@ -196,10 +196,14 @@ publica `8000` no host e roteia `/api/v1/rules`, `/api/v1/device-profile`,
 - JWT RS256 validado com `JWT_PUBLIC_KEY` (sem consultar tabelas de usuário).
 - Autorização por tenant via claims `tenant:<id>:read`/`tenant:<id>:admin`;
   `X-Service-Token` continua aceito para chamadas internas.
+- `POST /api/v1/rules` exige `tenant:<id>:admin` para o tenant da application;
+  `POST` não aceita `X-Service-Token`.
 - `tenant_id` é derivado da aplicação; se enviado, precisa coincidir.
 - Falha de `SyncRule` mantém a regra `pending`, grava erro/tentativa e o loop
   de retry reenvia com backoff; após `RULE_SYNC_MAX_ATTEMPTS`, marca `failed`.
-- O receptor `SyncRule` no tenant é a issue #98.
+- O `SyncRule`/`DeleteRule` gRPC usa Bearer derivado por aplicação
+  (`APP_SERVICE_TOKEN` = HMAC de `APP_SERVICE_TOKEN_PEPPER` + application_id);
+  sem `APP_SERVICE_TOKEN_PEPPER` o envio falha fechado.
 
 ### `control_api` — servidor gRPC (porta 50051 interna)
 
@@ -212,7 +216,7 @@ O gRPC roda no mesmo processo do `control_api` e implementa apenas
 | `ReportViolation` | Implementado | Persiste a violação como `Alert` (#93), deduplica por `violation_id` e notifica; exige `AGENT_REPORT_TOKEN` e mTLS em produção. |
 | `GetAppConfig`    | `UNIMPLEMENTED` | RPC aposentado; nenhum RPC devolve `db_password`. |
 | `IngestTelemetry` | `UNIMPLEMENTED` | A ingestão ocorre por REST (`/api/v1/ingest/...`). |
-| `SyncRule`        | `UNIMPLEMENTED` no servidor | `SyncRule` é emitido pelo **cliente** `RuleSyncClient` do `control_api` para o agente do tenant (destino `TENANT_AGENT_GRPC_TARGET` ou `ApplicationInstance.host:50053`). |
+| `SyncRule`        | `UNIMPLEMENTED` no servidor | `SyncRule` é emitido pelo **cliente** `RuleSyncClient` do `control_api` para o agente do tenant (destino `TENANT_AGENT_GRPC_TARGET` ou `ApplicationInstance.host:50053`), autenticado com `APP_SERVICE_TOKEN` derivado por aplicação. |
 
 > A porta `50051` é `expose` no Compose — nunca `ports`. O `control_api`
 > consulta o Postgres via `linx_shared`.
@@ -700,7 +704,7 @@ Resposta esperada (`200`):
 | `CHIRPSTACK_USE_TLS` | Exige TLS na conexão gRPC com o ChirpStack (falha em produção se `false`). | `true`             |
 | `CHIRPSTACK_CA_CERT` | CA usada para validar o certificado do ChirpStack.              | *(vazio)*                       |
 | `SERVICE_TOKEN`      | Token do plano de controle (REST interno do `identity_api`; mín. 32 chars). | *(obrigatório)*                 |
-| `APP_SERVICE_TOKEN_PEPPER` | Pepper HMAC que deriva o `APP_SERVICE_TOKEN` de cada aplicação (mín. 32 chars). Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`; o token derivado não abre o plano de controle. | *(obrigatório)* |
+| `APP_SERVICE_TOKEN_PEPPER` | Pepper HMAC que deriva o `APP_SERVICE_TOKEN` de cada aplicação (mín. 32 chars), usado no provisioner e no Bearer do `SyncRule`/`DeleteRule` gRPC. Distinto de `SERVICE_TOKEN`, `PROVISIONER_SERVICE_TOKEN` e `AGENT_REPORT_TOKEN`; o token derivado não abre o plano de controle. | *(obrigatório)* |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica a chamada gRPC ao `docker_provisioner` (mín. 32 chars). Nunca é injetado no container do tenant. | *(obrigatório)* |
 | `JWT_PRIVATE_KEY` | Chave privada RSA PEM (mín. 2048 bits) que assina access/refresh/ws JWT RS256. Obrigatória; o placeholder é rejeitado. Fica em `identity_api.env`, nunca no `.env` compartilhado. | *(obrigatório)* |
 | `APP_KEY_ENCRYPTION_KEY` | Chave mestra de 32 bytes (base64 ou 64 hex) para criptografar `devices.app_key` com AES-256-GCM. Obrigatória no `identity_api` (migration/backfill) e no `control_api` (create device); use o mesmo valor nos dois. Fica em `identity_api.env`/`control_api.env`/`linx-app-key-secret`, nunca no `.env` compartilhado. | *(obrigatório)* |

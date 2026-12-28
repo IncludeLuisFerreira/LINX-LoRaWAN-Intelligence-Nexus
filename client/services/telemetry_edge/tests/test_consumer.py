@@ -126,14 +126,14 @@ def test_binds_edge_queue_to_tenant_exchange():
 
     queue = telemetry_consumer.declare_topology(channel=object())
 
-    assert settings.edge_queue_name == "linx.telemetry.edge.app-1"
-    assert queue.name == "linx.telemetry.edge.app-1"
+    assert settings.edge_queue_name == "linx.telemetry.app-1.edge"
+    assert queue.name == "linx.telemetry.app-1.edge"
     assert queue.durable is True
     assert queue.auto_delete is False
     assert queue.declared is True
     assert [exchange.name for exchange in FakeExchange.instances] == [
         "linx.telemetry.app-1",
-        "linx.events",
+        "linx.telemetry.app-1.events",
     ]
     assert FakeExchange.instances[0].exchange_type == "topic"
     assert FakeExchange.instances[0].durable is True
@@ -141,7 +141,7 @@ def test_binds_edge_queue_to_tenant_exchange():
     assert FakeExchange.instances[1].durable is True
     assert queue.bindings == [
         ("linx.telemetry.app-1", "application.app-1.#"),
-        ("linx.events", "tenant.app-1.canonical"),
+        ("linx.telemetry.app-1.events", "tenant.app-1.canonical"),
     ]
 
 

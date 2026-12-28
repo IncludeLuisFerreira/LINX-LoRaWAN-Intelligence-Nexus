@@ -81,17 +81,6 @@ def test_startup_fails_when_equal_to_provisioner_token():
         )
 
 
-def test_startup_fails_when_equal_to_tenant_agent_token():
-    shared = "a" * 32
-    with pytest.raises(RuntimeError):
-        ensure_agent_report_token(
-            _settings(
-                agent_report_token=shared,
-                tenant_agent_service_token=shared,
-            )
-        )
-
-
 def test_startup_fails_when_equal_to_app_service_token_pepper():
     shared = "a" * 32
     with pytest.raises(RuntimeError):
@@ -120,7 +109,6 @@ def test_startup_accepts_valid_distinct_token():
             agent_report_token="a" * 32,
             service_token="b" * 32,
             provisioner_service_token="c" * 32,
-            tenant_agent_service_token="d" * 32,
             app_service_token_pepper="e" * 32,
         )
     )

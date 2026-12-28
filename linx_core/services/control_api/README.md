@@ -32,7 +32,7 @@ headless e um servidor gRPC para o Client Agent.
 
 | Método | Rota | Descrição |
 | :----: | ---- | --------- |
-| `POST` | `/api/v1/rules` | Persiste a regra e dispara `SyncRule` ao tenant (claim + retry). |
+| `POST` | `/api/v1/rules` | Persiste a regra (exige `tenant:<id>:admin` no tenant da application) e dispara `SyncRule` ao tenant (claim + retry). |
 
 ### Tenants e members
 
@@ -145,9 +145,14 @@ imediato. O destino é `TENANT_AGENT_GRPC_TARGET` ou, se vazio, o
 regras `pending` com backoff exponencial; após `RULE_SYNC_MAX_ATTEMPTS` a
 regra vira `failed` com `last_sync_error`.
 
-Se `TENANT_AGENT_SERVICE_TOKEN` estiver configurado, o cliente recusa enviar
-o token por canal inseguro, a menos que
-`TENANT_AGENT_GRPC_ALLOW_INSECURE=true`.
+O Bearer enviado é o `APP_SERVICE_TOKEN` derivado de
+`APP_SERVICE_TOKEN_PEPPER` + `application_id` de destino; sem o pepper o
+sync falha fechado. O receptor (`telemetry_consumer`) valida contra o seu
+próprio `APP_SERVICE_TOKEN`, então um token de outra aplicação é recusado.
+O cliente recusa enviar o token por canal inseguro, a menos que
+`TENANT_AGENT_GRPC_ALLOW_INSECURE=true`. A troca do token estático anterior
+por esse token por aplicação exige deploy coordenado de `control_api` e
+`telemetry_consumer`.
 
 ## Retry de downlinks
 
@@ -229,9 +234,10 @@ remover a linha do Postgres.
 | `JWT_PUBLIC_KEY` | PEM RSA pública que valida os access JWT do `identity_api`. |
 | `SERVICE_TOKEN` | Token interno aceito como `X-Service-Token`. |
 | `AGENT_REPORT_TOKEN` | Token do RPC `ReportViolation` (≥ 32 chars, distinto dos demais). |
+| `APP_SERVICE_TOKEN_PEPPER` | Pepper HMAC que deriva o Bearer por aplicação do `SyncRule`/`DeleteRule` gRPC. |
 | `GRPC_ENABLED`, `GRPC_HOST`, `GRPC_PORT` | Servidor gRPC. |
 | `GRPC_CA_CERT_PATH`, `GRPC_CERT_CHAIN_PATH`, `GRPC_PRIVATE_KEY_PATH` | mTLS (obrigatório em produção). |
-| `TENANT_AGENT_GRPC_TARGET`, `TENANT_AGENT_GRPC_PORT`, `TENANT_AGENT_GRPC_TIMEOUT_SECONDS`, `TENANT_AGENT_SERVICE_TOKEN`, `TENANT_AGENT_GRPC_ALLOW_INSECURE` | Emissão de `SyncRule`. |
+| `TENANT_AGENT_GRPC_TARGET`, `TENANT_AGENT_GRPC_PORT`, `TENANT_AGENT_GRPC_TIMEOUT_SECONDS`, `TENANT_AGENT_GRPC_ALLOW_INSECURE` | Emissão de `SyncRule`/`DeleteRule` com Bearer derivado de `APP_SERVICE_TOKEN_PEPPER`. |
 | `RULE_SYNC_WORKER_ENABLED`, `RULE_SYNC_*` | Retry de sincronização. |
 | `DOWNLINK_WORKER_ENABLED`, `DOWNLINK_WORKER_INTERVAL_SECONDS`, `DOWNLINK_MAX_ATTEMPTS`, `DOWNLINK_MAX_QUEUE_SIZE`, `DOWNLINK_BACKOFF_SECONDS`, `DOWNLINK_BACKOFF_MAX_SECONDS`, `DOWNLINK_CLAIM_TTL_SECONDS`, `DOWNLINK_RETENTION_SECONDS` | Fila e retry de downlinks. |
 | `CHIRPSTACK_HOST`, `CHIRPSTACK_API_TOKEN`, `CHIRPSTACK_USE_TLS`, `CHIRPSTACK_CA_CERT` | Integração ChirpStack. |

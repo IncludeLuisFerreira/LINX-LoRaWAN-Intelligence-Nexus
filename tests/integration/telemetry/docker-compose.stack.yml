@@ -36,7 +36,7 @@ services:
     restart: unless-stopped
     environment:
       - APP_ID=${APP_ID}
-      - RABBIT_URL=amqp://${RABBITMQ_ADMIN_USER}:${RABBITMQ_ADMIN_PASSWORD}@rabbitmq:5672/%2f
+      - RABBIT_URL=amqp://tenant.${APP_ID}:${RABBITMQ_TENANT_PASSWORD:?RABBITMQ_TENANT_PASSWORD must be set}@rabbitmq:5672/%2f
       - DB_HOST=timescaledb
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
@@ -100,7 +100,7 @@ services:
     restart: unless-stopped
     environment:
       - APP_ID=${APP_ID}
-      - RABBIT_URL=amqp://${RABBITMQ_ADMIN_USER}:${RABBITMQ_ADMIN_PASSWORD}@rabbitmq:5672/%2f
+      - RABBIT_URL=amqp://tenant.${APP_ID}:${RABBITMQ_TENANT_PASSWORD:?RABBITMQ_TENANT_PASSWORD must be set}@rabbitmq:5672/%2f
       - EXT_REDIS_URL=redis://redis:6379/0
       - DB_HOST=timescaledb
       - DB_USER=${DB_USER}

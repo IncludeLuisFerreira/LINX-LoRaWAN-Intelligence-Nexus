@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
+from linx_shared.core.rabbitmq import tenant_namespace_regex
 from pydantic import ValidationError
 
 from telemetry_edge.config import ConsumerSettings
@@ -33,12 +36,23 @@ def test_defaults_are_tenant_scoped():
     assert settings.db_user == "tenant"
     assert settings.db_name == "tenantdb"
     assert settings.stream_ticket_ttl_seconds == 60
-    assert settings.edge_queue_name == "linx.telemetry.edge.app-a"
+    assert settings.edge_queue_name == "linx.telemetry.app-a.edge"
     assert settings.rabbit_exchange == "linx.telemetry.app-a"
     assert settings.edge_binding_key == "application.app-a.#"
-    assert settings.canonical_exchange == "linx.events"
+    assert settings.canonical_exchange == "linx.telemetry.app-a.events"
     assert settings.canonical_binding_key == "tenant.app-a.canonical"
     assert settings.ext_redis_url == "redis://localhost:6379/0"
+
+
+def test_tenant_resources_match_tenant_namespace():
+    settings = ConsumerSettings(_env_file=None, app_id="app-a")
+    regex = tenant_namespace_regex(settings.app_id)
+    for name in (
+        settings.edge_queue_name,
+        settings.rabbit_exchange,
+        settings.canonical_exchange,
+    ):
+        assert re.match(regex, name), name
 
 
 def test_empty_app_id_fails():

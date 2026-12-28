@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from urllib.parse import quote_plus
 
+from linx_shared.messaging.events import canonical_exchange
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -126,7 +127,7 @@ class ConsumerSettings(BaseSettings):
 
     @property
     def edge_queue_name(self) -> str:
-        return f"linx.telemetry.edge.{self.app_id}"
+        return f"linx.telemetry.{self.app_id}.edge"
 
     @property
     def rabbit_exchange(self) -> str:
@@ -138,7 +139,7 @@ class ConsumerSettings(BaseSettings):
 
     @property
     def canonical_exchange(self) -> str:
-        return "linx.events"
+        return canonical_exchange(self.app_id)
 
     @property
     def canonical_binding_key(self) -> str:

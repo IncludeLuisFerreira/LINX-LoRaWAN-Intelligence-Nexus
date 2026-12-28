@@ -3,7 +3,7 @@
 O middleware publica cada envelope no exchange topic da aplicação
 (``linx.telemetry.{app_id}``) com routing key
 ``application.{app_id}.device.{dev_eui}.{event_type}``. Este módulo consome a
-fila dedicada do edge (``linx.telemetry.edge.{app_id}``), ligada apenas ao
+fila dedicada do edge (``linx.telemetry.{app_id}.edge``), ligada apenas ao
 exchange do próprio tenant com ``application.{app_id}.#``, e entrega
 ``(app_id, TelemetryItem)`` ao handler.
 
@@ -126,7 +126,7 @@ def decode_envelope(
 def _decode_canonical(
     routing_key: str, body: bytes | str | dict[str, Any]
 ) -> tuple[str, models.TelemetryItem]:
-    """Decodifica ``CanonicalUplinkEvent`` publicado em ``linx.events``.
+    """Decodifica ``CanonicalUplinkEvent`` na exchange canônica do tenant.
 
     Campos de proveniência (``payload_raw``, ``provider``,
     ``network_connection_id``) sobrescrevem ``decoded`` para nunca dependerem
@@ -216,7 +216,7 @@ def declare_topology(
     queue_name: str,
     exchange_name: str,
     binding_key: str,
-    canonical_exchange_name: str = "linx.events",
+    canonical_exchange_name: str,
     canonical_binding_key: str | None = None,
 ) -> Any:
     """Declara a fila durável do edge do tenant e os exchanges consumidos.
@@ -224,7 +224,8 @@ def declare_topology(
     A fila é durável e não auto-deletável: mensagens de telemetria não podem
     ser perdidas quando o consumidor reinicia. Ela recebe tanto o contrato
     legado (``application.{app_id}.#`` no exchange do tenant) quanto o
-    canônico (``tenant.{app_id}.canonical`` em ``linx.events``).
+    canônico (``tenant.{app_id}.canonical`` em
+    ``linx.telemetry.{app_id}.events``).
     """
     exchange = amqp.Exchange(
         channel,

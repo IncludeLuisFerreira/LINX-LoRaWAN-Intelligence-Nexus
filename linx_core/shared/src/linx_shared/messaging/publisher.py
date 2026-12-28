@@ -11,7 +11,7 @@ import json
 from collections.abc import Callable
 
 from linx_shared.messaging.events import (
-    CANONICAL_EXCHANGE,
+    canonical_exchange,
     canonical_routing_key,
 )
 from linx_shared.messaging.ports import Publisher
@@ -19,7 +19,7 @@ from linx_shared.schemas.canonical_event import CanonicalUplinkEvent
 
 
 class CanonicalEventPublisher:
-    """Publica ``CanonicalUplinkEvent`` em ``tenant.{app_id}.canonical``."""
+    """Publica ``CanonicalUplinkEvent`` na exchange canônica do tenant."""
 
     def __init__(
         self,
@@ -41,7 +41,7 @@ class CanonicalEventPublisher:
             self._topology_declarer(str(event.app_id))
         payload = json.loads(event.model_dump_json())
         self._publisher.publish(
-            CANONICAL_EXCHANGE,
+            canonical_exchange(str(event.app_id)),
             canonical_routing_key(str(event.app_id)),
             payload,
             message_id=str(event.event_id),
