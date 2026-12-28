@@ -13,6 +13,8 @@ from linx_shared.api_keys import KEY_PREFIX
 from linx_shared.models.api_request_log import ApiRequestLog
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
+from linx_shared.security.internal_signature import sign_internal_request
+from linx_shared.security.secrets import derive_app_service_token
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -69,6 +71,70 @@ def test_validate_valid_key(db_session, application, service):
         "scopes": ["devices:read"],
         "expires_at": None,
     }
+
+
+def test_validate_accepts_hmac_signature_without_static_edge_token(
+    db_session, application, service
+):
+    credential, full_key = _create_credential(db_session, service, application)
+    import json
+
+    body = json.dumps({"key": full_key}, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        **sign_internal_request(
+            settings.edge_service_token,
+            "POST",
+            VALIDATE_URL,
+            body,
+        ),
+    }
+
+    response = client.post(VALIDATE_URL, content=body, headers=headers)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["credential_id"] == str(credential.id)
+
+
+def test_validate_accepts_only_app_scoped_token_with_app_header(
+    db_session, application, service
+):
+    credential, full_key = _create_credential(db_session, service, application)
+    app_token = derive_app_service_token(
+        str(application.id), settings.app_service_token_pepper
+    )
+    ok = client.post(
+        VALIDATE_URL,
+        json={"key": full_key},
+        headers={
+            "X-Edge-Service-Token": app_token,
+            "X-Linx-App-Id": str(application.id),
+        },
+    )
+    other_token = derive_app_service_token(
+        str(uuid4()), settings.app_service_token_pepper
+    )
+    wrong_app = client.post(
+        VALIDATE_URL,
+        json={"key": full_key},
+        headers={
+            "X-Edge-Service-Token": other_token,
+            "X-Linx-App-Id": str(application.id),
+        },
+    )
+    global_with_app = client.post(
+        VALIDATE_URL,
+        json={"key": full_key},
+        headers={
+            **EDGE_HEADERS,
+            "X-Linx-App-Id": str(application.id),
+        },
+    )
+
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["credential_id"] == str(credential.id)
+    assert wrong_app.status_code == 401
+    assert global_with_app.status_code == 401
 
 
 def test_validate_invalid_401(db_session, application, service):

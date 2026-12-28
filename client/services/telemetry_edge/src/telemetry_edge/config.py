@@ -78,7 +78,7 @@ class ConsumerSettings(BaseSettings):
     store_schema: str = "public"
     store_min_size: int = 1
     store_max_size: int = 10
-    edge_service_token: str = Field(default="", repr=False)
+    app_service_token: str = Field(default="", repr=False)
     control_api_url: str = "http://control_api:8000"
     # Sync da credencial de leitura do endpoint externo (política do cache).
     telemetry_credential_ttl_seconds: float = 30.0

@@ -23,6 +23,12 @@ from typing import Any, Protocol
 
 import httpx
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
+from linx_shared.security.egress import (
+    OutboundURLError,
+    validate_outbound_url,
+)
+
+from telemetry_edge.egress import safe_async_client
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +144,7 @@ class WebhookDeliveryService:
         now_factory=utcnow,
     ) -> None:
         self._repository = repository
-        self._client = httpx.AsyncClient(
+        self._client = safe_async_client(
             transport=transport,
             timeout=timeout,
         )
@@ -226,30 +232,42 @@ class WebhookDeliveryService:
         status_code: int | None = None
         error: str | None = None
         try:
-            response = await self._client.post(
-                endpoint.url,
-                content=body,
-                headers=headers,
-            )
-            status_code = response.status_code
-            if 200 <= status_code < 300:
-                record.status = "success"
-                record.attempts += 1
-                record.last_status_code = status_code
-                record.last_error = None
-                record.next_attempt_at = None
-                record.completed_at = reference
-                return await self._repository.save(record)
-            error = f"HTTP {status_code}"
-        except Exception as exc:  # noqa: BLE001
-            error = f"{exc.__class__.__name__}: {exc}"
+            validate_outbound_url(endpoint.url)
+        except OutboundURLError as exc:
+            error = f"blocked destination: {exc}"
             logger.warning(
-                "falha de rede ao entregar webhook webhook_id=%s "
+                "webhook bloqueado por política de egresso webhook_id=%s "
                 "event_id=%s erro=%s",
                 endpoint.id,
                 event_id,
                 error,
             )
+        else:
+            try:
+                response = await self._client.post(
+                    endpoint.url,
+                    content=body,
+                    headers=headers,
+                )
+                status_code = response.status_code
+                if 200 <= status_code < 300:
+                    record.status = "success"
+                    record.attempts += 1
+                    record.last_status_code = status_code
+                    record.last_error = None
+                    record.next_attempt_at = None
+                    record.completed_at = reference
+                    return await self._repository.save(record)
+                error = f"HTTP {status_code}"
+            except Exception as exc:  # noqa: BLE001
+                error = f"{exc.__class__.__name__}: {exc}"
+                logger.warning(
+                    "falha de rede ao entregar webhook webhook_id=%s "
+                    "event_id=%s erro=%s",
+                    endpoint.id,
+                    event_id,
+                    error,
+                )
 
         record.attempts += 1
         record.last_status_code = status_code

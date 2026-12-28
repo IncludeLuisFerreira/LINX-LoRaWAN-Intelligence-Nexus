@@ -20,10 +20,10 @@ from telemetry_edge.auth import require_stream_access, verify_stream_ticket
 from telemetry_edge.config import settings
 from telemetry_edge.main import create_app
 from telemetry_edge.models import TelemetryItem
+from tests.tokens import token_for
 
 APP_A = "app-a"
 APP_B = "app-b"
-EDGE_TOKEN = "test-edge-token"
 TICKET_SECRET = "test-stream-ticket-secret"
 
 
@@ -123,7 +123,7 @@ def app():
 
 def _edge_headers(app_id: str = APP_A) -> dict[str, str]:
     return {
-        "X-Edge-Service-Token": EDGE_TOKEN,
+        "X-Edge-Service-Token": token_for(app_id),
         "X-Linx-App-Id": app_id,
     }
 

@@ -9,6 +9,7 @@ headers completos — só método, path sem query, status, latência, IP e UA.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections import deque
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ from typing import Any
 
 import httpx
 from fastapi import Request
+from linx_shared.security.internal_signature import sign_internal_request
 
 from integration_edge.config import settings
 from integration_edge.proxy import client_ip as _client_ip
@@ -23,7 +25,6 @@ from integration_edge.proxy import client_ip as _client_ip
 logger = logging.getLogger(__name__)
 
 REQUEST_LOGS_PATH = "/internal/v1/api-request-logs"
-EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
 MAX_USER_AGENT_LENGTH = 512
 
 
@@ -105,13 +106,23 @@ class AuditQueue:
 
             client = get_http_client()
         url = f"{settings.control_api_url.rstrip('/')}{REQUEST_LOGS_PATH}"
+        body = json.dumps(batch, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
+        headers = {
+            "Content-Type": "application/json",
+            **sign_internal_request(
+                settings.edge_service_token,
+                "POST",
+                REQUEST_LOGS_PATH,
+                body,
+            ),
+        }
         try:
             response = await client.post(
                 url,
-                json=batch,
-                headers={
-                    EDGE_SERVICE_TOKEN_HEADER: settings.edge_service_token
-                },
+                content=body,
+                headers=headers,
                 timeout=settings.upstream_timeout_seconds,
             )
         except httpx.HTTPError as exc:

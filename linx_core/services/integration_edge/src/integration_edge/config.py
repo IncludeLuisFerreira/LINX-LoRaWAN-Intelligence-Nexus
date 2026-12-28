@@ -30,6 +30,7 @@ class Settings(SharedSettings):
     # (/internal/v1/applications/{app_id}/telemetry-edge-url).
     telemetry_edge_url_fallback: str = ""
     edge_service_token: str = Field(default="", repr=False)
+    app_service_token_pepper: str = Field(default="", repr=False)
     ext_redis_url: str = "redis://redis:6379/2"
     ext_cache_ttl_seconds: int = 30
     ext_api_rate_limit_default: str = "60/minute"

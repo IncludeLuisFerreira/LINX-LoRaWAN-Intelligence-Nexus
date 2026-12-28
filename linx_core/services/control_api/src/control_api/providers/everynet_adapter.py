@@ -17,6 +17,7 @@ from control_api.providers.base import (
     ProviderValidationError,
     connection_config,
 )
+from control_api.providers.egress import safe_client
 
 DEFAULT_TIMEOUT_SECONDS = 10.0
 
@@ -45,7 +46,7 @@ class EverynetAdapter(NetworkProviderAdapter):
             return self._client.request(
                 method, url, headers=headers, json=json
             )
-        with httpx2.Client(timeout=self._timeout) as client:
+        with safe_client(timeout=self._timeout) as client:
             return client.request(method, url, headers=headers, json=json)
 
     @staticmethod
@@ -84,7 +85,7 @@ class EverynetAdapter(NetworkProviderAdapter):
             raise ProviderValidationError(
                 f"Everynet request failed: {type(exc).__name__}"
             ) from exc
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             raise ProviderValidationError(
                 "Everynet validation failed with status "
                 f"{response.status_code}"
@@ -166,7 +167,7 @@ class EverynetAdapter(NetworkProviderAdapter):
                 message=type(exc).__name__,
                 original_error=exc,
             ) from exc
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             if response.status_code >= 500 or response.status_code in {
                 408,
                 429,

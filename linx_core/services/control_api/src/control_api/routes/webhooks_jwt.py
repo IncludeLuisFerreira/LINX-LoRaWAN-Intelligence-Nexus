@@ -21,6 +21,7 @@ from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
+from linx_shared.security.secrets import derive_app_service_token
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
@@ -67,8 +68,11 @@ def _require_application(
 
 
 def _edge_headers(app_id: uuid.UUID) -> dict[str, str]:
+    token = derive_app_service_token(
+        str(app_id), (settings.app_service_token_pepper or "").strip()
+    )
     return {
-        EDGE_SERVICE_TOKEN_HEADER: settings.edge_service_token,
+        EDGE_SERVICE_TOKEN_HEADER: token,
         APP_ID_HEADER: str(app_id),
     }
 

@@ -76,11 +76,11 @@ def test_repr_redacts_secrets():
         _env_file=None,
         app_id="app-a",
         db_password="super-secret-db-pass",
-        edge_service_token="super-secret-edge-token",
+        app_service_token="super-secret-app-token",
         stream_ticket_secret="super-secret-ticket-key",
     )
 
     rendered = f"{settings!r}\n{settings}"
     assert "super-secret-db-pass" not in rendered
-    assert "super-secret-edge-token" not in rendered
+    assert "super-secret-app-token" not in rendered
     assert "super-secret-ticket-key" not in rendered

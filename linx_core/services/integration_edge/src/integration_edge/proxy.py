@@ -15,6 +15,7 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException, Request, status
+from linx_shared.security.secrets import derive_app_service_token
 from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 
@@ -70,6 +71,12 @@ _DROP_RESPONSE_HEADERS = frozenset(
 )
 
 
+def _app_service_token(app_id: Any) -> str:
+    return derive_app_service_token(
+        str(app_id), (settings.app_service_token_pepper or "").strip()
+    )
+
+
 def backend_base_url(backend: str, *, telemetry_edge_url: str = "") -> str:
     if backend == BACKEND_CONTROL:
         return settings.control_api_url.rstrip("/")
@@ -115,7 +122,7 @@ async def resolve_telemetry_edge_url(
         response = await client.get(
             url,
             headers={
-                EDGE_SERVICE_TOKEN_HEADER: settings.edge_service_token,
+                EDGE_SERVICE_TOKEN_HEADER: _app_service_token(app_id),
                 APP_ID_HEADER: str(app_id),
             },
             timeout=settings.upstream_timeout_seconds,
@@ -210,9 +217,10 @@ def build_request_headers(
         headers[CLIENT_IP_HEADER] = ip
     if credential is None:
         return headers
-    headers[EDGE_SERVICE_TOKEN_HEADER] = settings.edge_service_token
+    app_id = str(credential["application_id"])
+    headers[EDGE_SERVICE_TOKEN_HEADER] = _app_service_token(app_id)
     headers[CREDENTIAL_ID_HEADER] = str(credential["credential_id"])
-    headers[APP_ID_HEADER] = str(credential["application_id"])
+    headers[APP_ID_HEADER] = app_id
     return headers
 
 

@@ -10,6 +10,7 @@ entrada de cache e a chave é enviada ao ``control_api`` apenas para o HMAC.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from typing import Any
 import httpx
 from fastapi import HTTPException, status
 from linx_shared.api_keys import KEY_PREFIX, key_prefix_from_key
+from linx_shared.security.internal_signature import sign_internal_request
 
 from integration_edge.cache import CredentialCache
 from integration_edge.config import settings
@@ -25,7 +27,6 @@ from integration_edge.config import settings
 logger = logging.getLogger(__name__)
 
 VALIDATE_PATH = "/internal/v1/api-credentials/validate"
-EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
 INVALID_KEY_DETAIL = "Invalid API key"
 UNAVAILABLE_DETAIL = "Credential validation unavailable"
 
@@ -77,11 +78,18 @@ async def _validate_with_control_api(
     key: str, client: httpx.AsyncClient
 ) -> dict[str, Any]:
     url = f"{settings.control_api_url.rstrip('/')}{VALIDATE_PATH}"
+    body = json.dumps({"key": key}, separators=(",", ":")).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        **sign_internal_request(
+            settings.edge_service_token, "POST", VALIDATE_PATH, body
+        ),
+    }
     try:
         response = await client.post(
             url,
-            json={"key": key},
-            headers={EDGE_SERVICE_TOKEN_HEADER: settings.edge_service_token},
+            content=body,
+            headers=headers,
             timeout=settings.upstream_timeout_seconds,
         )
     except httpx.HTTPError as exc:

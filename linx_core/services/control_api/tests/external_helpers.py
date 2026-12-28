@@ -13,6 +13,7 @@ from datetime import datetime
 from fastapi.testclient import TestClient
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
+from linx_shared.security.secrets import derive_app_service_token
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
@@ -21,7 +22,13 @@ from control_api.services.api_credential_service import ApiCredentialService
 from tests.fakes import FakeChirpStackClient
 
 PROFILE_ID = "11111111-1111-4111-8111-111111111111"
-EDGE_TOKEN = settings.edge_service_token
+
+
+def edge_token_for(app_id: uuid.UUID | str) -> str:
+    return derive_app_service_token(
+        str(app_id), settings.app_service_token_pepper
+    )
+
 
 client = TestClient(app)
 
@@ -65,10 +72,11 @@ class ExternalContext:
         app_id: uuid.UUID | None = None,
         **overrides: str,
     ) -> dict[str, str]:
+        resolved_app_id = app_id or credential.application_id
         headers = {
-            "X-Edge-Service-Token": EDGE_TOKEN,
+            "X-Edge-Service-Token": edge_token_for(resolved_app_id),
             "X-Linx-Credential-Id": str(credential.id),
-            "X-Linx-App-Id": str(app_id or credential.application_id),
+            "X-Linx-App-Id": str(resolved_app_id),
             "X-Linx-Request-Id": str(uuid.uuid4()),
             "X-Linx-Client-IP": "203.0.113.10",
         }

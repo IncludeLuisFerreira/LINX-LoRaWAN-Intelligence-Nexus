@@ -7,6 +7,7 @@ from helpers import (
     TenantRoutingClient,
     new_key_and_credential,
 )
+from linx_shared.security.secrets import derive_app_service_token
 
 from integration_edge.config import settings
 from integration_edge.main import app
@@ -49,7 +50,7 @@ def test_telemetry_proxy_uses_tenant_url_per_app(redis_client, monkeypatch):
         f"{APP_A}/telemetry-edge-url"
     )
     assert first_lookup.headers["X-Edge-Service-Token"] == (
-        settings.edge_service_token
+        derive_app_service_token(APP_A, settings.app_service_token_pepper)
     )
     assert first_lookup.headers["X-Linx-App-Id"] == APP_A
     assert str(second_lookup.url) == (
@@ -57,6 +58,13 @@ def test_telemetry_proxy_uses_tenant_url_per_app(redis_client, monkeypatch):
         f"{APP_B}/telemetry-edge-url"
     )
     assert second_lookup.headers["X-Linx-App-Id"] == APP_B
+    assert second_lookup.headers["X-Edge-Service-Token"] == (
+        derive_app_service_token(APP_B, settings.app_service_token_pepper)
+    )
+    assert (
+        second_lookup.headers["X-Edge-Service-Token"]
+        != first_lookup.headers["X-Edge-Service-Token"]
+    )
 
     assert str(fake.requests[0].url) == (
         "http://edge-a.tenant.internal:8080"

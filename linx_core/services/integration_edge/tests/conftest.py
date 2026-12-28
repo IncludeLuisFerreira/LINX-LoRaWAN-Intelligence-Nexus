@@ -9,6 +9,9 @@ os.environ.setdefault(
 os.environ.setdefault(
     "EDGE_SERVICE_TOKEN", "test-edge-service-token-0123456789abcdef"
 )
+os.environ.setdefault(
+    "APP_SERVICE_TOKEN_PEPPER", "test-app-token-pepper-0123456789abcdef"
+)
 os.environ.setdefault("AUDIT_WORKER_ENABLED", "false")
 
 import pytest  # noqa: E402

@@ -12,9 +12,15 @@ import secrets
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
+from linx_shared.security.internal_signature import (
+    EDGE_SIGNATURE_HEADER,
+    EDGE_TIMESTAMP_HEADER,
+    verify_internal_signature,
+)
+from linx_shared.security.secrets import app_service_token_matches
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
@@ -41,22 +47,58 @@ def _not_found() -> HTTPException:
     )
 
 
-def require_edge_token(
+async def require_edge_token(
+    request: Request,
     x_edge_service_token: str | None = Header(
         default=None, alias=EDGE_SERVICE_TOKEN_HEADER
     ),
+    x_linx_app_id: str | None = Header(default=None, alias=APP_ID_HEADER),
+    x_edge_timestamp: str | None = Header(
+        default=None, alias=EDGE_TIMESTAMP_HEADER
+    ),
+    x_edge_signature: str | None = Header(
+        default=None, alias=EDGE_SIGNATURE_HEADER
+    ),
 ) -> None:
-    """Aceita apenas o token interno do edge, nunca JWT ou token de serviço."""
-    expected = (settings.edge_service_token or "").strip()
+    """Aceita token por aplicação, assinatura HMAC ou token legado."""
+    if x_linx_app_id is not None:
+        if x_edge_service_token is None:
+            raise _unauthorized()
+        provided = x_edge_service_token.strip()
+        app_id = x_linx_app_id.strip()
+        pepper = (settings.app_service_token_pepper or "").strip()
+        if (
+            not app_id
+            or not pepper
+            or not app_service_token_matches(provided, app_id, pepper)
+        ):
+            raise _unauthorized()
+        return
+
+    if x_edge_timestamp is not None or x_edge_signature is not None:
+        body = await request.body()
+        if verify_internal_signature(
+            settings.edge_service_token,
+            request.method,
+            request.url.path,
+            body,
+            timestamp=x_edge_timestamp,
+            signature=x_edge_signature,
+        ):
+            return
+        raise _unauthorized()
+
     if x_edge_service_token is None:
         raise _unauthorized()
+    expected = (settings.edge_service_token or "").strip()
     if not expected:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Edge service token is not configured",
         )
     if not secrets.compare_digest(
-        x_edge_service_token.encode("utf-8"), expected.encode("utf-8")
+        x_edge_service_token.strip().encode("utf-8"),
+        expected.encode("utf-8"),
     ):
         raise _unauthorized()
 

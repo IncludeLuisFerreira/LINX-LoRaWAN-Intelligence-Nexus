@@ -87,7 +87,7 @@ class CredentialCache:
 
     def _headers(self) -> dict[str, str]:
         return {
-            EDGE_SERVICE_TOKEN_HEADER: self._settings.edge_service_token,
+            EDGE_SERVICE_TOKEN_HEADER: self._settings.app_service_token,
             APP_ID_HEADER: self._settings.app_id,
         }
 

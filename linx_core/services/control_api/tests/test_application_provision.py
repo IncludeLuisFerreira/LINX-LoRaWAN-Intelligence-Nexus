@@ -7,6 +7,7 @@ from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.job import Job
 from linx_shared.models.job_outbox import JobOutbox
+from linx_shared.security.secrets import derive_app_service_token
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -109,11 +110,13 @@ def test_created_application_resolves_provisioned_edge_url(db_session):
     tenant_id = _create_tenant()
     app_id = _create_application(tenant_id)
 
+    from control_api.config import settings
+
     response = client.get(
         f"/internal/v1/applications/{app_id}/telemetry-edge-url",
         headers={
-            "X-Edge-Service-Token": (
-                "test-edge-service-token-0123456789abcdef"
+            "X-Edge-Service-Token": derive_app_service_token(
+                str(app_id), settings.app_service_token_pepper
             ),
             "X-Linx-App-Id": app_id,
         },

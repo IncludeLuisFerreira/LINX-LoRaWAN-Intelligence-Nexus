@@ -9,6 +9,7 @@ from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.models.application import Application
 from linx_shared.models.board_integration import BoardIntegration
 from linx_shared.models.tenant import Tenant
+from linx_shared.security.secrets import derive_app_service_token
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,6 +23,16 @@ from control_api.telemetry_read_credentials import (
 EDGE_HEADERS = {
     "X-Edge-Service-Token": settings.edge_service_token,
 }
+
+
+def _app_edge_headers(app_id) -> dict[str, str]:
+    return {
+        "X-Edge-Service-Token": derive_app_service_token(
+            str(app_id), settings.app_service_token_pepper
+        ),
+        "X-Linx-App-Id": str(app_id),
+    }
+
 
 client = TestClient(app)
 
@@ -241,11 +252,7 @@ def test_rotate_token_invalidates_previous_hash(db_session, jwt_private_key):
         "/telemetry-read-credential"
     )
     synced = client.get(
-        internal_url,
-        headers={
-            **EDGE_HEADERS,
-            "X-Linx-App-Id": str(application.id),
-        },
+        internal_url, headers=_app_edge_headers(application.id)
     )
     assert synced.status_code == 200, synced.text
     assert synced.json() == {
@@ -272,34 +279,22 @@ def test_internal_credential_route_scoped_to_header_app(
         f"/internal/v1/applications/{application.id}"
         "/telemetry-read-credential"
     )
-    own = client.get(
-        internal_url,
-        headers={
-            **EDGE_HEADERS,
-            "X-Linx-App-Id": str(application.id),
-        },
-    )
+    own = client.get(internal_url, headers=_app_edge_headers(application.id))
     assert own.status_code == 200, own.text
     assert own.json()["token_hash"] == hash_read_token(created["token"])
 
     other = client.get(
-        internal_url,
-        headers={
-            **EDGE_HEADERS,
-            "X-Linx-App-Id": str(other_application.id),
-        },
+        internal_url, headers=_app_edge_headers(other_application.id)
     )
     assert other.status_code == 404
 
     missing_header = client.get(internal_url, headers=EDGE_HEADERS)
     assert missing_header.status_code == 404
 
+    random_app_id = uuid4()
     missing_app = client.get(
-        f"/internal/v1/applications/{uuid4()}/telemetry-read-credential",
-        headers={
-            **EDGE_HEADERS,
-            "X-Linx-App-Id": str(uuid4()),
-        },
+        f"/internal/v1/applications/{random_app_id}/telemetry-read-credential",
+        headers=_app_edge_headers(random_app_id),
     )
     assert missing_app.status_code == 404
 
@@ -319,10 +314,7 @@ def test_internal_credential_route_disabled_and_missing_integration(
         f"/internal/v1/applications/{application.id}"
         "/telemetry-read-credential"
     )
-    edge_headers = {
-        **EDGE_HEADERS,
-        "X-Linx-App-Id": str(application.id),
-    }
+    edge_headers = _app_edge_headers(application.id)
 
     absent = client.get(internal_url, headers=edge_headers)
     assert absent.status_code == 200, absent.text

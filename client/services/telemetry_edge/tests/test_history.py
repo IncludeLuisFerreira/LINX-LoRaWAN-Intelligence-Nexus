@@ -8,10 +8,10 @@ import httpx
 import pytest
 
 from telemetry_edge.main import create_app
+from tests.tokens import token_for
 
 APP_A = "app-a"
 APP_B = "app-b"
-EDGE_TOKEN = "test-edge-token"
 
 
 def _row(app_id: str, dev_eui: str = "aabbcc", hour: int = 12) -> dict:
@@ -38,7 +38,7 @@ class FakeStore:
 
 def _headers(app_id: str = APP_A) -> dict[str, str]:
     return {
-        "X-Edge-Service-Token": EDGE_TOKEN,
+        "X-Edge-Service-Token": token_for(app_id),
         "X-Linx-App-Id": app_id,
     }
 

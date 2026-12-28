@@ -19,6 +19,7 @@ from linx_shared.auth import ACCESS_TOKEN_AUDIENCE, JWT_ISSUER
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.tenant import Tenant
+from linx_shared.security.secrets import derive_app_service_token
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
@@ -28,6 +29,17 @@ from control_api.routes import webhooks_jwt
 SERVICE_TOKEN = "test-service-token-0123456789abcdef"
 EDGE_URL = "http://tenant-edge:8000"
 EDGE_HEADERS = {"X-Edge-Service-Token": settings.edge_service_token}
+
+
+def _app_edge_headers(app_id) -> dict[str, str]:
+    return {
+        "X-Edge-Service-Token": derive_app_service_token(
+            str(app_id), settings.app_service_token_pepper
+        ),
+        "X-Linx-App-Id": str(app_id),
+    }
+
+
 client = TestClient(app)
 
 
@@ -508,7 +520,9 @@ def test_proxy_forwards_crud_and_deliveries_to_tenant_edge(
     for request in edge.requests:
         assert str(request.url).startswith(f"{EDGE_URL}/internal/v1/webhooks")
         assert request.headers["X-Edge-Service-Token"] == (
-            settings.edge_service_token
+            derive_app_service_token(
+                str(application.id), settings.app_service_token_pepper
+            )
         )
         assert request.headers["X-Linx-App-Id"] == str(application.id)
 
@@ -624,10 +638,7 @@ def test_internal_telemetry_edge_url_for_service(edge, db_session: Session):
 
     response = client.get(
         url,
-        headers={
-            **EDGE_HEADERS,
-            "X-Linx-App-Id": str(application.id),
-        },
+        headers=_app_edge_headers(application.id),
     )
 
     assert response.status_code == 200
@@ -645,10 +656,7 @@ def test_internal_telemetry_edge_url_rejects_other_app_header(
 
     mismatch = client.get(
         url,
-        headers={
-            **EDGE_HEADERS,
-            "X-Linx-App-Id": str(uuid4()),
-        },
+        headers=_app_edge_headers(uuid4()),
     )
 
     assert mismatch.status_code == 404

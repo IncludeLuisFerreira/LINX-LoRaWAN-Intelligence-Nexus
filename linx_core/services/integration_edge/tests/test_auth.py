@@ -70,7 +70,9 @@ def test_unknown_prefix_401(redis_client):
 
     assert exc.value.status_code == 401
     assert len(calls) == 1
-    assert calls[0].headers["X-Edge-Service-Token"]
+    assert "X-Edge-Service-Token" not in calls[0].headers
+    assert calls[0].headers["X-Linx-Edge-Signature"]
+    assert calls[0].headers["X-Linx-Edge-Timestamp"]
     assert key.encode() in calls[0].content
 
 

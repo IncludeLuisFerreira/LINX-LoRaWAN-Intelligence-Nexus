@@ -20,7 +20,8 @@ from typing import Any, NoReturn, Protocol
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
-from pydantic import BaseModel, ConfigDict, Field
+from linx_shared.security.egress import validate_outbound_url
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -59,6 +60,11 @@ class WebhookEndpointCreate(BaseModel):
     enabled: bool = True
     application_id: UUID4 | None = None
 
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str) -> str:
+        return validate_outbound_url(value)
+
 
 class WebhookEndpointUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -66,6 +72,11 @@ class WebhookEndpointUpdate(BaseModel):
     url: str | None = Field(default=None, min_length=1)
     events: list[str] | None = None
     enabled: bool | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return validate_outbound_url(value) if value is not None else None
 
 
 class WebhookEndpointResponse(BaseModel):
@@ -134,23 +145,22 @@ def _webhook_not_found() -> NoReturn:
 async def require_admin_app(request: Request) -> uuid.UUID:
     """Autentica serviço do edge e devolve o app do tenant isolado."""
     app_settings = _settings_for_request(request)
-    expected = (app_settings.edge_service_token or "").strip()
+    expected = (app_settings.app_service_token or "").strip()
     if not expected:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Edge service token is not configured",
+            detail="Application service token is not configured",
         )
-    token = request.headers.get(EDGE_SERVICE_TOKEN_HEADER)
-    if token is None or not secrets.compare_digest(
-        token.encode("utf-8"), expected.encode("utf-8")
-    ):
-        _unauthorized()
-
     header_app = request.headers.get(APP_ID_HEADER)
     if header_app is None:
         _unauthorized()
     if not same_app(header_app, app_settings.app_id):
         _not_found()
+    token = request.headers.get(EDGE_SERVICE_TOKEN_HEADER)
+    if token is None or not secrets.compare_digest(
+        token.encode("utf-8"), expected.encode("utf-8")
+    ):
+        _unauthorized()
     try:
         return uuid.UUID(str(header_app))
     except (TypeError, ValueError):

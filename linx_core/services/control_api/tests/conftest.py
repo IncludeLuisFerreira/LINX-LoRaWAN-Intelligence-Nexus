@@ -53,6 +53,9 @@ os.environ.setdefault(
 os.environ.setdefault(
     "EDGE_SERVICE_TOKEN", "test-edge-service-token-0123456789abcdef"
 )
+os.environ.setdefault(
+    "APP_SERVICE_TOKEN_PEPPER", "test-app-token-pepper-0123456789abcdef"
+)
 os.environ.setdefault("RABBITMQ_AMQP_URL", "amqp://linx:ci@localhost:5672/")
 # O servidor gRPC do processo é coberto pelos testes de integração que
 # sobem um servidor real em 127.0.0.1:0; o lifespan do app não sobe gRPC.

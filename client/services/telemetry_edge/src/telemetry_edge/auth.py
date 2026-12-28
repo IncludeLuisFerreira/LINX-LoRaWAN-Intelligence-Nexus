@@ -87,7 +87,7 @@ def ticket_secret(
     """Segredo HMAC do ticket; cai para o token do edge (segredo comum)."""
     settings = app_settings or config_module.settings
     secret = (
-        settings.stream_ticket_secret or settings.edge_service_token or ""
+        settings.stream_ticket_secret or settings.app_service_token or ""
     ).strip()
     if not secret:
         raise HTTPException(
@@ -143,11 +143,11 @@ def verify_stream_ticket(
 
 
 def _edge_token_configured(settings: ConsumerSettings) -> str:
-    expected = (settings.edge_service_token or "").strip()
+    expected = (settings.app_service_token or "").strip()
     if not expected:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Edge service token is not configured",
+            detail="Application service token is not configured",
         )
     return expected
 
@@ -160,18 +160,18 @@ def _from_edge_headers(
     token = request.headers.get(EDGE_SERVICE_TOKEN_HEADER)
     if token is None:
         return None
+    header_app = request.headers.get(APP_ID_HEADER)
+    if header_app is None:
+        _unauthorized()
+    if not same_app(header_app, app_id) or not same_app(
+        settings.app_id, app_id
+    ):
+        _not_found()
     expected = _edge_token_configured(settings)
     if not secrets.compare_digest(
         token.encode("utf-8"), expected.encode("utf-8")
     ):
         return None
-    header_app = request.headers.get(APP_ID_HEADER)
-    if header_app is None:
-        _unauthorized()
-    if not same_app(header_app, app_id):
-        _not_found()
-    if not same_app(settings.app_id, app_id):
-        _not_found()
     return Principal(
         app_id=str(app_id),
         credential_id=request.headers.get(CREDENTIAL_ID_HEADER),
@@ -185,7 +185,10 @@ async def _default_validator(
 ) -> dict[str, Any] | None:
     """Revalida a API key no control_api (mesmo caminho usado pelo edge)."""
     url = f"{settings.control_api_url.rstrip('/')}{VALIDATE_PATH}"
-    headers = {EDGE_SERVICE_TOKEN_HEADER: _edge_token_configured(settings)}
+    headers = {
+        EDGE_SERVICE_TOKEN_HEADER: _edge_token_configured(settings),
+        APP_ID_HEADER: settings.app_id,
+    }
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             response = await client.post(

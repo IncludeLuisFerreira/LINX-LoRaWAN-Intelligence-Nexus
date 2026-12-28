@@ -277,6 +277,66 @@ async def test_delivery_failure_does_not_break_others():
     assert succeeded is not None and succeeded.status == "success"
 
 
+async def test_redirect_response_is_not_followed():
+    endpoint = _endpoint()
+    event_id = uuid4()
+    repository = InMemoryDeliveryRepository()
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            302,
+            headers={"Location": "http://169.254.169.254/latest/meta-data"},
+            request=request,
+        )
+
+    service = WebhookDeliveryService(
+        repository, transport=httpx.MockTransport(handler)
+    )
+    try:
+        record = await service.deliver(
+            endpoint, event_id, "up", {"dev_eui": "aabbcc"}
+        )
+    finally:
+        await service.close()
+
+    assert record is not None
+    assert record.status == "failed"
+    assert record.last_status_code == 302
+    assert record.last_error == "HTTP 302"
+    assert len(seen) == 1
+
+
+async def test_blocked_endpoint_url_does_not_attempt_request():
+    endpoint = _endpoint()
+    endpoint.url = "http://169.254.169.254/latest/meta-data"
+    event_id = uuid4()
+    repository = InMemoryDeliveryRepository()
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, request=request)
+
+    service = WebhookDeliveryService(
+        repository, transport=httpx.MockTransport(handler)
+    )
+    try:
+        record = await service.deliver(
+            endpoint, event_id, "up", {"dev_eui": "aabbcc"}
+        )
+    finally:
+        await service.close()
+
+    assert record is not None
+    assert record.status == "failed"
+    assert record.last_error is not None
+    assert record.last_error.startswith("blocked destination:")
+    assert calls == 0
+
+
 def test_sign_payload_matches_stripe_style_hmac():
     secret = b"top-secret"
     body = b'{"dev_eui":"aabbcc"}'

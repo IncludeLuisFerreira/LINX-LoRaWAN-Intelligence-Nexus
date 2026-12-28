@@ -94,8 +94,13 @@ def test_create_returns_secret_once_and_proxies_without_central_row(
     request = edge.requests[0]
     assert request.method == "POST"
     assert request.url.path == "/internal/v1/webhooks"
+    from linx_shared.security.secrets import derive_app_service_token
+
     assert request.headers["X-Edge-Service-Token"] == (
-        settings.edge_service_token
+        derive_app_service_token(
+            str(edge_app.application.id),
+            settings.app_service_token_pepper,
+        )
     )
     assert request.headers["X-Linx-App-Id"] == str(edge_app.application.id)
 
@@ -109,6 +114,19 @@ def test_create_returns_secret_once_and_proxies_without_central_row(
     assert items[0]["id"] == created["id"]
     assert "secret" not in items[0]
     assert _central_webhook_count(edge_app) == 0
+
+
+def test_create_webhook_rejects_private_http_url(edge, edge_app):
+    credential = edge_app.credential(["webhooks:write"])
+
+    response = client.post(
+        _url(edge_app),
+        headers=edge_app.headers(credential),
+        json={"url": "http://169.254.169.254/latest/meta-data"},
+    )
+
+    assert response.status_code == 422
+    assert edge.requests == []
 
 
 def test_create_defaults_events_and_enabled(edge, edge_app):

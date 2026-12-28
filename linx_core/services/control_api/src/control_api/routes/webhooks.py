@@ -21,7 +21,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
-from pydantic import BaseModel, ConfigDict, Field
+from linx_shared.security.egress import validate_outbound_url
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from control_api.config import _tenant_edge_base_url, settings
@@ -50,6 +51,11 @@ class WebhookEndpointCreate(BaseModel):
     events: list[str] = Field(default_factory=lambda: list(DEFAULT_EVENTS))
     enabled: bool = True
 
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str) -> str:
+        return validate_outbound_url(value)
+
 
 class WebhookEndpointUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -57,6 +63,11 @@ class WebhookEndpointUpdate(BaseModel):
     url: str | None = Field(default=None, min_length=1)
     events: list[str] | None = None
     enabled: bool | None = None
+
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str | None) -> str | None:
+        return validate_outbound_url(value) if value is not None else None
 
 
 class WebhookEndpointResponse(BaseModel):
@@ -123,7 +134,7 @@ def _proxy(
         method,
         f"{base_url}{path}",
         app_id=app_id,
-        edge_service_token=settings.edge_service_token,
+        app_service_token_pepper=settings.app_service_token_pepper,
         client_factory=_get_edge_client,
         expected_status=expected_status,
         json=json,

@@ -9,6 +9,7 @@ import httpx
 
 from telemetry_edge.config import settings
 from telemetry_edge.credential_cache import CredentialCache
+from tests.tokens import token_for
 
 ACTIVE_TOKEN = "linx_brd_active_token"
 ROTATED_TOKEN = "linx_brd_rotated_token"
@@ -82,7 +83,7 @@ async def test_refresh_calls_control_api_contract_and_accepts_active_hash():
     assert request.url.path == (
         "/internal/v1/applications/app-a/telemetry-read-credential"
     )
-    assert request.headers["x-edge-service-token"] == "test-edge-token"
+    assert request.headers["x-edge-service-token"] == token_for("app-a")
     assert request.headers["x-linx-app-id"] == "app-a"
 
 

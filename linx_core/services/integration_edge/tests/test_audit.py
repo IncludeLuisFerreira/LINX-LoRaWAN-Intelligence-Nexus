@@ -1,3 +1,5 @@
+import json as json_module
+
 import httpx
 
 from integration_edge.audit import AuditQueue
@@ -9,12 +11,26 @@ class PostRecorder:
         self.exc = exc
         self.status_code = status_code
 
-    async def post(self, url, json=None, headers=None, timeout=None):
-        self.calls.append({"url": url, "json": json, "headers": headers})
+    async def post(
+        self, url, json=None, content=None, headers=None, timeout=None
+    ):
+        payload = (
+            json
+            if json is not None
+            else json_module.loads((content or b"[]").decode("utf-8"))
+        )
+        self.calls.append(
+            {
+                "url": url,
+                "json": payload,
+                "content": content,
+                "headers": headers,
+            }
+        )
         if self.exc is not None:
             raise self.exc
         return httpx.Response(
-            self.status_code, json={"ingested": len(json or [])}
+            self.status_code, json={"ingested": len(payload or [])}
         )
 
 
@@ -44,7 +60,9 @@ def test_batch_sent():
     assert len(client.calls) == 1
     call = client.calls[0]
     assert call["url"].endswith("/internal/v1/api-request-logs")
-    assert call["headers"]["X-Edge-Service-Token"]
+    assert "X-Edge-Service-Token" not in call["headers"]
+    assert call["headers"]["X-Linx-Edge-Signature"]
+    assert call["headers"]["X-Linx-Edge-Timestamp"]
     assert [item["status_code"] for item in call["json"]] == [200, 404]
     assert len(queue) == 0
 

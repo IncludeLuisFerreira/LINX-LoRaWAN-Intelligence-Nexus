@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException, status
+from linx_shared.security.secrets import derive_app_service_token
 from pydantic import ValidationError
 
 EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
@@ -15,9 +16,14 @@ APP_ID_HEADER = "X-Linx-App-Id"
 WEBHOOKS_PATH = "/internal/v1/webhooks"
 
 
-def edge_headers(app_id: uuid.UUID, edge_service_token: str) -> dict[str, str]:
+def edge_headers(
+    app_id: uuid.UUID, app_service_token_pepper: str
+) -> dict[str, str]:
+    token = derive_app_service_token(
+        str(app_id), (app_service_token_pepper or "").strip()
+    )
     return {
-        EDGE_SERVICE_TOKEN_HEADER: edge_service_token,
+        EDGE_SERVICE_TOKEN_HEADER: token,
         APP_ID_HEADER: str(app_id),
     }
 
@@ -37,7 +43,7 @@ def proxy_request(
     url: str,
     *,
     app_id: uuid.UUID,
-    edge_service_token: str,
+    app_service_token_pepper: str,
     client_factory: Callable[[], httpx.Client],
     expected_status: int,
     json: dict[str, Any] | None = None,
@@ -51,7 +57,7 @@ def proxy_request(
                 url,
                 json=json,
                 params=params,
-                headers=edge_headers(app_id, edge_service_token),
+                headers=edge_headers(app_id, app_service_token_pepper),
             )
     except httpx.HTTPError as exc:
         raise HTTPException(

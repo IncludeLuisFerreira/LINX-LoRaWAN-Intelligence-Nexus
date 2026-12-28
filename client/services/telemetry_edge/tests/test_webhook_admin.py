@@ -28,8 +28,8 @@ from telemetry_edge.webhook_dispatch import (
     WebhookEndpointModel,
     _async_database_url,
 )
+from tests.tokens import token_for
 
-EDGE_TOKEN = "test-edge-token"
 BASE_URL = "http://tenant-edge.test"
 
 
@@ -154,14 +154,14 @@ def _settings(app_id: UUID) -> ConsumerSettings:
         app_id=str(app_id),
         rabbit_url="amqp://tenant:secret@localhost:5672/%2f",
         db_password="tenant-db-pass",
-        edge_service_token=EDGE_TOKEN,
+        app_service_token=token_for(str(app_id)),
         control_api_url="http://control-api.test",
     )
 
 
 def _headers(app_id: UUID) -> dict[str, str]:
     return {
-        "X-Edge-Service-Token": EDGE_TOKEN,
+        "X-Edge-Service-Token": token_for(str(app_id)),
         "X-Linx-App-Id": str(app_id),
     }
 
@@ -313,12 +313,37 @@ async def test_header_app_mismatch_with_body_or_tenant_is_404(context):
         )
         missing_header = await client.get(
             "/internal/v1/webhooks",
-            headers={"X-Edge-Service-Token": EDGE_TOKEN},
+            headers={"X-Edge-Service-Token": token_for(str(app_id))},
         )
 
     assert body_mismatch.status_code == 404
     assert header_mismatch.status_code == 404
     assert missing_header.status_code == 401
+    assert repository.create_calls == []
+
+
+async def test_webhook_admin_rejects_private_http_url(context):
+    app_id, application, repository = context
+    async with await _client(application) as client:
+        created = await client.post(
+            "/internal/v1/webhooks",
+            headers=_headers(app_id),
+            json={"url": "http://169.254.169.254/latest/meta-data"},
+        )
+        created_private = await client.post(
+            "/internal/v1/webhooks",
+            headers=_headers(app_id),
+            json={"url": "https://10.0.0.1/hook"},
+        )
+        patched = await client.patch(
+            "/internal/v1/webhooks/00000000-0000-4000-8000-000000000001",
+            headers=_headers(app_id),
+            json={"url": "http://127.0.0.1/hook"},
+        )
+
+    assert created.status_code == 422
+    assert created_private.status_code == 422
+    assert patched.status_code == 422
     assert repository.create_calls == []
 
 
@@ -336,9 +361,17 @@ async def test_missing_or_invalid_service_token_is_401(context):
                 "X-Linx-App-Id": str(app_id),
             },
         )
+        other_app = await client.get(
+            "/internal/v1/webhooks",
+            headers={
+                "X-Edge-Service-Token": token_for(str(uuid4())),
+                "X-Linx-App-Id": str(app_id),
+            },
+        )
 
     assert missing.status_code == 401
     assert wrong.status_code == 401
+    assert other_app.status_code == 401
 
 
 async def test_deliveries_are_isolated_by_application(context):

@@ -20,6 +20,7 @@ from telemetry_edge import stream as stream_module
 from telemetry_edge.auth import require_stream_access
 from telemetry_edge.config import settings
 from telemetry_edge.main import create_app
+from tests.tokens import token_for
 
 APP_A = "app-a"
 APP_B = "app-b"
@@ -197,7 +198,7 @@ async def test_resume_by_last_event_id(app):
     request = _request(
         app,
         headers={
-            "X-Edge-Service-Token": "test-edge-token",
+            "X-Edge-Service-Token": token_for(APP_A),
             "X-Linx-App-Id": APP_A,
         },
     )
