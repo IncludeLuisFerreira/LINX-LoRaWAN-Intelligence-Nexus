@@ -57,7 +57,7 @@ flowchart TB
         EX["exchange topic&#10;linx.telemetry.{APP_ID}"]
         QAPP["fila linx.telemetry.&lt;APP_ID&gt;&#10;(binding application.&lt;APP_ID&gt;.#)"]
         QDLQ["fila linx.telemetry.&lt;APP_ID&gt;.dlq"]
-        QEDGE["fila linx.telemetry.edge.&lt;APP_ID&gt;&#10;(fan-out do tenant)"]
+        QEDGE["fila linx.telemetry.&lt;APP_ID&gt;.edge&#10;(fan-out do tenant)"]
         QAUD["fila linx.telemetry.audit&#10;(binding #, sem consumidor)"]
         QJOB["filas de jobs&#10;linx.jobs.provisioning&#10;events · status"]
     end

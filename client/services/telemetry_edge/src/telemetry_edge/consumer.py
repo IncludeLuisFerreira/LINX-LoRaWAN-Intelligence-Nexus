@@ -3,7 +3,7 @@
 O middleware publica cada envelope no exchange topic da aplicação
 (``linx.telemetry.{app_id}``) com routing key
 ``application.{app_id}.device.{dev_eui}.{event_type}``. Este módulo consome a
-fila dedicada do edge (``linx.telemetry.edge.{app_id}``), ligada apenas ao
+fila dedicada do edge (``linx.telemetry.{app_id}.edge``), ligada apenas ao
 exchange do próprio tenant com ``application.{app_id}.#``, e entrega
 ``(app_id, TelemetryItem)`` ao handler.
 

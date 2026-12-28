@@ -126,8 +126,8 @@ def test_binds_edge_queue_to_tenant_exchange():
 
     queue = telemetry_consumer.declare_topology(channel=object())
 
-    assert settings.edge_queue_name == "linx.telemetry.edge.app-1"
-    assert queue.name == "linx.telemetry.edge.app-1"
+    assert settings.edge_queue_name == "linx.telemetry.app-1.edge"
+    assert queue.name == "linx.telemetry.app-1.edge"
     assert queue.durable is True
     assert queue.auto_delete is False
     assert queue.declared is True

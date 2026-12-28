@@ -18,6 +18,7 @@ Vhost único (`/`). Todos os nomes derivam do `app_id` (UUID da aplicação):
 | Exchange canônica  | `linx.telemetry.{app_id}.events`  | Publicação do evento canônico (`topic`, durável). |
 | Fila               | `linx.telemetry.{app_id}`         | Consumo da telemetria do tenant.                  |
 | Fila canônica      | `linx.telemetry.{app_id}.canonical` | Consumo do evento canônico do tenant.           |
+| Fila do edge       | `linx.telemetry.{app_id}.edge`    | Fan-out ao vivo do edge (SSE/webhooks).           |
 | DLQ                | `linx.telemetry.{app_id}.dlq`     | Falha definitiva / payload inválido.              |
 | DLX                | `linx.telemetry.{app_id}.dlx`     | Exchange direta da DLQ; evita o default exchange. |
 | Fila de auditoria  | `linx.telemetry.audit`            | Binding `#` nos exchanges de tenant; admin-only.  |
@@ -34,10 +35,13 @@ routing (admin)
 telemetry_consumer (tenant.{app_id})
   → exchange linx.telemetry.{app_id}     (declare; configure do próprio namespace)
   → fila linx.telemetry.{app_id}         (consume)
-  → exchange canônica linx.telemetry.{app_id}.events (declare/consume)
+  → exchange canônica linx.telemetry.{app_id}.events (declare/publish)
   → fila canônica linx.telemetry.{app_id}.canonical  (consume; bind tenant.{app_id}.canonical)
   → exchange DLX linx.telemetry.{app_id}.dlx  (declare; publish da DLQ)
   → DLQ linx.telemetry.{app_id}.dlq      (bind à DLX; consume)
+
+telemetry_edge (tenant.{app_id})
+  → fila linx.telemetry.{app_id}.edge    (consume; bind tenant.{app_id}.canonical e application.{app_id}.#)
 ```
 
 ## Permissões
@@ -103,7 +107,9 @@ binding = `application.{app_id}.#`.
 
 A exchange global `linx.events` e seus bindings `tenant.*.canonical` são legado
 anterior ao isolamento por namespace; o código novo não os declara nem os usa.
-Bindings/exchange órfãos podem ser removidos operacionalmente após a migração.
+A fila antiga do edge `linx.telemetry.edge.{app_id}` também é legado fora do
+namespace. Bindings/exchange/filas órfãs podem ser removidos operacionalmente
+após a migração.
 
 ## Falha de credencial/permissão
 

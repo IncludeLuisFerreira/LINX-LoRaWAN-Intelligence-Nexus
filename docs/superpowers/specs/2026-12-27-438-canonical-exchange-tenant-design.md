@@ -44,8 +44,9 @@ namespace.
 
 - Mudar a receita de credenciais, a regex de permissão ou o provisionamento
   do RabbitMQ.
-- Migrar mensagens existentes, renomear filas ou alterar a routing key
-  canônica.
+- Migrar mensagens existentes, renomear a fila canônica ou alterar a routing
+  key canônica; a fila do edge precisa migrar para o namespace do tenant
+  (decisão abaixo).
 - Criar exchange global com autorização por routing key ou plugin de
   autorização customizado.
 - Alterar o exchange de telemetria bruta `linx.telemetry.{app_id}`, a fila de
@@ -101,6 +102,8 @@ namespace.
   `telemetry_edge` usam a credencial derivada do tenant.
 - A fila `linx.telemetry.{app_id}.canonical` não é renomeada, preservando
   mensagens já enfileiradas e o contrato de consumo.
+- A fila do edge passa de `linx.telemetry.edge.{app_id}` (fora do namespace)
+  para `linx.telemetry.{app_id}.edge`, coberta pela mesma regex de permissão.
 - Ambiente de integração `tests/integration/telemetry` passa a provisionar o
   usuário `tenant.{APP_ID}` via management API antes de subir
   `telemetry_consumer` e `telemetry_edge`, e injeta a URL AMQP derivada nos
@@ -110,7 +113,9 @@ namespace.
 
 ## Implantação
 
-- Não há migration de banco nem renomeação de fila.
+- Não há migration de banco; a fila canônica permanece, mas a fila do edge é
+  renomeada para `linx.telemetry.{app_id}.edge` e a antiga fica para limpeza
+  operacional.
 - No deploy, `telemetry_consumer`/`telemetry_edge` passam a declarar o novo
   exchange e binding no startup; a fila existente continua a mesma.
 - Bindings antigos em `linx.events` deixam de ser usados pelo código novo e
@@ -131,7 +136,8 @@ namespace.
   recursos canônicos do tenant B.
 - Integração ponta a ponta (`tests/integration/telemetry`): `telemetry_consumer`
   e `telemetry_edge` sobem com credencial derivada; evento canônico publicado
-  pelo publisher com a credencial do tenant chega ao store e ao endpoint do
+  pelo publisher com a credencial do tenant chega ao store, é declarado e
+  consumido pela fila do edge (consumers ≥ 1 e ack da fila) e ao endpoint do
   edge.
 - Verificação final: `black`/`isort`/`flake8`/`mypy` e `pytest` nos pacotes
   alterados, além da suíte de integração de telemetria.

@@ -127,7 +127,7 @@ class ConsumerSettings(BaseSettings):
 
     @property
     def edge_queue_name(self) -> str:
-        return f"linx.telemetry.edge.{self.app_id}"
+        return f"linx.telemetry.{self.app_id}.edge"
 
     @property
     def rabbit_exchange(self) -> str:

@@ -77,9 +77,11 @@ rabbitmqctl list_bindings | grep 'linx.telemetry.central' || true
 Confirme que ambos os comandos não retornam mais entradas. O tráfego ativo do
 tenant usa apenas `linx.telemetry.<app_id>`, `linx.telemetry.<app_id>.events`,
 `linx.telemetry.{app_id}.canonical` (ingestão canônica) e
-`linx.telemetry.edge.<app_id>`; não há mais consumidor central.
+`linx.telemetry.<app_id>.edge`; não há mais consumidor central.
 
 A exchange global `linx.events` e bindings `tenant.*.canonical` são legado
 anterior a #438: o código novo não os declara nem os consome. Bindings/exchange
 órfãos podem ser removidos pelo `rabbitmqctl`/API de gestão após conferir
-`rabbitmqctl list_bindings | grep 'linx.events'`.
+`rabbitmqctl list_bindings | grep 'linx.events'`. A fila antiga do edge
+`linx.telemetry.edge.<app_id>` também pode ser removida após a migração para
+`linx.telemetry.<app_id>.edge`.
