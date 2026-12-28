@@ -66,6 +66,10 @@ from control_api.routes.sensor_types import router as sensor_types_router
 from control_api.routes.tenant import router as tenant_router
 from control_api.routes.webhooks import router as webhooks_router
 from control_api.routes.webhooks_jwt import router as webhooks_jwt_router
+from control_api.services.quota import (
+    QuotaError,
+    quota_exception_handler,
+)
 
 logger = logging.getLogger(__name__)
 DOWNLINK_WORKER_SHUTDOWN_TIMEOUT_SECONDS = 15.0
@@ -257,6 +261,10 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if expose_docs else None,
     )
     install_request_id_middleware(application)
+    application.add_exception_handler(
+        QuotaError,
+        quota_exception_handler,  # type: ignore[arg-type]
+    )
 
     @application.get("/health")
     def health(response: Response, db: Session = Depends(get_db)) -> dict:

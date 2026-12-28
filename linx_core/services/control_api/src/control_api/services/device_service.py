@@ -12,6 +12,7 @@ from linx_shared.crypto import encrypt_app_key
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.telemetry_field import TelemetryField
+from linx_shared.models.tenant_quota import QUOTA_DEVICES
 from linx_shared.schemas.device import DeviceCreate
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -30,6 +31,7 @@ from control_api.services.network_connection_service import (
     resolve_default_connection,
     resolve_device_connection,
 )
+from control_api.services.quota import enforce_tenant_quota
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +111,10 @@ class DeviceService:
         # provedor: um sensor_type inválido falha rápido, sem efeito colateral
         # no ChirpStack nem linhas parciais (#409).
         fields = expand_telemetry_fields(payload.sensor_type)
+
+        # Cota na mesma transação que insere o Device, sob lock do tenant e
+        # antes de provisionar no provedor.
+        enforce_tenant_quota(db, application.tenant_id, QUOTA_DEVICES)
 
         try:
             adapter.provision_device(payload, payload.app_key, connection)

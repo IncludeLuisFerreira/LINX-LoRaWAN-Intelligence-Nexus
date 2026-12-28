@@ -1,6 +1,7 @@
-"""Rate limit por credencial no control_api (#375).
+"""Rate limits do control_api: credencial externa (#375) e tenant (#444).
 
-Janela deslizante atômica via Lua no Redis (chave ``ext:rl:{credential_id}``).
+Janela deslizante atômica via o mesmo Lua no Redis, com namespaces
+``ext:rl:{credential_id}`` e ``tenant:rl:{tenant_id}``.
 Redis indisponível é **fail-closed** por padrão (``503``) para nunca liberar
 tráfego sem limite; ``EXT_RATE_LIMIT_FAIL_OPEN=true`` permite operação
 degradada e é uma decisão operacional explícita.
@@ -22,7 +23,8 @@ from control_api.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
-RATE_LIMIT_KEY = "ext:rl:{credential_id}"
+RATE_LIMIT_KEY = "ext:rl:{identifier}"
+TENANT_RATE_LIMIT_KEY = "tenant:rl:{identifier}"
 
 # Janela deslizante: remove entradas antigas, conta e só registra se couber.
 # Retorna {allowed, count, limit, reset_seconds}.
@@ -93,6 +95,7 @@ class RateLimiter:
         limit: int | None = None,
         window_seconds: int | None = None,
         fail_open: bool | None = None,
+        key_template: str = RATE_LIMIT_KEY,
     ) -> None:
         if limit is None or window_seconds is None:
             parsed_limit, parsed_window = parse_quota(
@@ -105,6 +108,7 @@ class RateLimiter:
         self._limit = limit
         self._window = window_seconds
         self._client = client
+        self._key_template = key_template
         self._fail_open = (
             settings.ext_rate_limit_fail_open
             if fail_open is None
@@ -117,8 +121,8 @@ class RateLimiter:
             self._client = get_redis()
         return self._client
 
-    def check(self, credential_id: str) -> RateLimitResult:
-        key = RATE_LIMIT_KEY.format(credential_id=credential_id)
+    def check(self, identifier: str) -> RateLimitResult:
+        key = self._key_template.format(identifier=identifier)
         now_ms = int(time.time() * 1000)
         member = f"{now_ms}-{uuid.uuid4()}"
         try:
@@ -160,6 +164,26 @@ def rate_limit(
 ) -> RateLimitResult:
     """Aplica o limite; ``429`` quando excedido, ``503`` se fail-closed."""
     result = (limiter or RateLimiter()).check(credential_id)
+    if not result.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded",
+            headers=result.headers(),
+        )
+    return result
+
+
+def tenant_rate_limit(
+    tenant_id: str, *, limiter: RateLimiter | None = None
+) -> RateLimitResult:
+    """Rate limit por tenant no namespace ``tenant:rl:{tenant_id}``.
+
+    Reutiliza janela/headers/fail-closed de ``rate_limit``; a decisão de
+    fail-open continua sendo ``EXT_RATE_LIMIT_FAIL_OPEN``.
+    """
+    result = (
+        limiter or RateLimiter(key_template=TENANT_RATE_LIMIT_KEY)
+    ).check(str(tenant_id))
     if not result.allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

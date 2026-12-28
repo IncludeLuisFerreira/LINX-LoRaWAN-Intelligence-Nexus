@@ -19,6 +19,10 @@ from linx_shared.jobs.constants import JobStatus
 from linx_shared.models.application import Application
 from linx_shared.models.application_instance import ApplicationInstance
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_quota import (
+    QUOTA_APPLICATIONS,
+    QUOTA_CONTAINERS,
+)
 from linx_shared.schemas.application import (
     ApplicationCreate,
     ApplicationResponse,
@@ -44,7 +48,12 @@ from control_api.jobs import (
 )
 from control_api.mqtt_admin import MqttAdminClient
 from control_api.rabbitmq_client import RabbitMQClient
+from control_api.rate_limit import tenant_rate_limit
 from control_api.schemas import JobAcceptedResponse
+from control_api.services.quota import (
+    TENANT_QUOTA_RESPONSES,
+    enforce_tenant_quotas,
+)
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Application"])
 
@@ -114,6 +123,7 @@ def _delete_tenant_user_best_effort(
     "/{tenant_id}/applications",
     status_code=status.HTTP_201_CREATED,
     response_model=ApplicationResponse,
+    responses=TENANT_QUOTA_RESPONSES,
 )
 def create_application(
     tenant_id: UUID4,
@@ -132,6 +142,12 @@ def create_application(
             detail="Tenant not found!",
         )
     ensure_tenant_access(principal, tenant_id, write=True)
+    tenant_rate_limit(str(tenant_id))
+    enforce_tenant_quotas(
+        db,
+        tenant_id,
+        (QUOTA_APPLICATIONS, QUOTA_CONTAINERS),
+    )
 
     try:
         chirpstack_application_id = chirpstack.create_application(
@@ -286,7 +302,8 @@ def get_application(
     responses={
         status.HTTP_404_NOT_FOUND: {
             "description": "Tenant or application not found."
-        }
+        },
+        **TENANT_QUOTA_RESPONSES,
     },
 )
 def provision_application(

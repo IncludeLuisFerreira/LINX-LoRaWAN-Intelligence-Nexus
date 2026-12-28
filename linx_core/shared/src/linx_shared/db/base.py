@@ -16,6 +16,7 @@ from linx_shared.models.network_connection import (  # noqa: F401
     NetworkConnection,
 )
 from linx_shared.models.tenant import Tenant  # noqa: F401
+from linx_shared.models.tenant_quota import TenantQuota  # noqa: F401
 from linx_shared.models.tenant_user import TenantUser  # noqa: F401
 from linx_shared.models.user import User  # noqa: F401
 from linx_shared.models.webhook_delivery import WebhookDelivery  # noqa: F401

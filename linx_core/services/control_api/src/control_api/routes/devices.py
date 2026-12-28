@@ -17,7 +17,9 @@ from control_api.authorization import ensure_tenant_access
 from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
 from control_api.dependencies import get_chirpstack_client
+from control_api.rate_limit import tenant_rate_limit
 from control_api.services.device_service import DeviceService
+from control_api.services.quota import TENANT_QUOTA_RESPONSES
 
 router = APIRouter(prefix="/api/v1", tags=["Device"])
 
@@ -56,6 +58,7 @@ def list_devices(
     "/devices",
     status_code=status.HTTP_201_CREATED,
     response_model=DeviceResponse,
+    responses=TENANT_QUOTA_RESPONSES,
 )
 def create_device(
     payload: DeviceCreate,
@@ -75,6 +78,7 @@ def create_device(
         write=True,
         device_write=True,
     )
+    tenant_rate_limit(str(application.tenant_id))
 
     return DeviceService().provision(db, chirpstack, payload)
 

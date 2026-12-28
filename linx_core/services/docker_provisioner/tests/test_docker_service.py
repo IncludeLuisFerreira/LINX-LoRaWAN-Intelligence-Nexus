@@ -10,6 +10,7 @@ import pytest
 from linx_shared.app_service_token import derive_app_service_token
 
 from docker_provisioner.docker_service import (
+    PortPoolExhausted,
     ProvisioningError,
     allocate_port,
     deprovision_application,
@@ -112,6 +113,7 @@ def test_allocate_port_raises_resource_exhausted():
         with pytest.raises(ProvisioningError) as exc_info:
             allocate_port(client, 8100, 8101, "0.0.0.0", rng=random.Random(1))
 
+    assert isinstance(exc_info.value, PortPoolExhausted)
     assert exc_info.value.status == grpc.StatusCode.RESOURCE_EXHAUSTED
 
 

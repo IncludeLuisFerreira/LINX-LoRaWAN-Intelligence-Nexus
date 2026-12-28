@@ -10,6 +10,7 @@ from linx_shared.models.job_outbox import JobOutbox
 from linx_shared.models.network_connection import NetworkConnection
 from linx_shared.models.telemetry_field import TelemetryField
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_quota import TenantQuota
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 from linx_shared.models.webhook_delivery import WebhookDelivery
@@ -18,6 +19,7 @@ from linx_shared.models.webhook_endpoint import WebhookEndpoint
 __all__ = [
     "Base",
     "Tenant",
+    "TenantQuota",
     "Application",
     "ApplicationInstance",
     "User",

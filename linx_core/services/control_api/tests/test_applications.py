@@ -494,11 +494,29 @@ def test_create_application_persist_failure_compensates_in_chirpstack(
             return SimpleNamespace(id=pk)
 
         def scalars(self, statement):
-            return SimpleNamespace(first=lambda: None)
+            text = str(statement)
+
+            def one_or_none():
+                if "tenant_quota" in text:
+                    return None
+                return SimpleNamespace(
+                    id=tenant_id,
+                    max_device_count=0,
+                    max_gateway_count=0,
+                    can_have_gateways=False,
+                )
+
+            return SimpleNamespace(
+                first=lambda: None,
+                one_or_none=one_or_none,
+            )
 
         def add(self, obj) -> None:
             if hasattr(obj, "id") and obj.id is None:
                 obj.id = uuid4()
+
+        def scalar(self, *args, **kwargs):
+            return None
 
         def flush(self) -> None:
             return None

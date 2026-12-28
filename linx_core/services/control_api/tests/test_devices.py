@@ -415,6 +415,22 @@ def test_create_device_commit_integrity_error_returns_409_without_delete():
         def scalar(self, *args, **kwargs):
             return None
 
+        def scalars(self, statement):
+            if "tenant_quota" in str(statement):
+                return SimpleNamespace(
+                    one_or_none=lambda: None,
+                    first=lambda: None,
+                )
+            return SimpleNamespace(
+                one_or_none=lambda: SimpleNamespace(
+                    id=application.tenant_id,
+                    max_device_count=0,
+                    max_gateway_count=0,
+                    can_have_gateways=False,
+                ),
+                first=lambda: None,
+            )
+
         def query(self, model):
             return _StubQuery()
 

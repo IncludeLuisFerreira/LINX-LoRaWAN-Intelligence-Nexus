@@ -10,6 +10,7 @@ from linx_shared.db.base_class import Base
 
 if TYPE_CHECKING:
     from linx_shared.models.application import Application
+    from linx_shared.models.tenant_quota import TenantQuota
     from linx_shared.models.tenant_user import TenantUser
 
 
@@ -90,6 +91,11 @@ class Tenant(Base):
     )
 
     tenant_users: Mapped[list["TenantUser"]] = relationship(
+        back_populates="tenant",
+        cascade="all, delete-orphan",
+    )
+
+    quotas: Mapped[list["TenantQuota"]] = relationship(
         back_populates="tenant",
         cascade="all, delete-orphan",
     )

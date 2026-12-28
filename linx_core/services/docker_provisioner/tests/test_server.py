@@ -320,6 +320,20 @@ def test_provision_application_maps_image_not_found():
     assert context.aborted[0] == grpc.StatusCode.FAILED_PRECONDITION
 
 
+def test_provision_application_maps_port_pool_exhausted(monkeypatch):
+    monkeypatch.setattr(
+        "docker_provisioner.docker_service._is_port_free",
+        lambda *args, **kwargs: False,
+    )
+    servicer, _ = _servicer()
+    context = FakeContext()
+
+    with pytest.raises(AbortError):
+        servicer.ProvisionApplication(_request(), context)
+
+    assert context.aborted[0] == grpc.StatusCode.RESOURCE_EXHAUSTED
+
+
 def test_create_server_binds_configured_address(monkeypatch):
     monkeypatch.setattr(settings, "grpc_host", "127.0.0.1")
     monkeypatch.setattr(settings, "grpc_port", 0)

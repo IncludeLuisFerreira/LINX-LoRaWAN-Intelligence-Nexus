@@ -15,6 +15,7 @@ from linx_shared.logging import configure_logging
 
 from docker_provisioner.config import settings
 from docker_provisioner.docker_service import (
+    PortPoolExhausted,
     ProvisioningError,
     deprovision_application,
     provision_application,
@@ -169,6 +170,8 @@ class DockerProvisionerServicer(
                 # Cada requisição cria um DockerClient; fecha a sessão HTTP
                 # subjacente para não deixar conexões acumuladas.
                 client.close()
+        except PortPoolExhausted as exc:
+            context.abort(grpc.StatusCode.RESOURCE_EXHAUSTED, exc.message)
         except ProvisioningError as exc:
             context.abort(exc.status, exc.message)
         except (

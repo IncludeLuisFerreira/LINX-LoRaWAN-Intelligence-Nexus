@@ -57,6 +57,16 @@ class ProvisioningError(RuntimeError):
         self.status = status
 
 
+class PortPoolExhausted(ProvisioningError):
+    """Nenhuma porta livre no pool configurado (esgotamento de capacidade)."""
+
+    def __init__(self, port_min: int, port_max: int) -> None:
+        super().__init__(
+            f"Nenhuma porta livre no range {port_min}-{port_max}",
+            status=grpc.StatusCode.RESOURCE_EXHAUSTED,
+        )
+
+
 @dataclass(frozen=True)
 class ProvisionResult:
     """Dados públicos devolvidos ao identity_api."""
@@ -160,10 +170,7 @@ def allocate_port(
         if _is_port_free(port, bind_host):
             return port
 
-    raise ProvisioningError(
-        f"Nenhuma porta livre no range {port_min}-{port_max}",
-        status=grpc.StatusCode.RESOURCE_EXHAUSTED,
-    )
+    raise PortPoolExhausted(port_min, port_max)
 
 
 def ensure_network(
