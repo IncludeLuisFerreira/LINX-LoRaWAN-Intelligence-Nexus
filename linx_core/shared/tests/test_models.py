@@ -33,6 +33,7 @@ def test_all_tables_registered():
         "network_connections",
         "telemetry_field",
         "tenant",
+        "tenant_quota",
         "tenant_user",
         "user",
         "webhook_deliveries",
@@ -135,7 +136,8 @@ def test_db_base_import_registers_models():
         "['api_credentials', 'api_request_log', 'application', "
         "'application_instances', 'board_integrations', "
         "'devices', 'job_outbox', 'jobs', "
-        "'network_connections', 'telemetry_field', 'tenant', 'tenant_user', "
+        "'network_connections', 'telemetry_field', 'tenant', 'tenant_quota', "
+        "'tenant_user', "
         "'user', 'webhook_deliveries', 'webhook_endpoints']"
     )
     assert result.stdout.strip() == expected
