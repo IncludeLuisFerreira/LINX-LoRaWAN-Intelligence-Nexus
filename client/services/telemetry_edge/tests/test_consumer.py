@@ -209,8 +209,9 @@ async def test_lifespan_handler_only_fans_out_without_store_write(
             self.write_calls.append((app_id, event))
 
     class FakeFanout:
-        def __init__(self, redis_url):
+        def __init__(self, redis_url, **kwargs):
             self.redis_url = redis_url
+            self.kwargs = kwargs
             self.published: list[tuple] = []
             self.connected = False
             self.closed = False

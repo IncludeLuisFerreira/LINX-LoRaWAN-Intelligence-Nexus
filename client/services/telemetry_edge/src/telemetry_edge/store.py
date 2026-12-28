@@ -83,6 +83,71 @@ class TelemetryStore:
         result = await self._require_pool().fetchval("SELECT 1")
         return result == 1
 
+    async def query_ascending(
+        self,
+        app_id: str,
+        *,
+        after: str | None = None,
+        until: str | None = None,
+        limit: int = _DEFAULT_LIMIT,
+    ) -> list[dict[str, Any]]:
+        """Backfill paginado em ordem ascendente por cursor composto.
+
+        ``after`` é exclusivo e ``until`` é inclusivo, ambos aceitando
+        timestamp ISO puro ou ``time|dev_eui|event_type``. Com timestamp puro,
+        ``after`` exclui o instante inteiro e ``until`` inclui o instante. A
+        consulta filtra sempre por ``app_id`` e usa ``ORDER BY ... ASC LIMIT``
+        para páginas sucessivas avançarem sem repetir/perder empates.
+        """
+        if not (app_id or "").strip():
+            raise ValueError("app_id é obrigatório")
+        limit = max(1, min(int(limit), _MAX_LIMIT))
+        after_ts, after_dev, after_event = _parse_cursor(after)
+        until_ts, until_dev, until_event = _parse_cursor(until)
+
+        query = f"""
+            SELECT time, app_id, dev_eui, payload, rssi, snr, event_type
+            FROM "{self._schema}".telemetry
+            WHERE app_id = $1
+              AND (
+                $2::timestamptz IS NULL
+                OR time > $2::timestamptz
+                OR (
+                  time = $2::timestamptz
+                  AND $3::text IS NOT NULL
+                  AND $4::text IS NOT NULL
+                  AND (dev_eui, event_type) > ($3::text, $4::text)
+                )
+              )
+              AND (
+                $5::timestamptz IS NULL
+                OR time < $5::timestamptz
+                OR (
+                  time = $5::timestamptz
+                  AND (
+                    $6::text IS NULL
+                    OR $7::text IS NULL
+                    OR (dev_eui, event_type) <= ($6::text, $7::text)
+                  )
+                )
+              )
+            ORDER BY time ASC, dev_eui ASC, event_type ASC
+            LIMIT $8
+        """
+        async with self._require_pool().acquire() as connection:
+            rows = await connection.fetch(
+                query,
+                app_id,
+                after_ts,
+                after_dev,
+                after_event,
+                until_ts,
+                until_dev,
+                until_event,
+                limit,
+            )
+        return [dict(row) for row in rows]
+
     async def query(
         self,
         app_id: str,

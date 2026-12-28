@@ -87,6 +87,14 @@ class ConsumerSettings(BaseSettings):
     stream_ticket_ttl_seconds: int = 60
     stream_heartbeat_seconds: float = 20.0
     stream_resume_limit: int = 50
+    # Stream durável em Redis Streams (#447). O store local é a fonte de
+    # verdade; o stream é um buffer curto com retenção explícita.
+    stream_block_ms: int = Field(default=1000, ge=1)
+    stream_max_connections: int = Field(default=100, ge=1)
+    stream_maxlen: int = Field(default=1000, ge=1)
+    stream_backfill_max_pages: int = Field(default=20, ge=1)
+    stream_backfill_timeout_seconds: float = Field(default=10.0, gt=0)
+    stream_buffer_limit: int = Field(default=1000, ge=1)
     # Webhooks persistidos no TimescaleDB local do tenant. A DSN deriva de
     # store_dsn.
     webhook_http_timeout_seconds: float = 10.0

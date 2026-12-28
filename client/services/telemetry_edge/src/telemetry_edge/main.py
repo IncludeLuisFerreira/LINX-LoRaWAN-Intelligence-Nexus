@@ -63,7 +63,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         min_size=app_settings.store_min_size,
         max_size=app_settings.store_max_size,
     )
-    fanout = Fanout(app_settings.ext_redis_url)
+    fanout = Fanout(
+        app_settings.ext_redis_url,
+        block_ms=app_settings.stream_block_ms,
+        max_connections=app_settings.stream_max_connections,
+        maxlen=app_settings.stream_maxlen,
+    )
     webhook_repository = SqlAlchemyWebhookRepository(app_settings.store_dsn)
     webhook_admin_repository = SqlAlchemyWebhookAdminRepository(
         app_settings.store_dsn

@@ -18,6 +18,7 @@ from starlette.requests import Request
 from telemetry_edge import stream as stream_module
 from telemetry_edge.auth import require_stream_access, verify_stream_ticket
 from telemetry_edge.config import settings
+from telemetry_edge.fanout import StreamEvent
 from telemetry_edge.main import create_app
 from telemetry_edge.models import TelemetryItem
 from tests.tokens import token_for
@@ -44,18 +45,33 @@ class FakeFanout:
         self._block = block
         self.subscribed: list[str] = []
 
-    def subscribe(self, app_id: str):
+    async def last_entry(self, app_id: str):
+        return None
+
+    async def entry_by_id(self, app_id: str, stream_id: str):
+        return None
+
+    async def oldest_entry(self, app_id: str):
+        return None
+
+    def subscribe(self, app_id: str, *, after_id: str | None = None):
         self.subscribed.append(app_id)
+        start = 0 if after_id in (None, "0-0") else int(after_id.split("-")[0])
 
         async def generator():
-            for item in self._items:
-                yield item
+            for index, item in enumerate(self._items, start=start):
+                yield StreamEvent(
+                    stream_id=f"1700000000000-{index}",
+                    app_id=app_id,
+                    item=item,
+                    cursor=item.cursor,
+                )
             if self._block:
                 await asyncio.Event().wait()
 
         return generator()
 
-    async def publish(self, app_id: str, item: TelemetryItem) -> int:
+    async def publish(self, app_id: str, item: TelemetryItem) -> str:
         raise AssertionError("o handler não deve publicar")
 
 
@@ -149,7 +165,8 @@ async def test_stream_receives_app_events(app):
     assert response.headers["x-accel-buffering"] == "no"
     assert "event: up" in body
     assert '"dev_eui":"aabbcc"' in body
-    assert "id: 2026-12-12T12:00:00+00:00|aabbcc|up" in body
+    assert "id: 1700000000000-0" in body
+    assert '"cursor":"2026-12-12T12:00:00+00:00|aabbcc|up"' in body
     assert app.state.fanout.subscribed == [APP_A]
 
 

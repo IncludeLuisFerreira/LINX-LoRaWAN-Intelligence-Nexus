@@ -47,6 +47,11 @@ class TelemetryItem:
     snr: float | None = None
     envelope_id: str | None = None
 
+    @property
+    def cursor(self) -> str:
+        """Cursor composto estável ``time|dev_eui|event_type``."""
+        return f"{self.timestamp.isoformat()}|{self.dev_eui}|{self.event_type}"
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "dev_eui": self.dev_eui,

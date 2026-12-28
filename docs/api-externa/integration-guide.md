@@ -320,15 +320,25 @@ O endpoint `GET /apps/{app_id}/stream` entrega eventos
 `text/event-stream`. Cada evento tem:
 
 ```text
-id: 2026-01-10T12:30:00+00:00|0011223344556677|up
+id: 1768000200000-0
 event: up
-data: {"app_id":"00000000-0000-0000-0000-000000000000","dev_eui":"0011223344556677","event_type":"up","payload":{"temperature":23.5},"timestamp":"2026-01-10T12:30:00+00:00","rssi":-87,"snr":9.5,"envelope_id":null}
+data: {"app_id":"00000000-0000-0000-0000-000000000000","cursor":"2026-01-10T12:30:00+00:00|0011223344556677|up","dev_eui":"0011223344556677","event_type":"up","payload":{"temperature":23.5},"timestamp":"2026-01-10T12:30:00+00:00","rssi":-87,"snr":9.5,"envelope_id":null}
 ```
+
+O `id` SSE é o **stream ID puro** do Redis Stream durável da aplicação
+(`<ms>-<seq>`, monotónico mas não contíguo). O campo `cursor` do JSON `data`
+é o cursor composto `timestamp|dev_eui|event_type` usado pelo backfill do
+store local e para deduplicação no cliente. Eventos recuperados apenas do
+store (já podados do stream) são emitidos **sem `id:`**; use o `cursor` do
+payload para retomada. O stream Redis tem retenção curta
+configurável (`STREAM_MAXLEN`, padrão 1000 eventos); o TimescaleDB local do
+tenant é a **fonte de verdade**. Eventos já podados do stream são recuperados
+do store durante o backfill, e a consulta histórica (§3) cobre janelas maiores.
 
 A cada ~20 segundos sem eventos o servidor envia um comentário de heartbeat
 `: ping`. Configure timeouts do seu cliente (e de proxies) acima desse
-intervalo. O edge não bufferiza o stream; ao usar um proxy reverso próprio,
-desative buffering (`proxy_buffering off` no nginx).
+intervalo. Ao usar um proxy reverso próprio, desative buffering
+(`proxy_buffering off` no nginx).
 
 ### 4.1 Servidor-a-servidor com Bearer
 
@@ -442,12 +452,37 @@ source.onerror = () => {
 > Em produção, não exponha a API key no browser. Faça a emissão do ticket em
 > um endpoint do **seu backend** e entregue apenas o ticket ao frontend.
 
-### 4.3 Retomada com `Last-Event-ID`
+### 4.3 Retomada com `Last-Event-ID` e `event: gap`
 
-O `id` de cada evento é um cursor composto
-`timestamp|dev_eui|event_type`. Ao reconectar com `Last-Event-ID`, o servidor
-faz um backfill curto dos eventos estritamente posteriores a esse cursor antes
-de retomar o stream ao vivo.
+`Last-Event-ID` aceita, por ordem de preferência:
+
+1. **Stream ID puro** (recomendado): o valor recebido em `id:` (ex.:
+   `1768000200000-0`). O servidor assina o stream a partir desse ID antes do
+   replay, captura um watermark imutável e faz backfill ASC paginado do store
+   até esse watermark, bufferizando o live e deduplicando por stream ID e
+   cursor composto (o stream tem precedência).
+2. **Cursor legado composto** `timestamp|dev_eui|event_type`, estritamente
+   exclusivo: retoma eventos com cursor composto posterior.
+3. **Timestamp puro** (legado somente-timestamp), semântica **exclusiva**:
+   retoma apenas eventos com `timestamp` estritamente posterior ao valor;
+   eventos no mesmo instante **não** são incluídos. Para retomar dentro do
+   mesmo timestamp use o cursor composto ou o stream ID.
+
+Um `Last-Event-ID` malformado responde `400`. O replay é limitado por páginas
+(`STREAM_BACKFILL_MAX_PAGES`) e timeout (`STREAM_BACKFILL_TIMEOUT_SECONDS`). Se
+o último ID lido ficou atrás do primeiro evento ainda retido no stream (trim)
+ou se o backfill excedeu o limite, o servidor emite um frame **sem `id:`**:
+
+```text
+event: gap
+data: {"reason":"trimmed","last_id":"1768000200000-0","oldest_id":"1768000300000-0","cursor":"2026-01-10T12:30:00+00:00|0011223344556677|up"}
+```
+
+`reason` é `trimmed` ou `backfill_limit`. Ao receber `event: gap`, o cliente
+deve consultar a histórica (§3) para preencher a janela ausente e pode
+reconectar com o último `id` recebido. O stream é **at-least-once**: faça
+deduplicação por `id`/`cursor` no cliente. Overflow do buffer de replay também
+emite `gap` (`backfill_limit`) e encerra a subscrição para o cliente reconectar.
 
 - `EventSource` do browser envia `Last-Event-ID` automaticamente ao reconectar.
 - Clientes HTTP manuais devem enviar o header:
@@ -455,12 +490,12 @@ de retomar o stream ao vivo.
 ```bash
 curl -N -sS "$LINX_API/apps/$LINX_APP_ID/stream" \
   -H "Authorization: Bearer $LINX_API_KEY" \
-  -H "Last-Event-ID: 2026-01-10T12:30:00+00:00|0011223344556677|up"
+  -H "Last-Event-ID: 1768000200000-0"
 ```
 
-O replay é limitado (padrão: 50 eventos mais recentes após o cursor). Para
-janelas maiores, use a consulta histórica (§3) antes de retomar o stream. Um
-`Last-Event-ID` malformado responde `400`.
+> O WebSocket do `telemetry_consumer` (broadcaster em memória) não faz parte
+> deste contrato; a migração para Redis Streams está registada como follow-up
+> em `docs/superpowers/specs/2026-12-28-447-sse-reliable-design.md`.
 
 ## 5. Webhooks
 
