@@ -18,8 +18,8 @@ from linx_shared.jobs.constants import (
     PROVISIONING_REQUESTED,
 )
 from linx_shared.messaging.events import (
-    CANONICAL_EXCHANGE,
     CANONICAL_EXCHANGE_TYPE,
+    canonical_exchange,
     canonical_queue,
     canonical_routing_key,
 )
@@ -96,7 +96,7 @@ def canonical_topology(app_id: str) -> CanonicalTopology:
     routing_key = canonical_routing_key(cleaned)
     return CanonicalTopology(
         app_id=cleaned,
-        exchange=CANONICAL_EXCHANGE,
+        exchange=canonical_exchange(cleaned),
         exchange_type=CANONICAL_EXCHANGE_TYPE,
         durable=True,
         routing_key=routing_key,
