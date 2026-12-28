@@ -209,8 +209,10 @@ Telemetria ingerida pela API externa (providers TTN, Everynet e generic via
 `POST /api/v1/ingest/v1/{provider_type}/{connection_id}`) e pelo caminho
 ChirpStack chega ao mesmo store local, stream e webhooks do tenant: o
 `telemetry_consumer` persiste a ingestão no TimescaleDB local e o
-`telemetry_edge` do tenant consome uma fila própria (cópia do exchange
-`linx.telemetry.{app_id}`) apenas para fan-out ao vivo (SSE/webhooks). O
+`telemetry_edge` do tenant consome a fila própria
+`linx.telemetry.{app_id}.edge` (ligada ao exchange bruto
+`linx.telemetry.{app_id}` e à exchange canônica por tenant
+`linx.telemetry.{app_id}.events`) apenas para fan-out ao vivo (SSE/webhooks). O
 `payload` dos eventos canônicos traz o `decoded` do provider mais as chaves de
 proveniência `payload_raw`, `provider` e `network_connection_id`; `event_type`
 segue o mesmo vocabulário do caminho ChirpStack (`up`, `join`, `status`).
