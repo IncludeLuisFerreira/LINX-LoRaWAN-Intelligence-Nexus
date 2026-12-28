@@ -1,10 +1,12 @@
 import pytest
+from linx_shared.security.secrets import derive_app_service_token
 from pydantic import ValidationError
 
 from telemetry_consumer.config import ConsumerSettings
 
 _VALID_RABBIT = "amqp://tenant:secret@localhost:5672/%2f"
 _VALID_DB_PASSWORD = "tenant-real-pass"
+_APP_PEPPER = "consumer-config-pepper-0123456789abcdef"
 
 
 def _valid_env(monkeypatch):
@@ -78,6 +80,32 @@ def test_startup_rejects_placeholder_telemetry_service_token(monkeypatch):
     _valid_env(monkeypatch)
     monkeypatch.setenv("TELEMETRY_SERVICE_TOKEN", "changeme")
     with pytest.raises(ValidationError, match="TELEMETRY_SERVICE_TOKEN"):
+        ConsumerSettings(_env_file=None)
+
+
+def test_startup_accepts_derived_app_service_token(monkeypatch):
+    _valid_env(monkeypatch)
+    token = derive_app_service_token("app-abc123", _APP_PEPPER)
+    monkeypatch.setenv("APP_SERVICE_TOKEN", token)
+
+    settings = ConsumerSettings(_env_file=None)
+
+    assert settings.app_service_token == token
+
+
+def test_startup_rejects_short_app_service_token(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("APP_SERVICE_TOKEN", "short")
+
+    with pytest.raises(ValidationError, match="APP_SERVICE_TOKEN"):
+        ConsumerSettings(_env_file=None)
+
+
+def test_startup_rejects_placeholder_app_service_token(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("APP_SERVICE_TOKEN", "changeme")
+
+    with pytest.raises(ValidationError, match="APP_SERVICE_TOKEN"):
         ConsumerSettings(_env_file=None)
 
 

@@ -88,9 +88,9 @@ class ConsumerSettings(BaseSettings):
     control_api_grpc_cert_chain_path: str = ""
     control_api_grpc_private_key_path: str = ""
     # Receptor gRPC do agente do tenant (#418/#98): o control_api envia
-    # SyncRule/DeleteRule para cá. Sem TENANT_AGENT_SERVICE_TOKEN o servidor
-    # não sobe (falha fechada, sem porta exposta sem autenticação).
-    tenant_agent_service_token: str = Field(default="", repr=False)
+    # SyncRule/DeleteRule para cá. Sem APP_SERVICE_TOKEN (derivado da APP_ID)
+    # o servidor não sobe (falha fechada, sem porta exposta sem autenticação).
+    app_service_token: str = Field(default="", repr=False)
     # Loopback por padrão: o receptor gRPC é plaintext. Expor em rede
     # (ex.: TENANT_AGENT_GRPC_HOST=0.0.0.0 no Compose) é opt-in explícito.
     tenant_agent_grpc_host: str = "127.0.0.1"
@@ -188,20 +188,20 @@ class ConsumerSettings(BaseSettings):
             )
         return self
 
-    @field_validator("tenant_agent_service_token")
+    @field_validator("app_service_token")
     @classmethod
-    def _validate_tenant_agent_service_token(cls, value: str) -> str:
+    def _validate_app_service_token(cls, value: str) -> str:
         cleaned = (value or "").strip()
         if not cleaned:
             return ""
         if cleaned.lower() in _PLACEHOLDER_SECRETS:
             raise ValueError(
-                "TENANT_AGENT_SERVICE_TOKEN uses a forbidden placeholder "
+                "APP_SERVICE_TOKEN uses a forbidden placeholder "
                 "value; set a unique secret in the environment."
             )
         if len(cleaned) < 32:
             raise ValueError(
-                "TENANT_AGENT_SERVICE_TOKEN must have at least 32 characters."
+                "APP_SERVICE_TOKEN must have at least 32 characters."
             )
         return cleaned
 
