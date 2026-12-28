@@ -16,7 +16,7 @@ from typing import Any, Callable
 import httpx
 import pytest
 from conftest import (APP_ID, EXTERNAL_READ_TOKEN, ROOT, TELEMETRY_EDGE_HTTP,
-                      compose)
+                      compose, rabbit_queue_stats)
 
 pytestmark = pytest.mark.integration
 
@@ -194,8 +194,32 @@ def test_canonical_ingest_persists_and_serves_from_tenant_edge(
         "network_connection_id": str(uuid.uuid4()),
     }
 
+    edge_queue = f"linx.telemetry.{APP_ID}.edge"
+    assert wait_until(
+        lambda: rabbit_queue_stats(edge_queue).get("consumers", 0) >= 1,
+        timeout=30.0,
+    )
+    before = rabbit_queue_stats(edge_queue).get("message_stats") or {}
+    before_publish = int(before.get("publish", 0))
+    before_ack = int(before.get("ack", 0))
+
     assert publish_canonical(event)
     assert wait_until(lambda: db_count(dev) == "1", timeout=30.0)
+    assert wait_until(
+        lambda: (
+            int(
+                (rabbit_queue_stats(edge_queue).get("message_stats") or {})
+                .get("publish", 0)
+            )
+            > before_publish
+            and int(
+                (rabbit_queue_stats(edge_queue).get("message_stats") or {})
+                .get("ack", 0)
+            )
+            > before_ack
+        ),
+        timeout=30.0,
+    )
 
     response = wait_edge_authorized({"dev_eui": dev})
     body = response.json()
@@ -242,3 +266,4 @@ def test_nginx_ext_proxy_and_compose_contract() -> None:
     ).read_text(encoding="utf-8")
     assert "client/services/telemetry_edge/Dockerfile" in stack
     assert "CONTROL_API_URL=http://credential_stub:8080" in stack
+    assert "RABBITMQ_TENANT_PASSWORD:?" in stack

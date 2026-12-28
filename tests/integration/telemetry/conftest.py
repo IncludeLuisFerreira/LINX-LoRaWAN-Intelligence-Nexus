@@ -190,6 +190,18 @@ def _provision_tenant_rabbitmq(timeout: float = 30.0) -> None:
             f"{permission_response.status_code} {permission_response.text}"
         )
 
+
+def rabbit_queue_stats(queue_name: str) -> dict[str, Any]:
+    response = httpx.get(
+        f"{RABBIT_MGMT}/api/queues/%2F/{quote(queue_name, safe='')}",
+        auth=(MGMT_USER, MGMT_PASS),
+        timeout=5,
+    )
+    if response.status_code == 404:
+        return {}
+    response.raise_for_status()
+    return response.json()
+
 # Auth no broker (#208, allow_anonymous false): o probe publica via docker exec
 # dentro do proprio container mosquitto, entao -h localhost; usa a identidade
 # `chirpstack` (ACL readwrite application/#), que e quem publica no fluxo real.
@@ -364,61 +376,60 @@ def stack() -> Iterator[None]:
     _ensure_network()
     _ensure_mosquitto_certs()
 
-    # check=False: deixa o bloco abaixo imprimir stdout/stderr do compose e
-    # os logs do broker em vez de estourar CalledProcessError sem diagnóstico.
-    infra_up = compose_infra(
-        "up",
-        "-d",
-        "--wait",
-        "--wait-timeout",
-        UP_TIMEOUT,
-        "mosquitto",
-        check=False,
-    )
-    if infra_up.returncode != 0:
-        print(infra_up.stdout)
-        print(infra_up.stderr)
-        _dump_infra_logs()
-        pytest.exit("falha ao subir o mosquitto do stack infra", returncode=1)
-
-    rabbit_up = compose(
-        "up",
-        "-d",
-        "--wait",
-        "--wait-timeout",
-        UP_TIMEOUT,
-        "rabbitmq",
-        check=False,
-    )
-    if rabbit_up.returncode != 0:
-        print(rabbit_up.stdout)
-        print(rabbit_up.stderr)
-        _dump_logs(iter(("rabbitmq",)))
-        pytest.exit("falha ao subir o rabbitmq", returncode=1)
-
-    _provision_tenant_rabbitmq()
-
-    up = compose(
-        "up",
-        "-d",
-        "--build",
-        "--wait",
-        "--wait-timeout",
-        UP_TIMEOUT,
-        *SERVICES,
-        check=False,
-    )
-    if up.returncode != 0:
-        print(up.stdout)
-        print(up.stderr)
-        with contextlib.suppress(RuntimeError):
-            _preflight()
-        _dump_logs(iter(("telemetry_consumer", "routing", "rabbitmq")))
-        _dump_infra_logs()
-        compose_infra("down", "-v", "--remove-orphans", check=False)
-        pytest.exit("falha ao subir a stack de integração", returncode=1)
-
     try:
+        # check=False: deixa o bloco abaixo imprimir stdout/stderr do compose e
+        # os logs do broker em vez de estourar CalledProcessError sem diagnóstico.
+        infra_up = compose_infra(
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            UP_TIMEOUT,
+            "mosquitto",
+            check=False,
+        )
+        if infra_up.returncode != 0:
+            print(infra_up.stdout)
+            print(infra_up.stderr)
+            _dump_infra_logs()
+            pytest.exit("falha ao subir o mosquitto do stack infra", returncode=1)
+
+        rabbit_up = compose(
+            "up",
+            "-d",
+            "--wait",
+            "--wait-timeout",
+            UP_TIMEOUT,
+            "rabbitmq",
+            check=False,
+        )
+        if rabbit_up.returncode != 0:
+            print(rabbit_up.stdout)
+            print(rabbit_up.stderr)
+            _dump_logs(iter(("rabbitmq",)))
+            pytest.exit("falha ao subir o rabbitmq", returncode=1)
+
+        _provision_tenant_rabbitmq()
+
+        up = compose(
+            "up",
+            "-d",
+            "--build",
+            "--wait",
+            "--wait-timeout",
+            UP_TIMEOUT,
+            *SERVICES,
+            check=False,
+        )
+        if up.returncode != 0:
+            print(up.stdout)
+            print(up.stderr)
+            with contextlib.suppress(RuntimeError):
+                _preflight()
+            _dump_logs(iter(("telemetry_consumer", "routing", "rabbitmq")))
+            _dump_infra_logs()
+            pytest.exit("falha ao subir a stack de integração", returncode=1)
+
         _preflight()
         _wait_consumer()
         _wait_pipeline()

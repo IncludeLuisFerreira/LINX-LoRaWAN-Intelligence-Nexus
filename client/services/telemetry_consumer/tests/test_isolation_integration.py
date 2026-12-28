@@ -317,3 +317,39 @@ def test_tenant_a_cannot_declare_or_consume_tenant_b_canonical_queue(two_apps):
             next(iter(queue.consume(no_ack=True)), None)
     finally:
         conn_read.close()
+
+
+def test_tenant_a_cannot_declare_or_bind_tenant_b_canonical_queue(two_apps):
+    app_a, app_b = two_apps
+    _provisioned_canonical_b(app_b)
+
+    conn_declare = amqp.Connection(_tenant_url(app_a))
+    try:
+        foreign_queue = amqp.Queue(
+            conn_declare.channel(),
+            canonical_queue(app_b),
+            durable=True,
+            auto_delete=False,
+        )
+        with pytest.raises(Exception):
+            foreign_queue.declare()
+    finally:
+        conn_declare.close()
+
+    conn_bind = amqp.Connection(_tenant_url(app_a))
+    try:
+        channel = conn_bind.channel()
+        _, own_queue = _declare_canonical(channel, app_a)
+        foreign_exchange = amqp.Exchange(
+            channel,
+            canonical_exchange(app_b),
+            exchange_type="topic",
+            durable=True,
+        )
+        with pytest.raises(Exception):
+            own_queue.bind(
+                foreign_exchange,
+                routing_key=canonical_routing_key(app_b),
+            )
+    finally:
+        conn_bind.close()
