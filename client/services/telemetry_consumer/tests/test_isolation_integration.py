@@ -22,6 +22,11 @@ import urllib.request
 import uuid
 
 import pytest
+from linx_shared.messaging.events import (
+    canonical_exchange,
+    canonical_queue,
+    canonical_routing_key,
+)
 
 from telemetry_consumer import pika_compat as amqp
 
@@ -226,3 +231,89 @@ def test_tenant_cannot_publish_via_default_exchange(two_apps):
     with pytest.raises(Exception):
         message.publish("", f"linx.telemetry.{app_b}.dlq")
     connection.close()
+
+
+def _declare_canonical(channel, app_id: str):
+    exchange = amqp.Exchange(
+        channel,
+        canonical_exchange(app_id),
+        exchange_type="topic",
+        durable=True,
+    )
+    exchange.declare()
+    queue = amqp.Queue(
+        channel,
+        canonical_queue(app_id),
+        durable=True,
+        auto_delete=False,
+    )
+    queue.declare()
+    queue.bind(exchange, routing_key=canonical_routing_key(app_id))
+    return exchange, queue
+
+
+def test_tenant_publishes_and_consumes_own_canonical_namespace(two_apps):
+    app_a, _ = two_apps
+    connection = amqp.Connection(_tenant_url(app_a))
+    channel = connection.channel()
+    channel.enable_publisher_confirms()
+    exchange, queue = _declare_canonical(channel, app_a)
+    message = amqp.Message(channel, json.dumps({"app_id": app_a}).encode())
+    assert message.publish(exchange, canonical_routing_key(app_a))
+    received = next(iter(queue.consume(no_ack=True)), None)
+    assert received is not None
+    connection.close()
+
+
+def _provisioned_canonical_b(app_b: str) -> None:
+    conn_b = amqp.Connection(_tenant_url(app_b))
+    try:
+        _declare_canonical(conn_b.channel(), app_b)
+    finally:
+        conn_b.close()
+
+
+def test_tenant_a_cannot_publish_to_tenant_b_canonical_exchange(two_apps):
+    app_a, app_b = two_apps
+    _provisioned_canonical_b(app_b)
+    conn_a = amqp.Connection(_tenant_url(app_a))
+    try:
+        channel = conn_a.channel()
+        channel.enable_publisher_confirms()
+        with pytest.raises(Exception):
+            amqp.Message(channel, b"{}").publish(
+                canonical_exchange(app_b),
+                canonical_routing_key(app_b),
+            )
+    finally:
+        conn_a.close()
+
+
+def test_tenant_a_cannot_declare_or_consume_tenant_b_canonical_queue(two_apps):
+    app_a, app_b = two_apps
+    _provisioned_canonical_b(app_b)
+
+    conn_declare = amqp.Connection(_tenant_url(app_a))
+    try:
+        with pytest.raises(Exception):
+            amqp.Exchange(
+                conn_declare.channel(),
+                canonical_exchange(app_b),
+                exchange_type="topic",
+                durable=True,
+            ).declare()
+    finally:
+        conn_declare.close()
+
+    conn_read = amqp.Connection(_tenant_url(app_a))
+    try:
+        queue = amqp.Queue(
+            conn_read.channel(),
+            canonical_queue(app_b),
+            durable=True,
+            auto_delete=False,
+        )
+        with pytest.raises(Exception):
+            next(iter(queue.consume(no_ack=True)), None)
+    finally:
+        conn_read.close()
