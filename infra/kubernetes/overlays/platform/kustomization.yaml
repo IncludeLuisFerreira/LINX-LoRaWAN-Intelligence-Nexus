@@ -5,6 +5,8 @@ resources:
 images:
   - name: includeluisferreira/linx-frontend
     newTag: sha-<SHORT_SHA>
+  - name: includeluisferreira/routing
+    newTag: sha-<SHORT_SHA>
 patches:
   - target:
       kind: Deployment

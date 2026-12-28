@@ -80,6 +80,41 @@ jobs:
           test -n "$prov"
           ! echo "$prov" | grep -q "name: linx-secrets"
           echo "$prov" | grep -q "name: docker-provisioner-secrets"
+          # Ingestão MQTT/TLS no K3s (#441).
+          echo "$out" | grep -q "name: mosquitto"
+          echo "$out" | grep -q "name: chirpstack-gateway-bridge"
+          echo "$out" | grep -q "name: chirpstack-gateway-bridge-basicstation"
+          echo "$out" | grep -q "name: routing"
+          echo "$out" | grep -qF 'enabled_regions=["au915_0"]'
+          echo "$out" | grep -q "name: chirpstack-region-au915"
+          echo "$out" | grep -qF "region_au915_0.toml"
+          echo "$out" | grep -qF "RABBITMQ_VHOST: /"
+          echo "$out" | grep -q "kind: PersistentVolumeClaim"
+          echo "$out" | grep -q "runAsUser: 1883"
+          echo "$out" | grep -q "name: mosquitto-init"
+          echo "$out" | grep -q "name: rabbitmq-routing-bootstrap"
+          echo "$out" | grep -qF '"configure":"^linx\\.telemetry.*"'
+          echo "$out" | grep -qF '"write":"^linx\\.telemetry.*"'
+          echo "$out" | grep -qF '"read":"^linx\\.telemetry.*"'
+          ! echo "$out" | grep -q "amq.default"
+          # NetworkPolicies: base traz só allowlists; default-deny é overlay opt-in.
+          echo "$out" | grep -q "^kind: NetworkPolicy$"
+          [ "$(echo "$out" | grep -c "^kind: NetworkPolicy$")" -ge 30 ]
+          ! echo "$out" | grep -q "name: default-deny-all"
+          echo "$out" | grep -q "name: allow-dns-egress"
+          echo "$out" | grep -q "name: allow-ingress-mosquitto"
+          echo "$out" | grep -q "name: allow-egress-routing"
+          echo "$out" | grep -q "name: allow-ingress-gateway-bridge"
+          # Secrets por workload referenciados (existência no cluster é manual).
+          for secret in mosquitto-secrets mosquitto-tls chirpstack-mqtt-secrets \
+            gateway-bridge-secrets routing-secrets rabbitmq-bootstrap-secrets; do
+            echo "$out" | grep -Eq "(name|secretName): $secret"
+          done
+          # Novos pods não montam o linx-secrets compartilhado.
+          ! grep -q "linx-secrets" infra/kubernetes/base/mosquitto.yaml
+          ! grep -q "linx-secrets" infra/kubernetes/base/routing.yaml
+          ! grep -q "linx-secrets" infra/kubernetes/base/chirpstack-gateway-bridge.yaml
+          ! grep -q "linx-secrets" infra/kubernetes/base/rabbitmq-routing-bootstrap.yaml
           # Fluent Bit envia logs dos containers ao CloudWatch (#339).
           echo "$out" | grep -q "^kind: DaemonSet$"
           echo "$out" | grep -q "^  name: fluent-bit$"
@@ -87,6 +122,15 @@ jobs:
           echo "$out" | grep -q "^kind: CronJob$"
           echo "$out" | grep -A2 "^  name: postgres-backup$" | grep -q "namespace: linx"
           echo "$out" | grep -qF "schedule: 0 3 * * *"
+
+      - name: Render network-policies overlay (default-deny opt-in)
+        run: |
+          out="$(kubectl kustomize infra/kubernetes/overlays/network-policies)"
+          test -n "$out"
+          echo "$out" | grep -q "name: default-deny-all"
+          echo "$out" | grep -q "name: allow-dns-egress"
+          echo "$out" | grep -q "name: allow-ingress-redis"
+          echo "$out" | grep -q "allow-egress-control-api"
 
       - name: Render dockerhub overlay
         run: |
@@ -104,12 +148,16 @@ jobs:
           test -n "$out"
           echo "$out" | grep -A8 "^  name: api-gateway$" \
             | grep -q "nodePort: 30080"
+          echo "$out" | grep -qF "nodePort: 30170"
+          echo "$out" | grep -qF "nodePort: 30301"
+          echo "$out" | grep -q "protocol: UDP"
 
       - name: Render platform overlay
         run: |
           out="$(kubectl kustomize infra/kubernetes/overlays/platform)"
           test -n "$out"
           echo "$out" | grep -q "image: includeluisferreira/linx-frontend:sha-<SHORT_SHA>"
+          echo "$out" | grep -q "image: includeluisferreira/routing:sha-<SHORT_SHA>"
           echo "$out" | grep -q "imagePullPolicy: IfNotPresent"
 
       - name: Render dev-dind-rootless overlay (#440)

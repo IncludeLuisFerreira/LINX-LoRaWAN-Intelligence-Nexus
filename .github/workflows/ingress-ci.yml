@@ -1,0 +1,79 @@
+name: ingress-ci
+
+on:
+  pull_request:
+    paths:
+      - "infra/configuration/mosquitto/**"
+      - "infra/configuration/chirpstack-gateway-bridge/**"
+      - ".gitignore"
+      - "infra/docker-compose*.yml"
+      - "middleware/services/routing/**"
+      - "infra/kubernetes/**"
+      - "scripts/check_messaging_topology.py"
+      - "scripts/check_mqtt_ingress_k8s.py"
+      - "scripts/test_mqtt_ingress_smoke.sh"
+      - "scripts/smoke-mqtt-ingest.sh"
+      - "scripts/tests/**"
+      - "scripts/requirements-tools.txt"
+      - ".github/workflows/ingress-ci.yml"
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - "infra/configuration/mosquitto/**"
+      - "infra/configuration/chirpstack-gateway-bridge/**"
+      - ".gitignore"
+      - "infra/docker-compose*.yml"
+      - "middleware/services/routing/**"
+      - "infra/kubernetes/**"
+      - "scripts/check_messaging_topology.py"
+      - "scripts/check_mqtt_ingress_k8s.py"
+      - "scripts/test_mqtt_ingress_smoke.sh"
+      - "scripts/smoke-mqtt-ingest.sh"
+      - "scripts/tests/**"
+      - "scripts/requirements-tools.txt"
+      - ".github/workflows/ingress-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  mqtt-ingress:
+    name: Validar topologia e smoke MQTT real
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install tooling dependencies
+        run: python -m pip install -r scripts/requirements-tools.txt
+
+      - name: Validar topologia compose MQTT/TLS
+        run: python3 scripts/check_messaging_topology.py --root .
+
+      - name: Validar K8s MQTT ingress (NetworkPolicies, BasicStation, bootstrap)
+        run: python3 scripts/check_mqtt_ingress_k8s.py --root .
+
+      - name: Testes das validações (Python)
+        run: python3 -m unittest scripts.tests.test_check_messaging_topology scripts.tests.test_check_mqtt_ingress_k8s -v
+
+      - name: Validar compose config com env dummy
+        run: |
+          export MQTT_CHIRPSTACK_USER=chirpstack
+          export MQTT_CHIRPSTACK_PASSWORD=dummy
+          export MQTT_ROUTING_PASSWORD=dummy
+          export MQTT_HEALTHCHECK_PASSWORD=dummy
+          export MQTT_ADMIN_PASSWORD=dummy
+          export POSTGRES_PASSWORD=dummy
+          export RABBITMQ_ADMIN_PASSWORD=dummy
+          docker compose -f infra/docker-compose.base.yml config >/dev/null
+          docker compose -f infra/docker-compose.yml config >/dev/null
+
+      - name: Smoke MQTT real (Mosquitto TLS/auth/ACL/dynsec)
+        run: bash scripts/test_mqtt_ingress_smoke.sh

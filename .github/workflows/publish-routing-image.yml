@@ -1,0 +1,32 @@
+name: Publish Routing Image
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - "middleware/services/routing/**"
+      - "linx_core/shared/**"
+      - ".github/workflows/publish-routing-image.yml"
+      - ".github/workflows/publish-linx-core-image.yml"
+  pull_request:
+    paths:
+      - "middleware/services/routing/**"
+      - "linx_core/shared/**"
+      - ".github/workflows/publish-routing-image.yml"
+      - ".github/workflows/publish-linx-core-image.yml"
+  workflow_dispatch:
+
+jobs:
+  publish:
+    uses: ./.github/workflows/publish-linx-core-image.yml
+    with:
+      service: routing
+      dockerfile: middleware/services/routing/Dockerfile
+      repository: includeluisferreira/routing
+      context: .
+      push: ${{ github.event_name != 'pull_request' }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

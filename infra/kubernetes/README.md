@@ -866,3 +866,111 @@ offline.
   host dedicado com firewall/allowlist. O overlay
   `overlays/dev-dind-rootless` é opt-in apenas para laboratório. Ver
   `docs/runbooks/docker-provisioner-runtime.md`.
+
+## Ingestão MQTT/TLS no K3s (issue #441)
+
+Topologia no namespace `linx`: gateways compartilhados → `chirpstack-gateway-bridge`
+(UDP 1700; Basics Station opcional na 3001) → Mosquitto TLS 8883 →
+`routing` → RabbitMQ vhost `/` → exchanges `linx.telemetry.<app_id>`.
+
+### Segredos e certificados (por workload)
+
+Nenhum segredo real é versionado; templates `.example` usam apenas placeholders
+e os `.env` reais correspondentes estão no `.gitignore`.
+
+```bash
+# TLS do Mosquitto (gerar com MQTT_TLS_HOST=mosquitto.linx.svc.cluster.local)
+kubectl -n linx create secret generic mosquitto-tls \
+  --from-file=ca.crt=infra/configuration/mosquitto/certs/ca.crt \
+  --from-file=server.crt=infra/configuration/mosquitto/certs/server.crt \
+  --from-file=server.key=infra/configuration/mosquitto/certs/server.key
+
+cp infra/kubernetes/mosquitto-secrets.example.env infra/kubernetes/mosquitto-secrets.env
+cp infra/kubernetes/chirpstack-mqtt-secrets.example.env infra/kubernetes/chirpstack-mqtt-secrets.env
+cp infra/kubernetes/gateway-bridge-secrets.example.env infra/kubernetes/gateway-bridge-secrets.env
+cp infra/kubernetes/routing-secrets.example.env infra/kubernetes/routing-secrets.env
+cp infra/kubernetes/rabbitmq-bootstrap-secrets.example.env infra/kubernetes/rabbitmq-bootstrap-secrets.env
+# Preencha os valores (senhas MQTT iguais entre broker e clientes) e crie:
+kubectl -n linx create secret generic mosquitto-secrets --from-env-file=infra/kubernetes/mosquitto-secrets.env
+kubectl -n linx create secret generic chirpstack-mqtt-secrets --from-env-file=infra/kubernetes/chirpstack-mqtt-secrets.env
+kubectl -n linx create secret generic gateway-bridge-secrets --from-env-file=infra/kubernetes/gateway-bridge-secrets.env
+kubectl -n linx create secret generic routing-secrets --from-env-file=infra/kubernetes/routing-secrets.env
+kubectl -n linx create secret generic rabbitmq-bootstrap-secrets --from-env-file=infra/kubernetes/rabbitmq-bootstrap-secrets.env
+```
+
+- Mosquitto: PVC RWO `mosquitto-data` com Deployment `Recreate`; initContainer
+  idempotente gera `mosquitto.passwd` e `dynamic-security.json` (dynsec) com
+  UID/GID `1883`/`fsGroup: 1883`. TLS key/CA em `mosquitto-tls` (`0440`).
+- `control-api` recebe `MOSQUITTO_ADMIN_*` e `MOSQUITTO_TENANT_SECRET` via
+  `mosquitto-secrets` (chaves específicas) para gerenciar o plugin dynsec.
+- ChirpStack usa `enabled_regions=["au915_0"]` fixo e o ConfigMap
+  `chirpstack-region-au915` montado em `/etc/chirpstack/region_au915_0.toml`.
+- O usuário RabbitMQ `routing` é criado pelo Job `rabbitmq-routing-bootstrap`
+  no vhost `/` (existente) com permissões mínimas:
+  `configure/write/read = ^linx\.telemetry.*`, sem tag `management` e sem
+  tocar em `amq.*`/`amq.default`. O Job usa apenas `rabbitmq-bootstrap-secrets`
+  (admin + credenciais do routing), não `linx-secrets`; `RABBIT_URL` fica em
+  `routing-secrets`.
+- Exposição externa: Service `chirpstack-gateway-bridge` UDP 1700 `LoadBalancer`
+  no base; em k3s sem suporte UDP no servicelb use o overlay `nodeport`
+  (`30170/udp`). Basics Station opcional expõe `3001` via `30301/tcp` no
+  overlay nodeport.
+
+### Ordem de rollout (obrigatória)
+
+O `base` contém apenas as allowlists (`network-policies-allowlist.yaml`); o
+`default-deny` é um overlay opt-in separado para não ser aplicado por acidente
+no `kubectl apply -k infra/kubernetes`.
+
+1. Aplicar Secret(s) e `namespace.yaml`.
+2. `kubectl apply -k infra/kubernetes` (workloads + allowlists, sem default-deny)
+   e validar pods Ready/probes/logs.
+3. Aplicar o default-deny opt-in:
+   `kubectl apply -k infra/kubernetes/overlays/network-policies`.
+4. Rodar `bash scripts/smoke-mqtt-ingest.sh` (TLS 8883, auth/ACL, bridge UDP
+   e negação por NetworkPolicy). Confirmar em cluster que o CNI k3s
+   (kube-router) aplica egress e que probes/ingress continuam funcionando.
+
+Se o CNI não aplicar egress no seu cluster, documente a lacuna antes de
+manter o default-deny; não remova as allowlists sem revisão.
+
+### Rollback
+
+```bash
+# 1) Remover default-deny primeiro (volta ao estado permitido pelas allowlists).
+kubectl delete -f infra/kubernetes/overlays/network-policies/default-deny.yaml
+# 2) Remover allowlists (opcional, se necessário).
+kubectl delete -f infra/kubernetes/base/network-policies-allowlist.yaml
+# 3) Remover workloads/manifests da issue. Para PRESERVAR o PVC/dynsec, apague
+#    os recursos por nome (evita o PVC que está no mesmo arquivo do Mosquitto):
+kubectl -n linx delete job/rabbitmq-routing-bootstrap configmap/rabbitmq-routing-bootstrap
+kubectl -n linx delete deployment/routing
+kubectl -n linx delete deployment/chirpstack-gateway-bridge deployment/chirpstack-gateway-bridge-basicstation service/chirpstack-gateway-bridge service/chirpstack-gateway-bridge-basicstation configmap/chirpstack-gateway-bridge-config
+kubectl -n linx delete deployment/mosquitto service/mosquitto configmap/mosquitto-config
+kubectl -n linx delete configmap/chirpstack-region-au915
+# OU, para reverter só os manifests da issue no kustomize, `git revert`
+# do commit e reaplicar `kubectl apply -k infra/kubernetes`.
+```
+
+O PVC `mosquitto-data` não está incluído nos `kubectl delete ... por nome`
+acima e permanece com o estado dynsec; ele só é apagado se você rodar
+`kubectl delete -f infra/kubernetes/base/mosquitto.yaml` (que inclui o PVC) ou
+`kubectl -n linx delete pvc/mosquitto-data` explicitamente. Os Secrets também
+não são removidos; apague-os manualmente apenas se quiser descartar
+credenciais.
+
+### CI e lacunas
+
+- `k8s-ci` valida render kustomize/overlays (allowlists no base e default-deny
+  no overlay opt-in), asserts de `enabled_regions`, vhost `/`, regex de
+  permissões RabbitMQ, Secrets referenciados e ausência de `linx-secrets` nos
+  novos workloads.
+- `ingress-ci` valida topologia compose, K8s MQTT/NetworkPolicies/BasicStation/
+  bootstrap (`scripts/check_mqtt_ingress_k8s.py`), `docker compose config`
+  com env dummy e executa smoke real do Mosquitto (TLS/auth/ACL/dynsec real
+  com tenant) em container.
+- `messaging-ci` mantém o teste de broker único e topologia.
+- Não coberto automaticamente: cluster K3s real (apply, Servicelb UDP, CNI
+  egress, probes entre pods, dynsec via `control-api`). Esses itens estão no
+  roteiro manual acima e no `scripts/smoke-mqtt-ingest.sh` (documentado como
+  smoke manual; requer `kubectl` no cluster com o overlay de default-deny).

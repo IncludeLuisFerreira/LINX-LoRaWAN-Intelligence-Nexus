@@ -96,3 +96,74 @@ class RepositoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+MINIMAL_MQTT_COMPOSE = """
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports: ["127.0.0.1:${MQTT_HOST_PORT:-8883}:8883"]
+    depends_on:
+      mosquitto-init: {condition: service_completed_successfully}
+      mosquitto-dynsec-init: {condition: service_completed_successfully}
+    networks: [linx-network]
+  mosquitto-init:
+    image: eclipse-mosquitto:2
+  mosquitto-dynsec-init:
+    image: eclipse-mosquitto:2
+  chirpstack:
+    image: chirpstack/chirpstack:4
+    environment:
+      - MQTT_BROKER_HOST=mosquitto
+    depends_on: [mosquitto]
+  chirpstack-gateway-bridge:
+    image: chirpstack/chirpstack-gateway-bridge:4
+    environment:
+      - INTEGRATION__MQTT__AUTH__GENERIC__PASSWORD=${MQTT_CHIRPSTACK_PASSWORD}
+    depends_on: [mosquitto]
+"""
+
+VALID_MOSQUITTO_CONF = """
+listener 8883
+allow_anonymous false
+"""
+
+
+class MqttIngressTopologyTests(unittest.TestCase):
+    def _root(self, tmp: str, compose: str, conf: str) -> Path:
+        root = Path(tmp)
+        _write(root, "infra/docker-compose.base.yml", BASE_OK)
+        _write(root, "infra/docker-compose.yml", compose)
+        _write(root, "infra/configuration/mosquitto/config/mosquitto.conf", conf)
+        return root
+
+    def test_accepts_tls_ingress_topology(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._root(tmp, MINIMAL_MQTT_COMPOSE, VALID_MOSQUITTO_CONF)
+            self.assertEqual(validate(root), [])
+
+    def test_rejects_plaintext_1883(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compose = MINIMAL_MQTT_COMPOSE.replace(
+                '"127.0.0.1:${MQTT_HOST_PORT:-8883}:8883"',
+                '"127.0.0.1:1883:1883"',
+            )
+            root = self._root(tmp, compose, VALID_MOSQUITTO_CONF)
+            self.assertTrue(
+                any("mqtt_plaintext" in v or "mqtt_porta_tls" in v for v in validate(root))
+            )
+
+    def test_rejects_missing_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compose = MINIMAL_MQTT_COMPOSE.replace(
+                "  chirpstack-gateway-bridge:\n"
+                "    image: chirpstack/chirpstack-gateway-bridge:4\n"
+                "    environment:\n"
+                "      - INTEGRATION__MQTT__AUTH__GENERIC__PASSWORD=${MQTT_CHIRPSTACK_PASSWORD}\n"
+                "    depends_on: [mosquitto]\n",
+                "",
+            )
+            root = self._root(tmp, compose, VALID_MOSQUITTO_CONF)
+            self.assertTrue(
+                any("mqtt_servico_ausente" in v for v in validate(root))
+            )

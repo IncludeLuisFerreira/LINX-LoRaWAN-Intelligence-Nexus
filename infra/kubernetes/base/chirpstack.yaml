@@ -2,9 +2,11 @@
 # chirpstack.linx.svc.cluster.local:8443 (HAProxy termina TLS e fala h2).
 #
 # Pré-requisitos manuais (não versionados):
-#   - Secret linx-secrets (já usado pelo restante do namespace)
+#   - Secret linx-secrets (init-db/Postgres; nenhum segredo MQTT)
 #   - Secret chirpstack-secrets com CHIRPSTACK_POSTGRES_DSN e CHIRPSTACK_API_SECRET
 #   - Secret chirpstack-tls com ca.crt e tls.pem (certificado do servidor)
+#   - Secret chirpstack-mqtt-secrets com MQTT_CHIRPSTACK_USER/PASSWORD
+#   - Secret mosquitto-tls com ca.crt (montado como ca.crt em /mosquitto/certs)
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,7 +31,31 @@ data:
 
     [network]
     net_id="000000"
-    enabled_regions=[]
+    enabled_regions=["au915_0"]
+
+    [integration]
+    enabled=["mqtt"]
+
+      [integration.mqtt]
+      server="ssl://$MQTT_BROKER_HOST:8883/"
+      username="$MQTT_CHIRPSTACK_USER"
+      password="$MQTT_CHIRPSTACK_PASSWORD"
+      ca_cert="/mosquitto/certs/ca.crt"
+      json=true
+      event_topic="application/{{application_id}}/device/{{dev_eui}}/event/{{event}}"
+
+    [gateway.backend]
+    type="mqtt"
+
+      [gateway.backend.mqtt]
+      server="ssl://$MQTT_BROKER_HOST:8883/"
+      username="$MQTT_CHIRPSTACK_USER"
+      password="$MQTT_CHIRPSTACK_PASSWORD"
+      ca_cert="/mosquitto/certs/ca.crt"
+      event_topic_prefix="au915_0"
+      command_topic_prefix="au915_0"
+      clean_session=false
+      qos=0
 
     [monitoring]
     bind="0.0.0.0:8090"
@@ -113,9 +139,28 @@ spec:
                 secretKeyRef:
                   name: chirpstack-secrets
                   key: CHIRPSTACK_API_SECRET
+            - name: MQTT_BROKER_HOST
+              value: mosquitto.linx.svc.cluster.local
+            - name: MQTT_CHIRPSTACK_USER
+              valueFrom:
+                secretKeyRef:
+                  name: chirpstack-mqtt-secrets
+                  key: MQTT_CHIRPSTACK_USER
+            - name: MQTT_CHIRPSTACK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: chirpstack-mqtt-secrets
+                  key: MQTT_CHIRPSTACK_PASSWORD
           volumeMounts:
             - name: config
               mountPath: /etc/chirpstack
+              readOnly: true
+            - name: region-config
+              mountPath: /etc/chirpstack/region_au915_0.toml
+              subPath: region_au915_0.toml
+              readOnly: true
+            - name: mosquitto-ca
+              mountPath: /mosquitto/certs
               readOnly: true
           readinessProbe:
             httpGet:
@@ -162,6 +207,15 @@ spec:
         - name: config
           configMap:
             name: chirpstack-config
+        - name: region-config
+          configMap:
+            name: chirpstack-region-au915
+        - name: mosquitto-ca
+          secret:
+            secretName: mosquitto-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
         - name: proxy-config
           configMap:
             name: chirpstack-tls-proxy

@@ -5,8 +5,13 @@ resources:
   - postgres.yaml
   - redis.yaml
   - rabbitmq.yaml
+  - rabbitmq-routing-bootstrap.yaml
   - linx-config.yaml
   - chirpstack.yaml
+  - chirpstack-region-config.yaml
+  - mosquitto.yaml
+  - chirpstack-gateway-bridge.yaml
+  - routing.yaml
   - identity-api.yaml
   - control-api.yaml
   - integration-edge.yaml
@@ -18,3 +23,6 @@ resources:
   - jobs-status-worker.yaml
   - postgres-backup.yaml
   - fluent-bit.yaml
+  # Allowlists entram no base; o default-deny é opt-in no overlay
+  # overlays/network-policies (#441), aplicado depois das allowlists.
+  - network-policies-allowlist.yaml

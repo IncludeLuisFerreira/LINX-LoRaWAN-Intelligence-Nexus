@@ -14,6 +14,11 @@ infra/kubernetes/linx-app-key-secret.env
 infra/kubernetes/linx-control-secrets.env
 infra/kubernetes/chirpstack-secrets.env
 infra/kubernetes/chirpstack-tls.env
+infra/kubernetes/mosquitto-secrets.env
+infra/kubernetes/chirpstack-mqtt-secrets.env
+infra/kubernetes/gateway-bridge-secrets.env
+infra/kubernetes/routing-secrets.env
+infra/kubernetes/rabbitmq-bootstrap-secrets.env
 linx_core/identity_api.env
 linx_core/control_api.env
 linx_core/services/control_api/control_api.env

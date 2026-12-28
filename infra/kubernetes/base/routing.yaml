@@ -1,0 +1,73 @@
+# Routing: consome uplinks do Mosquitto (TLS 8883) e publica no RabbitMQ.
+# Imagem publicada por .github/workflows/publish-routing-image.yml (#441).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: routing
+  namespace: linx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: routing
+  template:
+    metadata:
+      labels:
+        app: routing
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: routing
+          image: includeluisferreira/routing:dev
+          imagePullPolicy: Always
+          env:
+            - name: MQTT_BROKER_HOST
+              value: mosquitto.linx.svc.cluster.local
+            - name: MQTT_BROKER_PORT
+              value: "8883"
+            - name: MQTT_TLS_ENABLED
+              value: "true"
+            - name: MQTT_CA_CERT
+              value: /mosquitto/certs/ca.crt
+            - name: MQTT_USERNAME
+              valueFrom: {secretKeyRef: {name: routing-secrets, key: MQTT_USERNAME}}
+            - name: MQTT_PASSWORD
+              valueFrom: {secretKeyRef: {name: routing-secrets, key: MQTT_PASSWORD}}
+            - name: RABBIT_URL
+              valueFrom: {secretKeyRef: {name: routing-secrets, key: RABBIT_URL}}
+            - name: RABBIT_EXCHANGE_PREFIX
+              value: linx.telemetry
+            - name: RABBIT_AUDIT_QUEUE
+              value: linx.telemetry.audit
+          volumeMounts:
+            - name: mosquitto-ca
+              mountPath: /mosquitto/certs
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["python", "-c", "import os; os.kill(1, 0)"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import os; os.kill(1, 0)"]
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+      volumes:
+        - name: mosquitto-ca
+          secret:
+            secretName: mosquitto-tls
+            items:
+              - key: ca.crt
+                path: ca.crt

@@ -1,0 +1,211 @@
+# Mosquitto MQTT TLS (8883) do caminho de ingestão no K3s (#441).
+# Segredos: mosquitto-secrets (senhas/hashes) e mosquitto-tls (ca/server/key).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mosquitto-config
+  namespace: linx
+data:
+  mosquitto.conf: |
+    listener 8883
+    cafile /mosquitto/certs/ca.crt
+    certfile /mosquitto/certs/server.crt
+    keyfile /mosquitto/certs/server.key
+    require_certificate false
+    allow_anonymous false
+    password_file /mosquitto/config/mosquitto.passwd
+    acl_file /mosquitto/config/mosquitto.acl
+    plugin /usr/lib/mosquitto_dynamic_security.so
+    plugin_opt_config_file /mosquitto/data/dynamic-security.json
+  mosquitto.acl: |
+    user chirpstack
+    topic readwrite application/#
+    topic readwrite au915_0/#
+
+    user routing
+    topic read application/#
+
+    user healthcheck
+    topic read $SYS/broker/uptime
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mosquitto-data
+  namespace: linx
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mosquitto
+  namespace: linx
+spec:
+  replicas: 1
+  # PVC RWO: nunca dois pods montando o estado dynamic-security.json.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mosquitto
+  template:
+    metadata:
+      labels:
+        app: mosquitto
+    spec:
+      securityContext:
+        fsGroup: 1883
+        fsGroupChangePolicy: OnRootMismatch
+      initContainers:
+        - name: mosquitto-init
+          image: eclipse-mosquitto:2
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+          command: ["sh", "-eu", "-c"]
+          args:
+            - |
+              cp /etc/mosquitto-template/mosquitto.conf /mosquitto/config/mosquitto.conf
+              cp /etc/mosquitto-template/mosquitto.acl /mosquitto/config/mosquitto.acl
+              if [ ! -s /mosquitto/config/mosquitto.passwd ]; then
+                mosquitto_passwd -c -b /mosquitto/config/mosquitto.passwd "$MQTT_CHIRPSTACK_USER" "$MQTT_CHIRPSTACK_PASSWORD"
+                mosquitto_passwd -b /mosquitto/config/mosquitto.passwd "$MQTT_ROUTING_USER" "$MQTT_ROUTING_PASSWORD"
+                mosquitto_passwd -b /mosquitto/config/mosquitto.passwd "$MQTT_HEALTHCHECK_USER" "$MQTT_HEALTHCHECK_PASSWORD"
+              fi
+              chown -R 1883:1883 /mosquitto/config
+              chmod 0640 /mosquitto/config/mosquitto.passwd
+              chmod 0644 /mosquitto/config/mosquitto.conf /mosquitto/config/mosquitto.acl
+              mkdir -p /mosquitto/data
+              if [ ! -s /mosquitto/data/dynamic-security.json ]; then
+                printf '%s\n%s\n' "$MQTT_ADMIN_PASSWORD" "$MQTT_ADMIN_PASSWORD" | \
+                  mosquitto_ctrl dynsec init /mosquitto/data/dynamic-security.json "$MQTT_ADMIN_USER"
+              fi
+              chown -R 1883:1883 /mosquitto/data
+              chmod 0640 /mosquitto/data/dynamic-security.json
+          env:
+            - name: MQTT_CHIRPSTACK_USER
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_CHIRPSTACK_USER}}
+            - name: MQTT_CHIRPSTACK_PASSWORD
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_CHIRPSTACK_PASSWORD}}
+            - name: MQTT_ROUTING_USER
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_ROUTING_USER}}
+            - name: MQTT_ROUTING_PASSWORD
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_ROUTING_PASSWORD}}
+            - name: MQTT_HEALTHCHECK_USER
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_HEALTHCHECK_USER}}
+            - name: MQTT_HEALTHCHECK_PASSWORD
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_HEALTHCHECK_PASSWORD}}
+            - name: MQTT_ADMIN_USER
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_ADMIN_USER}}
+            - name: MQTT_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_ADMIN_PASSWORD}}
+          volumeMounts:
+            - name: config-template
+              mountPath: /etc/mosquitto-template
+              readOnly: true
+            - name: config
+              mountPath: /mosquitto/config
+            - name: data
+              mountPath: /mosquitto/data
+      containers:
+        - name: mosquitto
+          image: eclipse-mosquitto:2
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsUser: 1883
+            runAsGroup: 1883
+            allowPrivilegeEscalation: false
+          ports:
+            - name: mqtts
+              containerPort: 8883
+          env:
+            - name: MQTT_HEALTHCHECK_USER
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_HEALTHCHECK_USER}}
+            - name: MQTT_HEALTHCHECK_PASSWORD
+              valueFrom: {secretKeyRef: {name: mosquitto-secrets, key: MQTT_HEALTHCHECK_PASSWORD}}
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  mosquitto_sub -h localhost -p 8883 --cafile /mosquitto/certs/ca.crt
+                  -u "$MQTT_HEALTHCHECK_USER" -P "$MQTT_HEALTHCHECK_PASSWORD"
+                  -t '$SYS/broker/uptime' -C 1 -W 3 >/dev/null
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  mosquitto_sub -h localhost -p 8883 --cafile /mosquitto/certs/ca.crt
+                  -u "$MQTT_HEALTHCHECK_USER" -P "$MQTT_HEALTHCHECK_PASSWORD"
+                  -t '$SYS/broker/uptime' -C 1 -W 3 >/dev/null
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /mosquitto/config
+            - name: certs
+              mountPath: /mosquitto/certs
+              readOnly: true
+            - name: data
+              mountPath: /mosquitto/data
+      volumes:
+        - name: config-template
+          configMap:
+            name: mosquitto-config
+            defaultMode: 0444
+            items:
+              - key: mosquitto.conf
+                path: mosquitto.conf
+              - key: mosquitto.acl
+                path: mosquitto.acl
+        - name: config
+          emptyDir: {}
+        - name: certs
+          secret:
+            secretName: mosquitto-tls
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: server.crt
+                path: server.crt
+              - key: server.key
+                path: server.key
+        - name: data
+          persistentVolumeClaim:
+            claimName: mosquitto-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mosquitto
+  namespace: linx
+spec:
+  selector:
+    app: mosquitto
+  ports:
+    - name: mqtts
+      port: 8883
+      targetPort: mqtts

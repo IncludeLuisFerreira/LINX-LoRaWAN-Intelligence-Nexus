@@ -22,6 +22,9 @@ from typing import Any
 import yaml
 
 BASE_COMPOSE = Path("infra/docker-compose.base.yml")
+INGRESS_COMPOSE = Path("infra/docker-compose.yml")
+MOSQUITTO_CONF = Path("infra/configuration/mosquitto/config/mosquitto.conf")
+ROUTING_STACK = Path("tests/integration/telemetry/docker-compose.stack.yml")
 SCAN_DIRS = ("infra", "linx_core", "deploy", "client", "tests")
 SKIP_DIRS = {
     ".git",
@@ -142,6 +145,99 @@ def _validate_credentials(root: Path, base: Path) -> list[str]:
     return violations
 
 
+
+
+def _validate_mqtt_ingress(root: Path) -> list[str]:
+    """Valida o caminho de ingestão MQTT/TLS no compose (#441)."""
+    compose = root / INGRESS_COMPOSE
+    conf = root / MOSQUITTO_CONF
+    if not compose.is_file() and not conf.is_file():
+        return []
+    violations: list[str] = []
+    if not compose.is_file():
+        return [f"mqtt_compose_ausente: {INGRESS_COMPOSE} não existe"]
+    try:
+        services = _services(compose)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return [f"mqtt_compose_invalido: {INGRESS_COMPOSE}: {exc}"]
+    required = ("mosquitto", "chirpstack", "chirpstack-gateway-bridge")
+    for name in required:
+        if name not in services:
+            violations.append(f"mqtt_servico_ausente: {name} em {INGRESS_COMPOSE}")
+    mosquitto = services.get("mosquitto")
+    if isinstance(mosquitto, dict):
+        image = str(mosquitto.get("image", ""))
+        if not image.startswith("eclipse-mosquitto:"):
+            violations.append(
+                "mqtt_imagem_invalida: mosquitto deve usar eclipse-mosquitto:*"
+            )
+        ports = mosquitto.get("ports") or []
+        joined = " ".join(str(port) for port in ports)
+        if "8883" not in joined:
+            violations.append("mqtt_porta_tls: mosquitto sem porta 8883")
+        if "1883:" in joined or joined.endswith("1883"):
+            violations.append("mqtt_plaintext: mosquitto não pode expor 1883")
+        deps = mosquitto.get("depends_on") or {}
+        for dep in ("mosquitto-init", "mosquitto-dynsec-init"):
+            present = dep in deps if isinstance(deps, (dict, list)) else False
+            if not present:
+                violations.append(
+                    f"mqtt_init_ausente: mosquitto depende de {dep}"
+                )
+        networks = mosquitto.get("networks") or []
+        if NETWORK not in networks:
+            violations.append(
+                f"mqtt_rede: mosquitto deve participar de {NETWORK}"
+            )
+    chirpstack = services.get("chirpstack")
+    if isinstance(chirpstack, dict):
+        env = " ".join(str(item) for item in (chirpstack.get("environment") or []))
+        if "MQTT_BROKER_HOST=mosquitto" not in env:
+            violations.append(
+                "mqtt_chirpstack: MQTT_BROKER_HOST deve apontar para mosquitto"
+            )
+        if "mosquitto" not in (chirpstack.get("depends_on") or []):
+            violations.append("mqtt_chirpstack: depends_on mosquitto ausente")
+    bridge = services.get("chirpstack-gateway-bridge")
+    if isinstance(bridge, dict):
+        env = " ".join(str(item) for item in (bridge.get("environment") or []))
+        if "MQTT_CHIRPSTACK_PASSWORD" not in env:
+            violations.append(
+                "mqtt_bridge: credencial MQTT_CHIRPSTACK_PASSWORD obrigatória"
+            )
+        if "mosquitto" not in (bridge.get("depends_on") or []):
+            violations.append("mqtt_bridge: depends_on mosquitto ausente")
+    if not conf.is_file():
+        violations.append(f"mqtt_conf_ausente: {MOSQUITTO_CONF} não existe")
+    else:
+        text = conf.read_text(encoding="utf-8")
+        active = [
+            line.strip()
+            for line in text.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        if "listener 8883" not in active:
+            violations.append("mqtt_conf: listener 8883 obrigatório")
+        if "allow_anonymous false" not in active:
+            violations.append("mqtt_conf: allow_anonymous false obrigatório")
+        if "listener 1883" in active:
+            violations.append("mqtt_conf: listener plaintext 1883 proibido")
+    routing_stack = root / ROUTING_STACK
+    if routing_stack.is_file():
+        try:
+            routing = _services(routing_stack).get("routing")
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            routing = None
+            violations.append(f"mqtt_stack_invalido: {exc}")
+        if isinstance(routing, dict):
+            env = " ".join(str(item) for item in (routing.get("environment") or []))
+            if "MQTT_TLS_ENABLED=true" not in env:
+                violations.append("mqtt_routing: MQTT_TLS_ENABLED=true obrigatório")
+            if "MQTT_BROKER_PORT=8883" not in env:
+                violations.append("mqtt_routing: MQTT_BROKER_PORT=8883 obrigatório")
+    return violations
+
+
 def validate(root: Path) -> list[str]:
     """Retorna a lista de violações; lista vazia significa topologia válida."""
     root = Path(root)
@@ -171,6 +267,7 @@ def validate(root: Path) -> list[str]:
         violations.append(f"compose_invalido: {BASE_COMPOSE}: {exc}")
 
     violations.extend(_validate_credentials(root, base))
+    violations.extend(_validate_mqtt_ingress(root))
     return violations
 
 

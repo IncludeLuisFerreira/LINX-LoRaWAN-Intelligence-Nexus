@@ -1,0 +1,74 @@
+# Provisiona o usuário RabbitMQ dedicado `routing` no vhost `/` com permissões
+# mínimas (#441). Idempotente; regex ancorados em ^linx\.telemetry.* para não
+# tocar em amq.default/amq.*. Sem tag management.
+# Usa credenciais exclusivas do Secret rabbitmq-bootstrap-secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-routing-bootstrap
+  namespace: linx
+data:
+  bootstrap-routing-user.sh: |
+    #!/bin/sh
+    set -eu
+    API="http://rabbitmq.linx.svc.cluster.local:15672/api"
+    auth="$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASSWORD"
+    esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+    user_json=$(printf '{"password":"%s","tags":""}' "$(esc "$RABBITMQ_ROUTING_PASSWORD")")
+    i=0
+    until curl -fsS -u "$auth" "$API/aliveness-test/%2f" >/dev/null 2>&1; do
+      i=$((i+1))
+      [ "$i" -ge 60 ] && { echo "rabbitmq management not ready" >&2; exit 1; }
+      sleep 2
+    done
+    curl -fsS -u "$auth" -H 'content-type: application/json' -X PUT \
+      "$API/users/$(esc "$RABBITMQ_ROUTING_USER")" -d "$user_json" >/dev/null
+    perm='{"configure":"^linx\\.telemetry.*","write":"^linx\\.telemetry.*","read":"^linx\\.telemetry.*"}'
+    curl -fsS -u "$auth" -H 'content-type: application/json' -X PUT \
+      "$API/permissions/%2f/$(esc "$RABBITMQ_ROUTING_USER")" -d "$perm" >/dev/null
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rabbitmq-routing-bootstrap
+  namespace: linx
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: rabbitmq-routing-bootstrap
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+        - name: bootstrap
+          image: curlimages/curl:8.12.1
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "/scripts/bootstrap-routing-user.sh"]
+          env:
+            - name: RABBITMQ_ADMIN_USER
+              valueFrom: {secretKeyRef: {name: rabbitmq-bootstrap-secrets, key: RABBITMQ_ADMIN_USER}}
+            - name: RABBITMQ_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: rabbitmq-bootstrap-secrets, key: RABBITMQ_ADMIN_PASSWORD}}
+            - name: RABBITMQ_ROUTING_USER
+              valueFrom: {secretKeyRef: {name: rabbitmq-bootstrap-secrets, key: RABBITMQ_ROUTING_USER}}
+            - name: RABBITMQ_ROUTING_PASSWORD
+              valueFrom: {secretKeyRef: {name: rabbitmq-bootstrap-secrets, key: RABBITMQ_ROUTING_PASSWORD}}
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+      volumes:
+        - name: script
+          configMap:
+            name: rabbitmq-routing-bootstrap
+            defaultMode: 0555

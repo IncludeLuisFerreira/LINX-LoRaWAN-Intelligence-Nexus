@@ -36,6 +36,30 @@ spec:
           env:
             - name: CHIRPSTACK_CA_CERT
               value: /etc/chirpstack-ca/ca.crt
+            # Dynamic Security do Mosquitto (#441): provisiona clients por tenant.
+            - name: MOSQUITTO_ADMIN_HOST
+              value: mosquitto.linx.svc.cluster.local
+            - name: MOSQUITTO_ADMIN_PORT
+              value: "8883"
+            - name: MOSQUITTO_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mosquitto-secrets
+                  key: MQTT_ADMIN_USER
+            - name: MOSQUITTO_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mosquitto-secrets
+                  key: MQTT_ADMIN_PASSWORD
+            - name: MOSQUITTO_ADMIN_USE_TLS
+              value: "true"
+            - name: MOSQUITTO_ADMIN_CA_CERT
+              value: /etc/mosquitto-ca/ca.crt
+            - name: MOSQUITTO_TENANT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: mosquitto-secrets
+                  key: MOSQUITTO_TENANT_SECRET
             # API externa (#375): segredos no linx-control-secrets. O
             # EDGE_SERVICE_TOKEN continua vindo do linx-secrets compartilhado.
             - name: LINX_KEY_PEPPER
@@ -79,6 +103,9 @@ spec:
             - name: grpc-client-tls
               mountPath: /etc/grpc-client
               readOnly: true
+            - name: mosquitto-ca
+              mountPath: /etc/mosquitto-ca
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /health
@@ -116,6 +143,12 @@ spec:
                 path: client.crt
               - key: client.key
                 path: client.key
+        - name: mosquitto-ca
+          secret:
+            secretName: mosquitto-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
 ---
 apiVersion: v1
 kind: Service

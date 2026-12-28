@@ -29,3 +29,33 @@ patches:
             port: 80
             targetPort: http
             nodePort: 30081
+  # Fallback do LoadBalancer UDP 1700 (#441) para clusters sem servicelb UDP.
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: chirpstack-gateway-bridge
+        namespace: linx
+      spec:
+        type: NodePort
+        ports:
+          - name: semtech-udp
+            port: 1700
+            targetPort: semtech-udp
+            protocol: UDP
+            nodePort: 30170
+  # Basics Station opcional (#441): expõe 3001 via NodePort 30301.
+  - patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: chirpstack-gateway-bridge-basicstation
+        namespace: linx
+      spec:
+        type: NodePort
+        ports:
+          - name: basicstation
+            port: 3001
+            targetPort: basicstation
+            protocol: TCP
+            nodePort: 30301

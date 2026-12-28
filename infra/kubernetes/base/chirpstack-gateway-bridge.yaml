@@ -1,0 +1,218 @@
+# Gateway Bridge Semtech UDP (1700/udp) + Basics Station (3001/tcp), (#441).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chirpstack-gateway-bridge-config
+  namespace: linx
+data:
+  chirpstack-gateway-bridge.toml: |
+    [integration.mqtt.auth.generic]
+    servers=["ssl://mosquitto.linx.svc.cluster.local:8883"]
+    username=""
+    password=""
+    ca_cert="/mosquitto/certs/ca.crt"
+
+    [integration.mqtt]
+    event_topic_template="au915_0/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+    state_topic_template="au915_0/gateway/{{ .GatewayID }}/state/{{ .StateType }}"
+    command_topic_template="au915_0/gateway/{{ .GatewayID }}/command/#"
+
+    [backend]
+    type="semtech_udp"
+
+      [backend.semtech_udp]
+      udp_bind="0.0.0.0:1700"
+  chirpstack-gateway-bridge-basicstation-au915_0.toml: |
+    # See https://www.chirpstack.io/gateway-bridge/install/config/ for a full
+    # configuration example and documentation.
+
+    [integration.mqtt.auth.generic]
+    servers=["ssl://mosquitto:8883"]
+    username=""
+    password=""
+    ca_cert="/mosquitto/certs/ca.crt"
+
+    [integration.mqtt]
+    event_topic_template="au915_0/gateway/{{ .GatewayID }}/event/{{ .EventType }}"
+    state_topic_template="au915_0/gateway/{{ .GatewayID }}/state/{{ .StateType }}"
+    command_topic_template="au915_0/gateway/{{ .GatewayID }}/command/#"
+
+    [backend]
+    type="basic_station"
+
+      [backend.basic_station]
+      bind=":3001"
+      tls_cert=""
+      tls_key=""
+      ca_cert=""
+
+      region="AU915"
+      frequency_min=915000000
+      frequency_max=928000000
+
+
+      [[backend.basic_station.concentrators]]
+
+        [backend.basic_station.concentrators.multi_sf]
+        frequencies=[
+          915200000,
+          915400000,
+          915600000,
+          915800000,
+          916000000,
+          916200000,
+          916400000,
+          916600000,
+        ]
+      
+        [backend.basic_station.concentrators.lora_std]
+        frequency=915900000
+        bandwidth=500000  
+        spreading_factor=8
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chirpstack-gateway-bridge
+  namespace: linx
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: chirpstack-gateway-bridge
+  template:
+    metadata:
+      labels:
+        app: chirpstack-gateway-bridge
+    spec:
+      containers:
+        - name: gateway-bridge
+          image: chirpstack/chirpstack-gateway-bridge:4
+          imagePullPolicy: IfNotPresent
+          args: ["-c", "/etc/chirpstack-gateway-bridge/chirpstack-gateway-bridge.toml"]
+          ports:
+            - name: semtech-udp
+              containerPort: 1700
+              protocol: UDP
+          env:
+            - name: INTEGRATION__MQTT__AUTH__GENERIC__USERNAME
+              valueFrom: {secretKeyRef: {name: gateway-bridge-secrets, key: MQTT_USERNAME}}
+            - name: INTEGRATION__MQTT__AUTH__GENERIC__PASSWORD
+              valueFrom: {secretKeyRef: {name: gateway-bridge-secrets, key: MQTT_PASSWORD}}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/chirpstack-gateway-bridge
+              readOnly: true
+            - name: mosquitto-ca
+              mountPath: /mosquitto/certs
+              readOnly: true
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+      volumes:
+        - name: config
+          configMap:
+            name: chirpstack-gateway-bridge-config
+            items:
+              - key: chirpstack-gateway-bridge.toml
+                path: chirpstack-gateway-bridge.toml
+        - name: mosquitto-ca
+          secret:
+            secretName: mosquitto-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chirpstack-gateway-bridge
+  namespace: linx
+spec:
+  # Gateways Semtech UDP compartilhados. Em k3s o servicelb atende UDP;
+  # se o cluster não tiver LoadBalancer use o overlay nodeport (30170/udp).
+  type: LoadBalancer
+  selector:
+    app: chirpstack-gateway-bridge
+  ports:
+    - name: semtech-udp
+      port: 1700
+      targetPort: semtech-udp
+      protocol: UDP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chirpstack-gateway-bridge-basicstation
+  namespace: linx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chirpstack-gateway-bridge-basicstation
+  template:
+    metadata:
+      labels:
+        app: chirpstack-gateway-bridge-basicstation
+    spec:
+      containers:
+        - name: basicstation
+          image: chirpstack/chirpstack-gateway-bridge:4
+          imagePullPolicy: IfNotPresent
+          args: ["-c", "/etc/chirpstack-gateway-bridge/chirpstack-gateway-bridge-basicstation-au915_0.toml"]
+          ports:
+            - name: basicstation
+              containerPort: 3001
+          env:
+            - name: INTEGRATION__MQTT__AUTH__GENERIC__USERNAME
+              valueFrom: {secretKeyRef: {name: gateway-bridge-secrets, key: MQTT_USERNAME}}
+            - name: INTEGRATION__MQTT__AUTH__GENERIC__PASSWORD
+              valueFrom: {secretKeyRef: {name: gateway-bridge-secrets, key: MQTT_PASSWORD}}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/chirpstack-gateway-bridge
+              readOnly: true
+            - name: mosquitto-ca
+              mountPath: /mosquitto/certs
+              readOnly: true
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+      volumes:
+        - name: config
+          configMap:
+            name: chirpstack-gateway-bridge-config
+            items:
+              - key: chirpstack-gateway-bridge-basicstation-au915_0.toml
+                path: chirpstack-gateway-bridge-basicstation-au915_0.toml
+        - name: mosquitto-ca
+          secret:
+            secretName: mosquitto-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chirpstack-gateway-bridge-basicstation
+  namespace: linx
+spec:
+  # Opcional: exponha via NodePort 30301 (overlay nodeport) se usar Basics Station.
+  type: ClusterIP
+  selector:
+    app: chirpstack-gateway-bridge-basicstation
+  ports:
+    - name: basicstation
+      port: 3001
+      targetPort: basicstation
