@@ -44,8 +44,12 @@ Erros são mapeados para status gRPC: `INVALID_ARGUMENT` (`app_id` inválido),
 5. Sorteia uma porta no range `PROVISION_PORT_MIN`–`PROVISION_PORT_MAX`,
    consultando portas publicadas e tentando novamente em colisão.
 6. Sobe `PROVISION_IMAGE` com `restart=unless-stopped`,
-   `no-new-privileges:true`, porta `PROVISION_CONTAINER_PORT` publicada em
-   `PROVISION_BIND_HOST:<porta>`.
+   `no-new-privileges:true`, `cap_drop=ALL`, rootfs `read_only`, tmpfs em
+   `/tmp`, limites de CPU/RAM/PIDs, porta `PROVISION_CONTAINER_PORT` publicada
+   em `PROVISION_BIND_HOST:<porta>`.
+7. Containers legados sem esse perfil de isolamento são recusados com
+   `FAILED_PRECONDITION`; recrie explicitamente via deprovision + reprovision.
+   Detalhes de runtime/produção em `docs/runbooks/docker-provisioner-runtime.md`.
 
 Variáveis injetadas no container do tenant:
 
@@ -80,7 +84,16 @@ Não usa Postgres, RabbitMQ nem Redis.
 
 | Variável | Descrição | Default |
 | -------- | --------- | ------- |
+| `ENVIRONMENT` | `development`/`staging`/`production`; produção exige mTLS. | `development` |
 | `GRPC_HOST` / `GRPC_PORT` | Bind do servidor gRPC. | `0.0.0.0` / `50052` |
+| `GRPC_TLS_CA_CERT_PATH` / `GRPC_TLS_CERT_CHAIN_PATH` / `GRPC_TLS_PRIVATE_KEY_PATH` | Certificados mTLS do servidor; obrigatórios em produção. | vazio |
+| `GRPC_ALLOW_INSECURE` | Permite texto claro apenas em dev/testes (rejeitado em produção). | `false` |
+| `GRPC_INSECURE_PORT` | Porta legada opcional da fase 1 do rollout (dev/staging). | `0` |
+| `DOCKER_HOST` / `DOCKER_TLS_VERIFY` / `DOCKER_CERT_PATH` | Daemon Docker dedicado via TLS mútuo (`tcp://host:2376`). | — |
+| `PROVISION_MEM_LIMIT` / `PROVISION_CPU_LIMIT` / `PROVISION_PIDS_LIMIT` | Limites por container tenant. | `256m` / `0.25` / `128` |
+| `PROVISION_READ_ONLY_ROOTFS` / `PROVISION_TMPFS_SIZE` | Rootfs read-only e tmpfs `/tmp` (`noexec,nosuid,nodev`) do container tenant. | `true` / `16m` |
+| `PROVISION_USER` | Usuário não-root explícito do container tenant. | `1000:1000` |
+| `PROVISION_NETWORK_INTERNAL` / `PROVISION_EGRESS_NETWORK` | Rede da app `internal` (sem egress) e rede de egress administrativa opcional allowlisted. | `true` / vazio |
 | `PROVISIONER_SERVICE_TOKEN` | Token que autentica chamadas gRPC (≥ 32 chars). | obrigatório |
 | `APP_SERVICE_TOKEN_PEPPER` | Pepper HMAC do token da aplicação (≥ 32 chars, distinto dos demais). | obrigatório |
 | `PROVISION_IMAGE` | Imagem do tenant. | `linx-tenant-app:latest` |

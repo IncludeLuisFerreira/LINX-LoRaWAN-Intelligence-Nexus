@@ -80,6 +80,7 @@ def _client(target: str, *, provisioner_service_token: str = TOKEN):
         target=target,
         provisioner_service_token=provisioner_service_token,
         timeout=2.0,
+        allow_insecure=True,
     )
 
 
@@ -181,3 +182,179 @@ def test_deprovision_fails_closed_without_provisioner_service_token():
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.grpc_code is None
+
+
+def test_client_fails_closed_without_tls_or_allow_insecure():
+    client = DockerProvisionerClient(
+        target="127.0.0.1:1",
+        provisioner_service_token=TOKEN,
+        timeout=0.1,
+    )
+    try:
+        with pytest.raises(ProvisionerClientError) as exc_info:
+            client.provision(APP_ID)
+    finally:
+        client.close()
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.grpc_code is None
+
+
+def test_client_rejects_partial_tls_paths(tmp_path):
+    ca = tmp_path / "ca.crt"
+    ca.write_text("not-used")
+    client = DockerProvisionerClient(
+        target="127.0.0.1:1",
+        provisioner_service_token=TOKEN,
+        timeout=0.1,
+        ca_cert_path=str(ca),
+    )
+    try:
+        with pytest.raises(ProvisionerClientError, match="parcial"):
+            client.provision(APP_ID)
+    finally:
+        client.close()
+
+
+def test_client_mtls_real_handshake(tmp_path):
+    import datetime
+    import ipaddress
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    def _name(cn: str) -> x509.Name:
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(_name("linx-test-ca"))
+        .issuer_name(_name("linx-test-ca"))
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(
+            x509.BasicConstraints(ca=True, path_length=None), critical=True
+        )
+        .sign(ca_key, hashes.SHA256())
+    )
+
+    def _leaf(cn: str, *, client: bool):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(_name(cn))
+            .issuer_name(ca_cert.subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now)
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(
+                x509.BasicConstraints(ca=False, path_length=None),
+                critical=True,
+            )
+            .add_extension(
+                x509.ExtendedKeyUsage(
+                    [
+                        (
+                            ExtendedKeyUsageOID.CLIENT_AUTH
+                            if client
+                            else ExtendedKeyUsageOID.SERVER_AUTH
+                        )
+                    ]
+                ),
+                critical=True,
+            )
+        )
+        if not client:
+            builder = builder.add_extension(
+                x509.SubjectAlternativeName(
+                    [
+                        x509.DNSName("localhost"),
+                        x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
+                    ]
+                ),
+                critical=False,
+            )
+        return key, builder.sign(ca_key, hashes.SHA256())
+
+    def _write(path, data: bytes) -> str:
+        path.write_bytes(data)
+        return str(path)
+
+    def _pem_key(key) -> bytes:
+        return key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+
+    server_key, server_cert = _leaf("docker-provisioner", client=False)
+    client_key, client_cert = _leaf("linx-client", client=True)
+    ca_path = _write(
+        tmp_path / "ca.crt",
+        ca_cert.public_bytes(serialization.Encoding.PEM),
+    )
+    server_cert_path = _write(
+        tmp_path / "server.crt",
+        server_cert.public_bytes(serialization.Encoding.PEM),
+    )
+    server_key_path = _write(tmp_path / "server.key", _pem_key(server_key))
+    client_cert_path = _write(
+        tmp_path / "client.crt",
+        client_cert.public_bytes(serialization.Encoding.PEM),
+    )
+    client_key_path = _write(tmp_path / "client.key", _pem_key(client_key))
+
+    servicer = FakeProvisionerServicer()
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    linx_docker_provisioner_pb2_grpc.add_DockerProvisionerServicer_to_server(
+        servicer, server
+    )
+    creds = grpc.ssl_server_credentials(
+        [
+            (
+                open(server_key_path, "rb").read(),
+                open(server_cert_path, "rb").read(),
+            )
+        ],
+        root_certificates=open(ca_path, "rb").read(),
+        require_client_auth=True,
+    )
+    port = server.add_secure_port("127.0.0.1:0", creds)
+    server.start()
+    client = DockerProvisionerClient(
+        target=f"localhost:{port}",
+        provisioner_service_token=TOKEN,
+        timeout=2.0,
+        ca_cert_path=ca_path,
+        client_cert_path=client_cert_path,
+        client_key_path=client_key_path,
+    )
+    try:
+        result = client.provision(APP_ID)
+        assert result.container_id == "container-1"
+        assert ("authorization", f"Bearer {TOKEN}") in servicer.metadata
+    finally:
+        client.close()
+        server.stop(0)
+
+
+def test_client_rejects_allow_insecure_in_production():
+    client = DockerProvisionerClient(
+        target="127.0.0.1:1",
+        provisioner_service_token=TOKEN,
+        timeout=0.1,
+        allow_insecure=True,
+        environment="production",
+    )
+    try:
+        with pytest.raises(ProvisionerClientError, match="produção"):
+            client.provision(APP_ID)
+    finally:
+        client.close()

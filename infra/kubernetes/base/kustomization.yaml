@@ -12,6 +12,7 @@ resources:
   - integration-edge.yaml
   - api-gateway.yaml
   - docker-provisioner.yaml
+  - docker-provisioner-networkpolicy.yaml
   - frontend.yaml
   - jobs-worker.yaml
   - jobs-status-worker.yaml

@@ -1,0 +1,43 @@
+# Isolamento de rede do docker-provisioner (#440).
+# Ingress: somente jobs-worker e control-api no namespace linx alcançam 50052.
+# Egress: apenas DNS do cluster e o Docker daemon dedicado em 2376/TLS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: docker-provisioner
+  namespace: linx
+spec:
+  podSelector:
+    matchLabels:
+      app: docker-provisioner
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: ["jobs-worker", "control-api"]
+      ports:
+        - protocol: TCP
+          port: 50052
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            # Restrito à porta 2376/TLS; em produção restrinja o CIDR ao
+            # host/VM dedicado via patch/overlay (ver runbook).
+            cidr: 0.0.0.0/0
+      ports:
+        - protocol: TCP
+          port: 2376

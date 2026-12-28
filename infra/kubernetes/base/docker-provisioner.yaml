@@ -1,9 +1,10 @@
-# Provisioner Docker por aplicação.
+# Provisioner Docker por aplicação (#440).
 #
-# ATENÇÃO: este Deployment usa Docker-in-Docker com privileged: true. Em um
-# cluster compartilhado, um comprometimento do container do tenant pode escapar
-# para o nó. Use apenas em laboratório/dev; em produção prefira uma instância
-# dedicada ou um runtime isolado.
+# Arquitetura de produção: este Deployment NÃO executa Docker-in-Docker. O
+# provisioner fala com o Docker daemon de um host/VM/nó dedicado via
+# DOCKER_HOST=tcp://...:2376 com TLS mútuo (Secret docker-provisioner-docker-tls).
+# Os containers dos tenants e as portas 8100-9100 ficam nesse host dedicado,
+# fora do cluster compartilhado. Ver docs/runbooks/docker-provisioner-runtime.md.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -21,60 +22,75 @@ spec:
       labels:
         app: docker-provisioner
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
-        - name: dind
-          image: docker:27-dind
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            privileged: true
-          env:
-            - name: DOCKER_TLS_CERTDIR
-              value: ""
-          args:
-            - --host=tcp://0.0.0.0:2375
-            - --host=unix:///var/run/docker.sock
-            - --tls=false
-          volumeMounts:
-            - name: dind-storage
-              mountPath: /var/lib/docker
-            - name: dind-run
-              mountPath: /var/run
-          readinessProbe:
-            exec:
-              command: ["docker", "info"]
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 5
-          resources:
-            requests:
-              cpu: 50m
-              memory: 128Mi
-            limits:
-              cpu: 500m
-              memory: 512Mi
         - name: provisioner
           image: includeluisferreira/docker-provisioner:dev
           imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           envFrom:
             - configMapRef:
                 name: linx-config
-            - secretRef:
-                name: linx-secrets
           env:
+            # Secret dedicado do provisioner; não herda linx-secrets.
+            - name: APP_SERVICE_TOKEN_PEPPER
+              valueFrom:
+                secretKeyRef:
+                  name: docker-provisioner-secrets
+                  key: APP_SERVICE_TOKEN_PEPPER
+            - name: PROVISIONER_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: docker-provisioner-secrets
+                  key: PROVISIONER_SERVICE_TOKEN
+            # Host/CIDR do Docker dedicado vêm do Secret específico do
+            # ambiente (docker-provisioner-secrets), sem placeholder fixo.
             - name: DOCKER_HOST
-              value: tcp://127.0.0.1:2375
+              valueFrom:
+                secretKeyRef:
+                  name: docker-provisioner-secrets
+                  key: DOCKER_HOST
+            - name: PROVISION_BIND_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: docker-provisioner-secrets
+                  key: PROVISION_BIND_HOST
+            - name: DOCKER_TLS_VERIFY
+              value: "1"
+            - name: DOCKER_CERT_PATH
+              value: /certs/docker
             - name: GRPC_HOST
               value: 0.0.0.0
             - name: GRPC_PORT
               value: "50052"
+            - name: GRPC_TLS_CA_CERT_PATH
+              value: /certs/grpc/ca.crt
+            - name: GRPC_TLS_CERT_CHAIN_PATH
+              value: /certs/grpc/server.crt
+            - name: GRPC_TLS_PRIVATE_KEY_PATH
+              value: /certs/grpc/server.key
+            - name: GRPC_ALLOW_INSECURE
+              value: "false"
             - name: ENVIRONMENT
               value: production
             - name: LOG_LEVEL
               value: INFO
             - name: PROVISION_IMAGE
               value: includeluisferreira/linx-tenant-app:latest
-            - name: PROVISION_BIND_HOST
-              value: 0.0.0.0
+            # ENV de teste/rede vêm do Secret; tráfego de tenants 8100-9100
+            # é publicado no IP privado do host dedicado e filtrado por
+            # firewall/allowlist (sem TLS terminado pelo provisioner).
             - name: PROVISION_PORT_MIN
               value: "8100"
             - name: PROVISION_PORT_MAX
@@ -83,6 +99,22 @@ spec:
               value: linx-app
             - name: PROVISION_CONTAINER_PORT
               value: "8000"
+            - name: PROVISION_USER
+              value: "1000:1000"
+            - name: PROVISION_NETWORK_INTERNAL
+              value: "true"
+            - name: PROVISION_EGRESS_NETWORK
+              value: ""
+            - name: PROVISION_MEM_LIMIT
+              value: 256m
+            - name: PROVISION_CPU_LIMIT
+              value: "0.25"
+            - name: PROVISION_PIDS_LIMIT
+              value: "128"
+            - name: PROVISION_READ_ONLY_ROOTFS
+              value: "true"
+            - name: PROVISION_TMPFS_SIZE
+              value: 16m
           ports:
             - name: grpc
               containerPort: 50052
@@ -98,12 +130,42 @@ spec:
             limits:
               cpu: 250m
               memory: 192Mi
+          volumeMounts:
+            - name: grpc-tls
+              mountPath: /certs/grpc
+              readOnly: true
+            - name: docker-tls
+              mountPath: /certs/docker
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
-        - name: dind-storage
+        - name: grpc-tls
+          secret:
+            secretName: linx-grpc-tls
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: server.crt
+                path: server.crt
+              - key: server.key
+                path: server.key
+        - name: docker-tls
+          secret:
+            secretName: docker-provisioner-docker-tls
+            defaultMode: 0440
+            items:
+              - key: ca.pem
+                path: ca.pem
+              - key: cert.pem
+                path: cert.pem
+              - key: key.pem
+                path: key.pem
+        - name: tmp
           emptyDir:
-            sizeLimit: 5Gi
-        - name: dind-run
-          emptyDir: {}
+            medium: Memory
+            sizeLimit: 16Mi
 ---
 apiVersion: v1
 kind: Service

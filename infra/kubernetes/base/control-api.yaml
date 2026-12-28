@@ -15,6 +15,8 @@ spec:
       labels:
         app: control-api
     spec:
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: control-api
           image: includeluisferreira/control-api:dev
@@ -62,9 +64,20 @@ spec:
               value: "604800"
             - name: ENVIRONMENT
               value: production
+            - name: PROVISIONER_GRPC_CA_CERT_PATH
+              value: /etc/grpc-client/ca.crt
+            - name: PROVISIONER_GRPC_CLIENT_CERT_PATH
+              value: /etc/grpc-client/client.crt
+            - name: PROVISIONER_GRPC_CLIENT_KEY_PATH
+              value: /etc/grpc-client/client.key
+            - name: PROVISIONER_GRPC_ALLOW_INSECURE
+              value: "false"
           volumeMounts:
             - name: chirpstack-tls
               mountPath: /etc/chirpstack-ca
+              readOnly: true
+            - name: grpc-client-tls
+              mountPath: /etc/grpc-client
               readOnly: true
           readinessProbe:
             httpGet:
@@ -92,6 +105,17 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
+        - name: grpc-client-tls
+          secret:
+            secretName: linx-grpc-tls
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: client.crt
+                path: client.crt
+              - key: client.key
+                path: client.key
 ---
 apiVersion: v1
 kind: Service

@@ -859,6 +859,10 @@ offline.
   com ALPN h2 e Service `chirpstack:8443`). Requer os Secrets
   `chirpstack-secrets` e `chirpstack-tls`; sem eles tenant/application/device
   falham no startup da API.
-- O `docker-provisioner` usa Docker-in-Docker com `privileged: true` em
-  `base/docker-provisioner.yaml`. Isso é aceitável apenas em laboratório/dev;
-  em produção use um host/instância dedicada.
+- O `docker-provisioner` não usa DinD/`privileged` no manifest base (#440):
+  conecta-se a um Docker daemon em host/VM/nó dedicado via `DOCKER_HOST` TLS
+  (Secret `docker-provisioner-docker-tls`), com mTLS gRPC (`linx-grpc-tls`) e
+  Secret dedicado `docker-provisioner-secrets`; portas `8100-9100` ficam no
+  host dedicado com firewall/allowlist. O overlay
+  `overlays/dev-dind-rootless` é opt-in apenas para laboratório. Ver
+  `docs/runbooks/docker-provisioner-runtime.md`.

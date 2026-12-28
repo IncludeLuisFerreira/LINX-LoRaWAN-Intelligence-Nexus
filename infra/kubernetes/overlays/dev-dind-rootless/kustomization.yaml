@@ -1,0 +1,159 @@
+# Overlay EXCLUSIVO de desenvolvimento/laboratório (#440).
+# Sobe DinD rootless opt-in com privileged explícito e hostNetwork para expor
+# as portas 8100-9100 publicadas pelo daemon no nó. NUNCA usar em produção.
+# Neste overlay o gRPC é texto claro explícito (GRPC_ALLOW_INSECURE=true) e os
+# clientes jobs-worker/control-api são ajustados para o mesmo modo em dev.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      kind: Deployment
+      name: docker-provisioner
+      namespace: linx
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: docker-provisioner
+        namespace: linx
+      spec:
+        template:
+          spec:
+            hostNetwork: true
+            dnsPolicy: ClusterFirstWithHostNet
+            containers:
+              - name: dind-rootless
+                image: docker:27-dind-rootless
+                imagePullPolicy: IfNotPresent
+                securityContext:
+                  privileged: true
+                  readOnlyRootFilesystem: true
+                  allowPrivilegeEscalation: true
+                env:
+                  - name: DOCKER_TLS_CERTDIR
+                    value: ""
+                  - name: DOCKER_STORAGE_DRIVER
+                    value: fuse-overlayfs
+                args:
+                  - --host=tcp://127.0.0.1:2376
+                  - --tls=false
+                volumeMounts:
+                  - name: dind-data
+                    mountPath: /home/rootless/.local/share/docker
+                  - name: dind-run
+                    mountPath: /run
+                  - name: dind-tmp
+                    mountPath: /tmp
+                resources:
+                  requests:
+                    cpu: 50m
+                    memory: 128Mi
+                  limits:
+                    cpu: 500m
+                    memory: 512Mi
+              - name: provisioner
+                env:
+                  - name: DOCKER_HOST
+                    value: tcp://127.0.0.1:2376
+                    valueFrom: null
+                  - name: PROVISION_BIND_HOST
+                    value: "0.0.0.0"
+                    valueFrom: null
+                  - name: DOCKER_TLS_VERIFY
+                    value: "0"
+                  - name: DOCKER_CERT_PATH
+                    value: ""
+                  - name: GRPC_TLS_CA_CERT_PATH
+                    value: ""
+                  - name: GRPC_TLS_CERT_CHAIN_PATH
+                    value: ""
+                  - name: GRPC_TLS_PRIVATE_KEY_PATH
+                    value: ""
+                  - name: GRPC_INSECURE_PORT
+                    value: "0"
+                  - name: GRPC_ALLOW_INSECURE
+                    value: "true"
+                  - name: ENVIRONMENT
+                    value: development
+            volumes:
+              - name: dind-data
+                emptyDir:
+                  sizeLimit: 5Gi
+              - name: dind-run
+                emptyDir:
+                  sizeLimit: 256Mi
+              - name: dind-tmp
+                emptyDir:
+                  sizeLimit: 256Mi
+              - name: grpc-tls
+                secret:
+                  secretName: linx-grpc-tls
+                  optional: true
+              - name: docker-tls
+                secret:
+                  secretName: docker-provisioner-docker-tls
+                  optional: true
+  - target:
+      kind: Deployment
+      name: jobs-worker
+      namespace: linx
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: jobs-worker
+        namespace: linx
+      spec:
+        template:
+          spec:
+            containers:
+              - name: jobs-worker
+                env:
+                  - name: ENVIRONMENT
+                    value: development
+                  - name: PROVISIONER_GRPC_CA_CERT_PATH
+                    value: ""
+                  - name: PROVISIONER_GRPC_CLIENT_CERT_PATH
+                    value: ""
+                  - name: PROVISIONER_GRPC_CLIENT_KEY_PATH
+                    value: ""
+                  - name: PROVISIONER_GRPC_ALLOW_INSECURE
+                    value: "true"
+            volumes:
+              - name: grpc-client-tls
+                secret:
+                  secretName: linx-grpc-tls
+                  optional: true
+  - target:
+      kind: Deployment
+      name: control-api
+      namespace: linx
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: control-api
+        namespace: linx
+      spec:
+        template:
+          spec:
+            containers:
+              - name: control-api
+                env:
+                  - name: ENVIRONMENT
+                    value: development
+                  - name: PROVISIONER_GRPC_CA_CERT_PATH
+                    value: ""
+                  - name: PROVISIONER_GRPC_CLIENT_CERT_PATH
+                    value: ""
+                  - name: PROVISIONER_GRPC_CLIENT_KEY_PATH
+                    value: ""
+                  - name: PROVISIONER_GRPC_ALLOW_INSECURE
+                    value: "true"
+            volumes:
+              - name: grpc-client-tls
+                secret:
+                  secretName: linx-grpc-tls
+                  optional: true

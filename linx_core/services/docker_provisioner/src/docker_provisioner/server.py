@@ -156,6 +156,14 @@ class DockerProvisionerServicer(
                     network_prefix=settings.provision_network_prefix,
                     container_port=settings.provision_container_port,
                     app_service_token_pepper=settings.app_service_token_pepper,
+                    mem_limit=settings.provision_mem_limit,
+                    cpu_limit=settings.provision_cpu_limit,
+                    pids_limit=settings.provision_pids_limit,
+                    read_only_rootfs=settings.provision_read_only_rootfs,
+                    tmpfs_size=settings.provision_tmpfs_size,
+                    user=settings.provision_user,
+                    network_internal=settings.provision_network_internal,
+                    egress_network=settings.provision_egress_network,
                 )
             finally:
                 # Cada requisição cria um DockerClient; fecha a sessão HTTP
@@ -229,10 +237,86 @@ def _build_bind_address(host: str, port: int) -> str:
     return f"{host}:{port}"
 
 
+def _is_production() -> bool:
+    return (settings.environment or "").strip().lower() == "production"
+
+
+def _tls_paths() -> tuple[str, str, str]:
+    return (
+        (settings.grpc_tls_ca_cert_path or "").strip(),
+        (settings.grpc_tls_cert_chain_path or "").strip(),
+        (settings.grpc_tls_private_key_path or "").strip(),
+    )
+
+
+def ensure_grpc_transport() -> None:
+    """Valida a configuração de transporte antes de fazer bind.
+
+    Produção falha fechada sem mTLS completo e rejeita modo inseguro. Em
+    dev/staging, TLS parcial também falha; texto claro só é aceito com
+    GRPC_ALLOW_INSECURE=true explícito.
+    """
+    ca_path, cert_path, key_path = _tls_paths()
+    configured = [bool(path) for path in (ca_path, cert_path, key_path)]
+    tls_complete = all(configured)
+    if _is_production():
+        if settings.grpc_allow_insecure:
+            raise RuntimeError(
+                "GRPC_ALLOW_INSECURE não é permitido em produção."
+            )
+        if not tls_complete:
+            raise RuntimeError(
+                "Produção exige mTLS gRPC completo: configure "
+                "GRPC_TLS_CA_CERT_PATH, GRPC_TLS_CERT_CHAIN_PATH e "
+                "GRPC_TLS_PRIVATE_KEY_PATH."
+            )
+        return
+    if any(configured) and not tls_complete:
+        raise RuntimeError(
+            "Configuração mTLS parcial: configure juntos "
+            "GRPC_TLS_CA_CERT_PATH, GRPC_TLS_CERT_CHAIN_PATH e "
+            "GRPC_TLS_PRIVATE_KEY_PATH."
+        )
+    if not tls_complete and not settings.grpc_allow_insecure:
+        raise RuntimeError(
+            "mTLS não configurado. Configure os caminhos TLS ou, apenas em "
+            "desenvolvimento/testes, GRPC_ALLOW_INSECURE=true."
+        )
+
+
+def _read_tls_file(path: str, label: str) -> bytes:
+    try:
+        with open(path, "rb") as handle:
+            content = handle.read()
+    except OSError as err:
+        raise RuntimeError(
+            f"Não foi possível ler {label} em {path}: {err}"
+        ) from err
+    if not content:
+        raise RuntimeError(f"Arquivo de {label} vazio: {path}")
+    return content
+
+
+def _build_server_credentials(
+    ca_path: str, cert_path: str, key_path: str
+) -> grpc.ServerCredentials:
+    return grpc.ssl_server_credentials(
+        [
+            (
+                _read_tls_file(key_path, "chave privada"),
+                _read_tls_file(cert_path, "certificado"),
+            )
+        ],
+        root_certificates=_read_tls_file(ca_path, "CA"),
+        require_client_auth=True,
+    )
+
+
 def create_server(
     servicer: DockerProvisionerServicer | None = None,
 ) -> grpc.Server:
-    """Cria o servidor gRPC e faz bind no endereço configurado."""
+    """Cria o servidor gRPC com mTLS (ou inseguro só em dev explícito)."""
+    ensure_grpc_transport()
     server = grpc.server(futures.ThreadPoolExecutor(max_workers=10))
     if servicer is None:
         servicer = DockerProvisionerServicer()
@@ -241,17 +325,49 @@ def create_server(
     )
 
     bind_address = _build_bind_address(settings.grpc_host, settings.grpc_port)
+    ca_path, cert_path, key_path = _tls_paths()
+    if all((ca_path, cert_path, key_path)):
+        credentials = _build_server_credentials(ca_path, cert_path, key_path)
+        port = server.add_secure_port(bind_address, credentials)
+        if port == 0:
+            raise RuntimeError(
+                "Não foi possível fazer bind mTLS do servidor gRPC em "
+                f"{bind_address}"
+            )
+        logger.info("Servindo gRPC com mTLS em %s", bind_address)
+        # Fase 1 do rollout: porta legada opcional em texto claro, somente
+        # fora de produção e com opt-in explícito.
+        insecure_port = settings.grpc_insecure_port
+        if settings.grpc_allow_insecure and insecure_port:
+            if insecure_port == settings.grpc_port:
+                raise RuntimeError(
+                    "GRPC_INSECURE_PORT deve ser diferente de GRPC_PORT."
+                )
+            legacy_address = _build_bind_address(
+                settings.grpc_host, insecure_port
+            )
+            legacy_bound = server.add_insecure_port(legacy_address)
+            if legacy_bound == 0:
+                raise RuntimeError(
+                    "Não foi possível fazer bind legado em "
+                    f"{legacy_address}"
+                )
+            logger.warning(
+                "Porta gRPC legada sem TLS habilitada em %s "
+                "(GRPC_ALLOW_INSECURE=true, apenas rollout dev/staging).",
+                legacy_address,
+            )
+        return server
+
     port = server.add_insecure_port(bind_address)
     if port == 0:
         raise RuntimeError(
             f"Não foi possível fazer bind do servidor gRPC em "
             f"{bind_address}"
         )
-
     logger.warning(
-        "Servindo gRPC em modo inseguro em %s. A autorização por "
-        "metadado (PROVISIONER_SERVICE_TOKEN) é a única barreira; mantenha "
-        "a porta restrita à rede interna até haver TLS.",
+        "Servindo gRPC em modo inseguro em %s (ALLOW_INSECURE apenas "
+        "dev/testes).",
         bind_address,
     )
     return server

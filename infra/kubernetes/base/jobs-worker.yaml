@@ -48,6 +48,8 @@ spec:
         app: jobs-worker
     spec:
       serviceAccountName: jobs-worker
+      securityContext:
+        fsGroup: 1000
       initContainers:
         - name: wait-for-db
           image: includeluisferreira/jobs-worker:dev
@@ -77,6 +79,19 @@ spec:
                 name: linx-config
             - secretRef:
                 name: linx-secrets
+          env:
+            - name: PROVISIONER_GRPC_CA_CERT_PATH
+              value: /etc/grpc-client/ca.crt
+            - name: PROVISIONER_GRPC_CLIENT_CERT_PATH
+              value: /etc/grpc-client/client.crt
+            - name: PROVISIONER_GRPC_CLIENT_KEY_PATH
+              value: /etc/grpc-client/client.key
+            - name: PROVISIONER_GRPC_ALLOW_INSECURE
+              value: "false"
+          volumeMounts:
+            - name: grpc-client-tls
+              mountPath: /etc/grpc-client
+              readOnly: true
           resources:
             requests:
               cpu: 50m
@@ -107,3 +122,15 @@ spec:
             timeoutSeconds: 5
             periodSeconds: 20
             failureThreshold: 3
+      volumes:
+        - name: grpc-client-tls
+          secret:
+            secretName: linx-grpc-tls
+            defaultMode: 0440
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: client.crt
+                path: client.crt
+              - key: client.key
+                path: client.key

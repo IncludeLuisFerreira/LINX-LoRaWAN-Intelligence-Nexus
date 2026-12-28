@@ -50,6 +50,36 @@ jobs:
           echo "$out" | grep -q "name: api-gateway"
           echo "$out" | grep -q "name: chirpstack"
           echo "$out" | grep -q "name: docker-provisioner"
+          # #440: base segura sem DinD/privileged; mTLS e Secret dedicado.
+          ! echo "$out" | grep -q "dind"
+          ! echo "$out" | grep -q "privileged: true"
+          echo "$out" | grep -q "name: docker-provisioner-secrets"
+          echo "$out" | grep -q "docker-provisioner-docker-tls"
+          echo "$out" | grep -q "linx-grpc-tls"
+          echo "$out" | grep -q "allowPrivilegeEscalation: false"
+          echo "$out" | grep -q "readOnlyRootFilesystem: true"
+          echo "$out" | grep -q "seccompProfile:"
+          echo "$out" | grep -q "fsGroup: 1000"
+          echo "$out" | grep -q "defaultMode: 288"
+          echo "$out" | grep -q "name: PROVISION_USER"
+          echo "$out" | grep -q "name: PROVISION_NETWORK_INTERNAL"
+          echo "$out" | grep -q "name: PROVISION_BIND_HOST"
+          echo "$out" | grep -q "key: PROVISION_BIND_HOST"
+          echo "$out" | grep -q "key: DOCKER_HOST"
+          echo "$out" | grep -q "kind: NetworkPolicy"
+          echo "$out" | grep -q "port: 2376"
+          echo "$out" | grep -q "cidr: 0.0.0.0/0"
+          ! echo "$out" | grep -q "docker-host-dedicated.linx.internal"
+          ! echo "$out" | grep -q "cidr: 10.0.0.0/24"
+          prov_bind="$(echo "$out" | grep -A4 'name: PROVISION_BIND_HOST' | head -5)"
+          echo "$prov_bind" | grep -q "key: PROVISION_BIND_HOST"
+          ! echo "$prov_bind" | grep -q "value:"
+          echo "$out" | grep -q "pod-security.kubernetes.io/audit: restricted"
+          # O provisioner não pode herdar o Secret compartilhado linx-secrets.
+          prov="$(echo "$out" | awk 'BEGIN{RS="---"} /kind: Deployment/ && /name: docker-provisioner/ {print; exit}')"
+          test -n "$prov"
+          ! echo "$prov" | grep -q "name: linx-secrets"
+          echo "$prov" | grep -q "name: docker-provisioner-secrets"
           # Fluent Bit envia logs dos containers ao CloudWatch (#339).
           echo "$out" | grep -q "^kind: DaemonSet$"
           echo "$out" | grep -q "^  name: fluent-bit$"
@@ -81,3 +111,31 @@ jobs:
           test -n "$out"
           echo "$out" | grep -q "image: includeluisferreira/linx-frontend:sha-<SHORT_SHA>"
           echo "$out" | grep -q "imagePullPolicy: IfNotPresent"
+
+      - name: Render dev-dind-rootless overlay (#440)
+        run: |
+          out="$(kubectl kustomize infra/kubernetes/overlays/dev-dind-rootless)"
+          test -n "$out"
+          echo "$out" | grep -q "name: dind-rootless"
+          echo "$out" | grep -q "privileged: true"
+          echo "$out" | grep -q "hostNetwork: true"
+          echo "$out" | grep -q "/home/rootless/.local/share/docker"
+          # Overlay dev ajusta gRPC inseguro explícito e limpa TLS herdado.
+          echo "$out" | grep -q "name: GRPC_ALLOW_INSECURE"
+          echo "$out" | grep -q "name: GRPC_INSECURE_PORT"
+          echo "$out" | grep -q "name: GRPC_TLS_CA_CERT_PATH"
+          echo "$out" | grep -A1 "name: GRPC_TLS_CA_CERT_PATH" | grep -q 'value: ""'
+          echo "$out" | grep -q "name: PROVISIONER_GRPC_ALLOW_INSECURE"
+          echo "$out" | grep -q "name: PROVISIONER_GRPC_CA_CERT_PATH"
+          echo "$out" | grep -A1 "name: PROVISIONER_GRPC_CA_CERT_PATH" | grep -q 'value: ""'
+          # Clientes do overlay não herdam allow_insecure em produção.
+          for client in jobs-worker control-api; do
+            doc="$(echo "$out" | awk -v n="$client" 'BEGIN{RS="---"} /kind: Deployment/ && $0 ~ "name: " n "\n" {print; exit}')"
+            test -n "$doc"
+            echo "$doc" | grep -A1 "name: ENVIRONMENT" | grep -q 'value: development'
+            echo "$doc" | grep -A1 "name: PROVISIONER_GRPC_ALLOW_INSECURE" | grep -q 'value: "true"'
+            ! echo "$doc" | grep -A1 "name: ENVIRONMENT" | grep -q 'value: production'
+          done
+          # Base continua sem o runtime DinD.
+          base="$(kubectl kustomize infra/kubernetes)"
+          ! echo "$base" | grep -q "name: dind-rootless"

@@ -2,3 +2,8 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: linx
+  labels:
+    # PSA em audit/warn para não quebrar workloads legados do cluster; o
+    # docker-provisioner cumpre o perfil restricted explicitamente (#440).
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

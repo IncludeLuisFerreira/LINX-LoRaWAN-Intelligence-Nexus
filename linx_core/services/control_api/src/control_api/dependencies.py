@@ -111,6 +111,11 @@ def get_docker_provisioner_client() -> (
         target=settings.provisioner_grpc_host,
         provisioner_service_token=settings.provisioner_service_token,
         timeout=settings.provisioner_grpc_timeout_seconds,
+        ca_cert_path=settings.provisioner_grpc_ca_cert_path,
+        client_cert_path=settings.provisioner_grpc_client_cert_path,
+        client_key_path=settings.provisioner_grpc_client_key_path,
+        allow_insecure=settings.provisioner_grpc_allow_insecure,
+        environment=settings.environment,
     )
     try:
         yield client

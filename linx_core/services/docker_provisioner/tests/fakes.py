@@ -10,6 +10,18 @@ from __future__ import annotations
 import time
 from typing import Any
 
+HARDENED_HOST_CONFIG: dict[str, Any] = {
+    "Privileged": False,
+    "ReadonlyRootfs": True,
+    "CapDrop": ["ALL"],
+    "SecurityOpt": ["no-new-privileges:true"],
+    "Memory": 256 * 1024 * 1024,
+    "NanoCpus": 250_000_000,
+    "PidsLimit": 128,
+    "Tmpfs": {"/tmp": "size=16m,noexec,nosuid,nodev"},
+    "NetworkMode": "linx-app-test",
+}
+
 
 def _labels_match(
     container: FakeContainer,
@@ -38,6 +50,10 @@ class FakeContainer:
         labels: dict[str, str] | None = None,
         ports: dict[str, list[dict[str, str]]] | None = None,
         environment: dict[str, str] | None = None,
+        host_config: dict[str, Any] | None = None,
+        user: str = "1000:1000",
+        networks: dict[str, Any] | None = None,
+        internal: bool = True,
     ) -> None:
         self.id = container_id
         self.name = name or container_id
@@ -51,9 +67,16 @@ class FakeContainer:
         self.attrs: dict[str, Any] = {
             "Id": container_id,
             "Name": f"/{self.name}",
-            "Config": {"Labels": labels or {}},
-            "NetworkSettings": {"Ports": ports or {}},
+            "Config": {"Labels": labels or {}, "User": user},
+            "NetworkSettings": {
+                "Ports": ports or {},
+                "Networks": networks or {},
+            },
             "State": {"Running": status == "running"},
+            "HostConfig": {
+                **HARDENED_HOST_CONFIG,
+                **(host_config or {}),
+            },
         }
 
     def reload(self) -> None:
@@ -81,6 +104,7 @@ class FakeNetwork:
         name: str,
         *,
         labels: dict[str, str] | None = None,
+        internal: bool = True,
     ) -> None:
         self.name = name
         self.id = f"network-{name}"
@@ -90,7 +114,17 @@ class FakeNetwork:
             "Name": name,
             "Labels": labels or {},
             "Containers": {},
+            "Internal": internal,
         }
+
+    def connect(self, container: "FakeContainer") -> None:
+        self.attrs.setdefault("Containers", {})[container.id] = {
+            "Name": container.name,
+        }
+        container._network = self
+        container.attrs["NetworkSettings"].setdefault("Networks", {})[
+            self.name
+        ] = {}
 
     def remove(self) -> None:
         if self.remove_error is not None:
@@ -182,6 +216,18 @@ class FakeContainers:
             labels=labels,
             ports=published,
             environment=dict(kwargs.get("environment") or {}),
+            host_config={
+                "Privileged": bool(kwargs.get("privileged", False)),
+                "ReadonlyRootfs": bool(kwargs.get("read_only", False)),
+                "CapDrop": list(kwargs.get("cap_drop") or []),
+                "SecurityOpt": list(kwargs.get("security_opt") or []),
+                "Memory": 1 if kwargs.get("mem_limit") else 0,
+                "NanoCpus": int(kwargs.get("nano_cpus") or 0),
+                "PidsLimit": kwargs.get("pids_limit"),
+                "Tmpfs": dict(kwargs.get("tmpfs") or {}),
+                "NetworkMode": kwargs.get("network") or "default",
+            },
+            user=str(kwargs.get("user") or ""),
         )
         self.items.append(container)
 
@@ -189,10 +235,7 @@ class FakeContainers:
         if network_name and self._networks is not None:
             network = self._networks.items.get(network_name)
             if network is not None:
-                network.attrs.setdefault("Containers", {})[container.id] = {
-                    "Name": container.id,
-                }
-                container._network = network
+                network.connect(container)
         return container
 
 
@@ -219,7 +262,11 @@ class FakeNetworks:
         self.create_calls.append({"name": name, **kwargs})
         if self.create_error is not None:
             raise self.create_error
-        network = FakeNetwork(name, labels=kwargs.get("labels"))
+        network = FakeNetwork(
+            name,
+            labels=kwargs.get("labels"),
+            internal=bool(kwargs.get("internal", False)),
+        )
         self.items[name] = network
         return network
 

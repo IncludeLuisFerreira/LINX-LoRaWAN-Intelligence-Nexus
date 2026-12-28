@@ -76,6 +76,23 @@ def test_create_client_uses_provisioner_service_token(monkeypatch):
     monkeypatch.setattr(
         module.settings, "provisioner_grpc_timeout_seconds", 7.5
     )
+    monkeypatch.setattr(
+        module.settings, "provisioner_grpc_ca_cert_path", "/certs/ca.crt"
+    )
+    monkeypatch.setattr(
+        module.settings,
+        "provisioner_grpc_client_cert_path",
+        "/certs/client.crt",
+    )
+    monkeypatch.setattr(
+        module.settings,
+        "provisioner_grpc_client_key_path",
+        "/certs/client.key",
+    )
+    monkeypatch.setattr(
+        module.settings, "provisioner_grpc_allow_insecure", False
+    )
+    monkeypatch.setattr(module.settings, "environment", "development")
 
     client = module.ProvisionApplicationHandler()._create_client()
 
@@ -84,6 +101,11 @@ def test_create_client_uses_provisioner_service_token(monkeypatch):
         "target": "provisioner:50052",
         "provisioner_service_token": "p" * 40,
         "timeout": 7.5,
+        "ca_cert_path": "/certs/ca.crt",
+        "client_cert_path": "/certs/client.crt",
+        "client_key_path": "/certs/client.key",
+        "allow_insecure": False,
+        "environment": "development",
     }
 
 

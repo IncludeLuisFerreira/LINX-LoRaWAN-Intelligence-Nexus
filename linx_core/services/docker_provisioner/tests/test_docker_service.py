@@ -133,6 +133,10 @@ def test_provision_creates_network_and_container_with_env_and_labels():
     assert len(client.networks.create_calls) == 1
     assert client.networks.create_calls[0]["name"] == f"linx-app-{APP_ID}"
     assert client.networks.create_calls[0]["driver"] == "bridge"
+    assert client.networks.create_calls[0]["internal"] is True
+    assert (
+        client.networks.items[f"linx-app-{APP_ID}"].attrs["Internal"] is True
+    )
 
     assert len(client.containers.run_calls) == 1
     call = client.containers.run_calls[0]
@@ -147,6 +151,14 @@ def test_provision_creates_network_and_container_with_env_and_labels():
     }
     assert call["restart_policy"] == {"Name": "unless-stopped"}
     assert call["security_opt"] == ["no-new-privileges:true"]
+    assert call["privileged"] is False
+    assert call["user"] == "1000:1000"
+    assert call["read_only"] is True
+    assert call["cap_drop"] == ["ALL"]
+    assert call["mem_limit"] == "256m"
+    assert call["nano_cpus"] == 250_000_000
+    assert call["pids_limit"] == 128
+    assert call["tmpfs"] == {"/tmp": "size=16m,noexec,nosuid,nodev"}
     assert call["environment"]["APP_ID"] == APP_ID
     assert call["environment"]["APP_SERVICE_TOKEN"] == (
         derive_app_service_token(APP_ID, APP_PEPPER)
@@ -202,8 +214,16 @@ def test_provision_reuses_existing_network():
     assert len(client.containers.run_calls) == 1
 
 
+def _add_internal_network(client: FakeDockerClient) -> FakeNetwork:
+    name = f"linx-app-{APP_ID}"
+    network = FakeNetwork(name, labels={"linx.managed-by": "linx-core"})
+    client.networks.items[name] = network
+    return network
+
+
 def test_provision_is_idempotent_for_existing_container():
     client = FakeDockerClient()
+    _add_internal_network(client)
     existing = FakeContainer(
         "existing-container",
         labels={
@@ -211,6 +231,8 @@ def test_provision_is_idempotent_for_existing_container():
             "linx.application.id": APP_ID,
         },
         ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        networks={f"linx-app-{APP_ID}": {}},
+        host_config={"NetworkMode": f"linx-app-{APP_ID}"},
     )
     client.containers.items.append(existing)
 
@@ -225,6 +247,7 @@ def test_provision_is_idempotent_for_existing_container():
 
 def test_provision_reports_actual_image_and_network_of_existing_container():
     client = FakeDockerClient()
+    _add_internal_network(client)
     existing = FakeContainer(
         "existing-container",
         labels={
@@ -232,19 +255,21 @@ def test_provision_reports_actual_image_and_network_of_existing_container():
             "linx.application.id": APP_ID,
         },
         ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        networks={f"linx-app-{APP_ID}": {}},
+        host_config={"NetworkMode": f"linx-app-{APP_ID}"},
     )
     existing.attrs["Config"]["Image"] = "actual-image:1.2.3"
-    existing.attrs["NetworkSettings"]["Networks"] = {"actual-network": {}}
     client.containers.items.append(existing)
 
     result = _provision(client)
 
     assert result.image == "actual-image:1.2.3"
-    assert result.network == "actual-network"
+    assert result.network == f"linx-app-{APP_ID}"
 
 
 def test_provision_starts_stopped_container():
     client = FakeDockerClient()
+    _add_internal_network(client)
     existing = FakeContainer(
         "stopped-container",
         status="exited",
@@ -253,6 +278,8 @@ def test_provision_starts_stopped_container():
             "linx.application.id": APP_ID,
         },
         ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        networks={f"linx-app-{APP_ID}": {}},
+        host_config={"NetworkMode": f"linx-app-{APP_ID}"},
     )
     client.containers.items.append(existing)
 
@@ -644,3 +671,245 @@ def test_deprovision_preserves_legacy_unlabeled_network_with_containers():
 
     assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
     assert network.removed is False
+
+
+@pytest.mark.parametrize(
+    "host_config",
+    [
+        {
+            "Privileged": True,
+            "ReadonlyRootfs": True,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "Memory": 256 * 1024 * 1024,
+            "NanoCpus": 250_000_000,
+            "PidsLimit": 128,
+        },
+        {
+            "Privileged": False,
+            "ReadonlyRootfs": True,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "Memory": 0,
+            "NanoCpus": 250_000_000,
+            "PidsLimit": 128,
+        },
+        {
+            "Privileged": False,
+            "ReadonlyRootfs": True,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "Memory": 256 * 1024 * 1024,
+            "NanoCpus": 0,
+            "PidsLimit": 128,
+        },
+        {
+            "Privileged": False,
+            "ReadonlyRootfs": True,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "Memory": 256 * 1024 * 1024,
+            "NanoCpus": 250_000_000,
+            "PidsLimit": None,
+        },
+        {
+            "Privileged": False,
+            "ReadonlyRootfs": False,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "Memory": 256 * 1024 * 1024,
+            "NanoCpus": 250_000_000,
+            "PidsLimit": 128,
+        },
+        {
+            "Privileged": False,
+            "ReadonlyRootfs": True,
+            "CapDrop": [],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "Memory": 256 * 1024 * 1024,
+            "NanoCpus": 250_000_000,
+            "PidsLimit": 128,
+        },
+        {
+            "Privileged": False,
+            "ReadonlyRootfs": True,
+            "CapDrop": ["ALL"],
+            "SecurityOpt": [],
+            "Memory": 256 * 1024 * 1024,
+            "NanoCpus": 250_000_000,
+            "PidsLimit": 128,
+        },
+    ],
+)
+def test_provision_rejects_legacy_managed_container_without_limits(
+    host_config,
+):
+    client = FakeDockerClient()
+    legacy = FakeContainer(
+        "legacy-container",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+        ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        host_config=host_config,
+    )
+    client.containers.items.append(legacy)
+
+    with _patch_socket(), pytest.raises(ProvisioningError) as exc_info:
+        _provision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
+    assert "DeprovisionApplication" in exc_info.value.message
+    assert legacy.removed is False
+    assert len(client.containers.items) == 1
+    assert client.containers.run_calls == []
+
+
+def test_legacy_container_requires_explicit_deprovision_then_reprovision():
+    client = FakeDockerClient()
+    legacy = FakeContainer(
+        "legacy-container",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+        ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        host_config={"Privileged": True, "Memory": 0, "PidsLimit": None},
+    )
+    client.containers.items.append(legacy)
+
+    with _patch_socket(), pytest.raises(ProvisioningError) as exc_info:
+        _provision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
+    assert legacy.removed is False
+
+    result = _deprovision(client)
+    assert result.removed is True
+    assert legacy.removed is True
+
+    with _patch_socket():
+        reprovisioned = _provision(client)
+
+    assert reprovisioned.created is True
+    call = client.containers.run_calls[-1]
+    assert call["read_only"] is True
+    assert call["cap_drop"] == ["ALL"]
+    assert call["mem_limit"] == "256m"
+
+
+def test_provision_rejects_root_user_legacy_container():
+    client = FakeDockerClient()
+    _add_internal_network(client)
+    legacy = FakeContainer(
+        "legacy-root",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+        ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        networks={f"linx-app-{APP_ID}": {}},
+        host_config={"NetworkMode": f"linx-app-{APP_ID}"},
+        user="0:0",
+    )
+    client.containers.items.append(legacy)
+
+    with pytest.raises(ProvisioningError) as exc_info:
+        _provision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
+    assert "user não-root" in exc_info.value.message
+    assert legacy.removed is False
+
+
+def test_provision_rejects_tmpfs_without_hardening_options():
+    client = FakeDockerClient()
+    _add_internal_network(client)
+    legacy = FakeContainer(
+        "legacy-tmpfs",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+        ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        networks={f"linx-app-{APP_ID}": {}},
+        host_config={
+            "NetworkMode": f"linx-app-{APP_ID}",
+            "Tmpfs": {"/tmp": "size=16m"},
+        },
+    )
+    client.containers.items.append(legacy)
+
+    with pytest.raises(ProvisioningError) as exc_info:
+        _provision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
+
+
+def test_provision_rejects_container_attached_to_external_bridge():
+    client = FakeDockerClient()
+    _add_internal_network(client)
+    legacy = FakeContainer(
+        "legacy-network",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+        ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+        networks={f"linx-app-{APP_ID}": {}, "bridge": {}},
+        host_config={"NetworkMode": f"linx-app-{APP_ID}"},
+    )
+    client.containers.items.append(legacy)
+
+    with pytest.raises(ProvisioningError) as exc_info:
+        _provision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
+
+
+def test_provision_rejects_existing_network_not_internal():
+    client = FakeDockerClient()
+    network = FakeNetwork(
+        f"linx-app-{APP_ID}",
+        labels={
+            "linx.managed-by": "linx-core",
+            "linx.application.id": APP_ID,
+        },
+        internal=False,
+    )
+    client.networks.items[network.name] = network
+
+    with _patch_socket(), pytest.raises(ProvisioningError) as exc_info:
+        _provision(client)
+
+    assert exc_info.value.status == grpc.StatusCode.FAILED_PRECONDITION
+    assert client.containers.run_calls == []
+
+
+def test_provision_connects_explicit_egress_network():
+    client = FakeDockerClient()
+    egress = FakeNetwork("linx-egress", internal=False)
+    client.networks.items[egress.name] = egress
+
+    with _patch_socket():
+        result = _provision(client, egress_network="linx-egress")
+
+    assert result.created is True
+    container = client.containers.items[0]
+    assert set(container.attrs["NetworkSettings"]["Networks"]) == {
+        f"linx-app-{APP_ID}",
+        "linx-egress",
+    }
+    assert container.id in egress.attrs["Containers"]
+
+
+def test_settings_reject_root_user():
+    from pydantic import ValidationError
+
+    from docker_provisioner.config import DockerProvisionerSettings
+
+    with pytest.raises(ValidationError):
+        DockerProvisionerSettings(_env_file=None, provision_user="0:0")
+    with pytest.raises(ValidationError):
+        DockerProvisionerSettings(_env_file=None, provision_user="root")

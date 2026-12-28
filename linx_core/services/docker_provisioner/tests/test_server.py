@@ -17,6 +17,7 @@ from docker_provisioner.server import (
     DockerProvisionerServicer,
     authorize,
     create_server,
+    ensure_grpc_transport,
     ensure_service_token,
 )
 from tests.fakes import FakeDockerClient
@@ -60,6 +61,17 @@ def provisioner_service_token(monkeypatch):
     monkeypatch.setattr(
         settings, "provisioner_service_token", PROVISIONER_TOKEN
     )
+
+
+@pytest.fixture(autouse=True)
+def dev_insecure_transport(monkeypatch):
+    """Testes de RPC usam servidor local sem TLS; explícito em dev."""
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "grpc_allow_insecure", True)
+    monkeypatch.setattr(settings, "grpc_insecure_port", 0)
+    monkeypatch.setattr(settings, "grpc_tls_ca_cert_path", "")
+    monkeypatch.setattr(settings, "grpc_tls_cert_chain_path", "")
+    monkeypatch.setattr(settings, "grpc_tls_private_key_path", "")
 
 
 @pytest.fixture(autouse=True)
@@ -487,3 +499,145 @@ def test_deprovision_application_over_grpc_requires_auth(grpc_channel):
         stub.DeprovisionApplication(_deprovision_request())
 
     assert exc_info.value.code() == grpc.StatusCode.UNAUTHENTICATED
+
+
+@pytest.mark.parametrize(
+    ("environment", "allow_insecure", "paths", "should_raise"),
+    [
+        ("production", False, ("", "", ""), True),
+        ("production", True, ("/a", "/b", "/c"), True),
+        ("production", False, ("/a", "", "/c"), True),
+        ("development", False, ("", "", ""), True),
+        ("development", False, ("/a", "", "/c"), True),
+        ("development", False, ("/a", "/b", "/c"), False),
+        ("development", True, ("", "", ""), False),
+    ],
+)
+def test_ensure_grpc_transport_fails_closed(
+    monkeypatch, environment, allow_insecure, paths, should_raise
+):
+    monkeypatch.setattr(settings, "environment", environment)
+    monkeypatch.setattr(settings, "grpc_allow_insecure", allow_insecure)
+    monkeypatch.setattr(settings, "grpc_tls_ca_cert_path", paths[0])
+    monkeypatch.setattr(settings, "grpc_tls_cert_chain_path", paths[1])
+    monkeypatch.setattr(settings, "grpc_tls_private_key_path", paths[2])
+
+    if should_raise:
+        with pytest.raises(RuntimeError):
+            ensure_grpc_transport()
+    else:
+        ensure_grpc_transport()
+
+
+def test_create_server_uses_secure_port_with_tls(monkeypatch, tmp_path):
+    fake_server = MagicMock()
+    fake_server.add_secure_port.return_value = 50052
+    monkeypatch.setattr(
+        "docker_provisioner.server.grpc.server",
+        lambda *args, **kwargs: fake_server,
+    )
+    monkeypatch.setattr(
+        "docker_provisioner.server._build_server_credentials",
+        lambda *args: "credentials",
+    )
+    monkeypatch.setattr(
+        "docker_provisioner.server."
+        "linx_docker_provisioner_pb2_grpc."
+        "add_DockerProvisionerServicer_to_server",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "grpc_allow_insecure", False)
+    monkeypatch.setattr(settings, "grpc_tls_ca_cert_path", "/certs/ca.crt")
+    monkeypatch.setattr(
+        settings, "grpc_tls_cert_chain_path", "/certs/server.crt"
+    )
+    monkeypatch.setattr(
+        settings, "grpc_tls_private_key_path", "/certs/server.key"
+    )
+
+    create_server()
+
+    fake_server.add_secure_port.assert_called_once_with(
+        "0.0.0.0:50052", "credentials"
+    )
+    fake_server.add_insecure_port.assert_not_called()
+
+
+def test_create_server_binds_optional_legacy_insecure_port_in_dev(
+    monkeypatch,
+):
+    fake_server = MagicMock()
+    fake_server.add_secure_port.return_value = 50052
+    fake_server.add_insecure_port.return_value = 50053
+    monkeypatch.setattr(
+        "docker_provisioner.server.grpc.server",
+        lambda *args, **kwargs: fake_server,
+    )
+    monkeypatch.setattr(
+        "docker_provisioner.server._build_server_credentials",
+        lambda *args: "credentials",
+    )
+    monkeypatch.setattr(
+        "docker_provisioner.server."
+        "linx_docker_provisioner_pb2_grpc."
+        "add_DockerProvisionerServicer_to_server",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(settings, "environment", "staging")
+    monkeypatch.setattr(settings, "grpc_allow_insecure", True)
+    monkeypatch.setattr(settings, "grpc_insecure_port", 50053)
+    monkeypatch.setattr(settings, "grpc_tls_ca_cert_path", "/certs/ca.crt")
+    monkeypatch.setattr(
+        settings, "grpc_tls_cert_chain_path", "/certs/server.crt"
+    )
+    monkeypatch.setattr(
+        settings, "grpc_tls_private_key_path", "/certs/server.key"
+    )
+
+    create_server()
+
+    fake_server.add_secure_port.assert_called_once()
+    fake_server.add_insecure_port.assert_called_once_with("0.0.0.0:50053")
+
+
+def test_provision_application_rejects_legacy_container_over_grpc():
+    from tests.fakes import FakeContainer
+
+    client = FakeDockerClient()
+    client.containers.items.append(
+        FakeContainer(
+            "legacy-container",
+            labels={
+                "linx.managed-by": "linx-core",
+                "linx.application.id": APP_ID,
+            },
+            ports={"8000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8200"}]},
+            host_config={"Memory": 0},
+        )
+    )
+    servicer, _ = _servicer(client)
+    context = FakeContext()
+
+    with pytest.raises(AbortError):
+        servicer.ProvisionApplication(_request(), context)
+
+    assert context.aborted[0] == grpc.StatusCode.FAILED_PRECONDITION
+    assert client.containers.run_calls == []
+    assert client.containers.items[0].removed is False
+
+
+def test_settings_reject_insecure_in_production():
+    from pydantic import ValidationError
+
+    from docker_provisioner.config import DockerProvisionerSettings
+
+    with pytest.raises(ValidationError):
+        DockerProvisionerSettings(
+            _env_file=None,
+            environment="production",
+            grpc_allow_insecure=True,
+            grpc_tls_ca_cert_path="/certs/ca.crt",
+            grpc_tls_cert_chain_path="/certs/server.crt",
+            grpc_tls_private_key_path="/certs/server.key",
+        )

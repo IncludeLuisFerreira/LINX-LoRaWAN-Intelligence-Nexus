@@ -89,3 +89,12 @@ def test_leader_election_env(monkeypatch):
     assert settings.leader_election_namespace == "prod"
     assert settings.leader_election_identity == "pod-7"
     assert settings.leader_election_lease_duration_seconds == 30
+
+
+def test_startup_rejects_insecure_provisioner_in_production(monkeypatch):
+    _valid_env(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("PROVISIONER_GRPC_ALLOW_INSECURE", "true")
+
+    with pytest.raises(ValidationError, match="ALLOW_INSECURE"):
+        WorkerSettings(_env_file=None)

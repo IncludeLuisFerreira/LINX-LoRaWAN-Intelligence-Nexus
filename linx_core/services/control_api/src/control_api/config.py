@@ -46,6 +46,10 @@ class ControleSettings(Settings):
     job_max_attempts: int = 3
     provisioner_grpc_host: str = ""
     provisioner_grpc_timeout_seconds: float = 10.0
+    provisioner_grpc_ca_cert_path: str = ""
+    provisioner_grpc_client_cert_path: str = ""
+    provisioner_grpc_client_key_path: str = ""
+    provisioner_grpc_allow_insecure: bool = False
     rule_sync_worker_enabled: bool = True
     rule_sync_interval_seconds: float = 30.0
     rule_sync_max_attempts: int = 5
@@ -204,6 +208,18 @@ class ControleSettings(Settings):
                 "PROVISIONER_SERVICE_TOKEN",
                 self.provisioner_service_token,
                 min_length=32,
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _validate_provisioner_grpc_tls(self) -> "ControleSettings":
+        if (
+            self.environment == "production"
+            and self.provisioner_grpc_allow_insecure
+        ):
+            raise ValueError(
+                "PROVISIONER_GRPC_ALLOW_INSECURE não é permitido em "
+                "produção."
             )
         return self
 

@@ -3,7 +3,7 @@ from linx_shared.core.config import (
     require_connection_string,
     require_secret,
 )
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 
 
 class WorkerSettings(Settings):
@@ -14,13 +14,28 @@ class WorkerSettings(Settings):
     job_lock_seconds: int = 60
     job_reaper_interval_seconds: int = 60
     outbox_max_attempts: int = 10
+    environment: str = "development"
     provisioner_grpc_host: str = "docker_provisioner:50052"
     provisioner_grpc_timeout_seconds: float = 10.0
+    provisioner_grpc_ca_cert_path: str = ""
+    provisioner_grpc_client_cert_path: str = ""
+    provisioner_grpc_client_key_path: str = ""
+    provisioner_grpc_allow_insecure: bool = False
     leader_election_enabled: bool = False
     leader_election_lease_name: str = "jobs-worker"
     leader_election_namespace: str = "linx"
     leader_election_identity: str = ""
     leader_election_lease_duration_seconds: int = 15
+
+    @field_validator("environment")
+    @classmethod
+    def _normalize_environment(cls, value: str) -> str:
+        cleaned = (value or "development").strip().lower()
+        if cleaned not in {"development", "staging", "production"}:
+            raise ValueError(
+                "ENVIRONMENT must be development, staging or production."
+            )
+        return cleaned
 
     @field_validator("rabbitmq_amqp_url")
     @classmethod
@@ -69,6 +84,17 @@ class WorkerSettings(Settings):
         if value <= 0:
             raise ValueError("timeout deve ser maior que zero")
         return value
+
+    @model_validator(mode="after")
+    def _validate_provisioner_tls(self) -> "WorkerSettings":
+        if self.environment == "production" and (
+            self.provisioner_grpc_allow_insecure
+        ):
+            raise ValueError(
+                "PROVISIONER_GRPC_ALLOW_INSECURE não é permitido em "
+                "produção."
+            )
+        return self
 
 
 settings = WorkerSettings()

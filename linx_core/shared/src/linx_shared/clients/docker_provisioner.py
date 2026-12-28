@@ -74,14 +74,89 @@ class DockerProvisionerClient:
         target: str,
         provisioner_service_token: str,
         timeout: float,
+        ca_cert_path: str = "",
+        client_cert_path: str = "",
+        client_key_path: str = "",
+        allow_insecure: bool = False,
+        environment: str = "development",
     ) -> None:
         self._target = target
         self._provisioner_service_token = provisioner_service_token
         self._timeout = timeout
-        self._channel = grpc.insecure_channel(self._target)
-        self._stub = linx_docker_provisioner_pb2_grpc.DockerProvisionerStub(
-            self._channel
+        self._ca_cert_path = (ca_cert_path or "").strip()
+        self._client_cert_path = (client_cert_path or "").strip()
+        self._client_key_path = (client_key_path or "").strip()
+        self._allow_insecure = allow_insecure
+        self._environment = (environment or "development").strip().lower()
+        self._channel: grpc.Channel | None = None
+        self._stub = None
+
+    @staticmethod
+    def _read_tls_file(path: str, label: str) -> bytes:
+        try:
+            with open(path, "rb") as handle:
+                content = handle.read()
+        except OSError as exc:
+            raise ProvisionerClientError(
+                f"Não foi possível ler {label} em {path}: {exc}",
+                status_code=503,
+            ) from exc
+        if not content:
+            raise ProvisionerClientError(
+                f"Arquivo de {label} vazio: {path}",
+                status_code=503,
+            )
+        return content
+
+    def _ensure_channel(self):
+        if self._stub is not None:
+            return self._stub
+
+        tls_paths = (
+            self._ca_cert_path,
+            self._client_cert_path,
+            self._client_key_path,
         )
+        configured = [bool(path) for path in tls_paths]
+        if any(configured) and not all(configured):
+            raise ProvisionerClientError(
+                "Configuração mTLS parcial: configure juntos "
+                "PROVISIONER_GRPC_CA_CERT_PATH, "
+                "PROVISIONER_GRPC_CLIENT_CERT_PATH e "
+                "PROVISIONER_GRPC_CLIENT_KEY_PATH.",
+                status_code=503,
+            )
+        if self._allow_insecure and self._environment == "production":
+            raise ProvisionerClientError(
+                "PROVISIONER_GRPC_ALLOW_INSECURE não é permitido em produção.",
+                status_code=503,
+            )
+        if all(configured):
+            credentials = grpc.ssl_channel_credentials(
+                root_certificates=self._read_tls_file(
+                    self._ca_cert_path, "CA"
+                ),
+                private_key=self._read_tls_file(
+                    self._client_key_path, "chave do cliente"
+                ),
+                certificate_chain=self._read_tls_file(
+                    self._client_cert_path, "certificado do cliente"
+                ),
+            )
+            channel = grpc.secure_channel(self._target, credentials)
+        elif self._allow_insecure:
+            channel = grpc.insecure_channel(self._target)
+        else:
+            raise ProvisionerClientError(
+                "Canal gRPC inseguro recusado: configure TLS/mTLS ou, apenas "
+                "em desenvolvimento, PROVISIONER_GRPC_ALLOW_INSECURE=true.",
+                status_code=503,
+            )
+        self._channel = channel
+        self._stub = linx_docker_provisioner_pb2_grpc.DockerProvisionerStub(
+            channel
+        )
+        return self._stub
 
     def provision(self, app_id: str) -> ProvisionedApplication:
         """Chama o provisioner e converte a resposta para o domínio local."""
@@ -101,7 +176,8 @@ class DockerProvisionerClient:
         )
 
         try:
-            response = self._stub.ProvisionApplication(
+            stub = self._ensure_channel()
+            response = stub.ProvisionApplication(
                 request,
                 metadata=metadata,
                 timeout=self._timeout,
@@ -145,7 +221,8 @@ class DockerProvisionerClient:
         )
 
         try:
-            response = self._stub.DeprovisionApplication(
+            stub = self._ensure_channel()
+            response = stub.DeprovisionApplication(
                 request,
                 metadata=metadata,
                 timeout=self._timeout,
@@ -169,4 +246,7 @@ class DockerProvisionerClient:
 
     def close(self) -> None:
         """Fecha o canal gRPC (chamado no shutdown da aplicação)."""
-        self._channel.close()
+        if self._channel is not None:
+            self._channel.close()
+            self._channel = None
+            self._stub = None

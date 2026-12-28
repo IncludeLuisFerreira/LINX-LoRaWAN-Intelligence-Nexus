@@ -45,7 +45,7 @@ openssl req -x509 -newkey rsa:2048 -sha256 -nodes \
   -addext "subjectKeyIdentifier=hash" >/dev/null 2>&1
 
 # --- Certificado do servidor (control_api) -------------------------------
-SAN="DNS:localhost,DNS:control_api,DNS:control-api,IP:127.0.0.1"
+SAN="DNS:localhost,DNS:control_api,DNS:control-api,DNS:docker-provisioner,DNS:docker-provisioner.linx.svc,DNS:docker-provisioner.linx.svc.cluster.local,IP:127.0.0.1"
 if [[ "$SERVER_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   SAN="$SAN,IP:$SERVER_HOST"
 elif [[ "$SERVER_HOST" != "localhost" && "$SERVER_HOST" != "control_api" \
