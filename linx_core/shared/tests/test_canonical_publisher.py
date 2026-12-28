@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+
 from linx_shared.messaging.events import (
     canonical_exchange,
     canonical_queue,
