@@ -17,6 +17,10 @@ from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
 from control_api.dependencies import get_chirpstack_client
 from control_api.rate_limit import tenant_rate_limit
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 from control_api.services.device_lookup import resolve_device_for_principal
 from control_api.services.device_service import DeviceService
 from control_api.services.quota import TENANT_QUOTA_RESPONSES
@@ -80,7 +84,21 @@ def create_device(
     )
     tenant_rate_limit(str(application.tenant_id))
 
-    return DeviceService().provision(db, chirpstack, payload)
+    device = DeviceService().provision(db, chirpstack, payload)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="device",
+        resource_id=device.id,
+        delta={
+            "dev_eui": device.dev_eui,
+            "app_id": str(device.app_id),
+            "nickname": device.nickname,
+            "sensor_type": device.sensor_type,
+        },
+    )
+    return device
 
 
 @router.patch(
@@ -114,7 +132,16 @@ def update_device(
     )
     data = payload.model_dump(exclude_unset=True)
     nickname = data.get("nickname", device.nickname)
-    return DeviceService().update_nickname(db, device_id, nickname)
+    updated = DeviceService().update_nickname(db, device_id, nickname)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_principal(principal),
+        action="update",
+        resource_type="device",
+        resource_id=device_id,
+        delta={"nickname": updated.nickname},
+    )
+    return updated
 
 
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -145,6 +172,14 @@ def delete_device(
 
     DeviceService().remove_by_dev_eui(
         db, chirpstack, application.id, device.dev_eui
+    )
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_principal(principal),
+        action="delete",
+        resource_type="device",
+        resource_id=device_id,
+        delta={"dev_eui": device.dev_eui},
     )
     return None
 

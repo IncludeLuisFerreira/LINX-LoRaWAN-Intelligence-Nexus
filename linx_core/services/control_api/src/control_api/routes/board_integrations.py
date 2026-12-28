@@ -25,6 +25,10 @@ from sqlalchemy.orm import Session
 
 from control_api.auth import require_access_token
 from control_api.authorization import ensure_tenant_access
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 from control_api.telemetry_read_credentials import (
     ENDPOINT_PATH,
     decrypt_credentials,
@@ -172,6 +176,18 @@ def create_board_integration(
             detail="Board integration already exists for this kind",
         ) from exc
     db.refresh(integration)
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="board_integration",
+        resource_id=integration.id,
+        delta={
+            "app_id": str(app_id),
+            "kind": integration.kind,
+            "enabled": integration.enabled,
+        },
+    )
     return BoardIntegrationCreatedResponse(
         **_to_response(integration).model_dump(),
         token=token,
@@ -230,6 +246,14 @@ def update_board_integration(
 
     db.commit()
     db.refresh(integration)
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="update",
+        resource_type="board_integration",
+        resource_id=integration.id,
+        delta={"enabled": integration.enabled},
+    )
     return _to_response(integration)
 
 
@@ -254,6 +278,14 @@ def rotate_board_integration_token(
     token, token_prefix = _issue_credentials(integration)
     db.commit()
     db.refresh(integration)
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="rotate",
+        resource_type="board_integration",
+        resource_id=integration.id,
+        delta={"kind": integration.kind, "field": "token"},
+    )
     return BoardIntegrationTokenResponse(
         token=token,
         token_prefix=token_prefix,
@@ -279,4 +311,12 @@ def delete_board_integration(
 
     db.delete(integration)
     db.commit()
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="delete",
+        resource_type="board_integration",
+        resource_id=integration_id,
+        delta={"app_id": str(app_id), "kind": integration.kind},
+    )
     return None

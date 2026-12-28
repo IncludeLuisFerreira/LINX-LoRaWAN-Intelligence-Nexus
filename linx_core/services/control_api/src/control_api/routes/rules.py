@@ -19,6 +19,10 @@ from control_api.authorization import ensure_tenant_access
 from control_api.dependencies import get_rule_sync_service
 from control_api.models import NotificationContact, Rule, RuleDeletion
 from control_api.schemas import RuleCreate, RuleResponse, RuleUpdate
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 from control_api.sync import RuleSyncService
 
 router = APIRouter(prefix="/api/v1/rules", tags=["Rule"])
@@ -151,14 +155,37 @@ def create_rule(
         ) from None
     db.refresh(rule)
 
+    delta = {
+        "application_id": str(rule.application_id),
+        "sensor_field": rule.sensor_field,
+        "operator": rule.operator,
+        "action_type": rule.action_type,
+    }
     try:
         if sync_service.claim_rule(rule.id, db):
-            return sync_service.sync_rule(rule.id, db)
+            synced = sync_service.sync_rule(rule.id, db)
+            record_audit(
+                tenant_id=rule.tenant_id,
+                actor=actor_from_principal(principal),
+                action="create",
+                resource_type="rule",
+                resource_id=rule.id,
+                delta=delta,
+            )
+            return synced
     except Exception:
         logger.exception("rule sync crashed rule_id=%s", rule.id)
         db.rollback()
 
     db.refresh(rule)
+    record_audit(
+        tenant_id=rule.tenant_id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="rule",
+        resource_id=rule.id,
+        delta=delta,
+    )
     return rule
 
 
@@ -228,14 +255,32 @@ def update_rule(
         ) from None
     db.refresh(rule)
 
+    changed = payload.model_dump(exclude_unset=True)
     try:
         if sync_service.claim_rule(rule.id, db):
-            return sync_service.sync_rule(rule.id, db)
+            synced = sync_service.sync_rule(rule.id, db)
+            record_audit(
+                tenant_id=rule.tenant_id,
+                actor=actor_from_principal(principal),
+                action="update",
+                resource_type="rule",
+                resource_id=rule.id,
+                delta=changed,
+            )
+            return synced
     except Exception:
         logger.exception("rule sync crashed rule_id=%s", rule.id)
         db.rollback()
 
     db.refresh(rule)
+    record_audit(
+        tenant_id=rule.tenant_id,
+        actor=actor_from_principal(principal),
+        action="update",
+        resource_type="rule",
+        resource_id=rule.id,
+        delta=changed,
+    )
     return rule
 
 
@@ -290,4 +335,12 @@ def delete_rule(
         logger.exception("rule deletion sync crashed rule_id=%s", rule_id)
         db.rollback()
 
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="delete",
+        resource_type="rule",
+        resource_id=rule_id,
+        delta={"application_id": str(application_id)},
+    )
     logger.info("rule deleted rule_id=%s", rule_id)

@@ -7,6 +7,7 @@ from control_api.chirpstack import ChirpStackClient
 from control_api.dependencies import get_chirpstack_client
 from control_api.rate_limit import tenant_rate_limit
 from control_api.schemas import DownlinkCreate, DownlinkResponse
+from control_api.services.audit_service import actor_from_principal
 from control_api.services.device_lookup import resolve_device_for_principal
 from control_api.services.downlink_service import DownlinkService
 from control_api.services.quota import TENANT_QUOTA_RESPONSES
@@ -45,4 +46,5 @@ def create_downlink(
         payload.decoded_payload(),
         payload.f_port,
         payload.confirmed,
+        audit_actor=actor_from_principal(principal),
     )

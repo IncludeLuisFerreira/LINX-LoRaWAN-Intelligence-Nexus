@@ -27,6 +27,10 @@ from control_api.revocation import (
     restore_tenant_version,
     tenant_version_snapshot,
 )
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant Members"])
 
@@ -169,6 +173,18 @@ def upsert_tenant_member(
                 )
                 raise
             db.refresh(membership)
+            record_audit(
+                tenant_id=tenant_id,
+                actor=actor_from_principal(principal),
+                action="upsert",
+                resource_type="tenant_member",
+                resource_id=payload.user_id,
+                delta={
+                    "is_admin": membership.is_admin,
+                    "is_device_admin": membership.is_device_admin,
+                    "is_gateway_admin": membership.is_gateway_admin,
+                },
+            )
             return _member_response(membership, user)
         membership.is_admin = payload.is_admin
         membership.is_device_admin = payload.is_device_admin
@@ -176,6 +192,18 @@ def upsert_tenant_member(
 
     db.commit()
     db.refresh(membership)
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="upsert",
+        resource_type="tenant_member",
+        resource_id=payload.user_id,
+        delta={
+            "is_admin": membership.is_admin,
+            "is_device_admin": membership.is_device_admin,
+            "is_gateway_admin": membership.is_gateway_admin,
+        },
+    )
     return _member_response(membership, user)
 
 
@@ -243,4 +271,11 @@ def delete_tenant_member(
             previous_raw=previous_raw,
         )
         raise
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="delete",
+        resource_type="tenant_member",
+        resource_id=user_id,
+    )
     return None

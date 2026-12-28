@@ -16,6 +16,10 @@ from control_api.schemas import (
     NotificationContactResponse,
     NotificationContactUpdate,
 )
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["NotificationContact"])
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -83,6 +87,18 @@ def create_notification_contact(
         db.rollback()
         raise _conflict() from None
     db.refresh(contact)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="notification_contact",
+        resource_id=contact.id,
+        delta={
+            "application_id": str(application.id),
+            "channel": contact.channel,
+            "label": contact.label,
+        },
+    )
     return contact
 
 
@@ -120,6 +136,14 @@ def update_notification_contact(
         db.rollback()
         raise _conflict() from None
     db.refresh(contact)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_principal(principal),
+        action="update",
+        resource_type="notification_contact",
+        resource_id=contact.id,
+        delta={"channel": contact.channel, "label": contact.label},
+    )
     return contact
 
 
@@ -143,3 +167,11 @@ def delete_notification_contact(
         )
     db.delete(contact)
     db.commit()
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_principal(principal),
+        action="delete",
+        resource_type="notification_contact",
+        resource_id=contact_id,
+        delta={"application_id": str(application.id)},
+    )

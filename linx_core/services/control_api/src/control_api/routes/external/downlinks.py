@@ -15,6 +15,7 @@ from control_api.dependencies import get_chirpstack_client
 from control_api.routes.external.apps import ensure_app
 from control_api.routes.external.audit import audit_external_request
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
+from control_api.services.audit_service import actor_from_credential
 from control_api.services.downlink_service import DownlinkService
 
 router = APIRouter(tags=["External"])
@@ -63,4 +64,5 @@ def enqueue_app_downlink(
         payload.decoded_payload(),
         payload.f_port,
         payload.confirmed,
+        audit_actor=actor_from_credential(credential),
     )

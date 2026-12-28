@@ -90,6 +90,26 @@ escala do gauge) e serializa os campos em `GET /api/v1/devices`. Um
 | `POST`/`GET`/`DELETE` | `/api/v1/tenant/{t}/applications/{a}/network-connections...` | Gerencia conexões de rede. |
 | `POST`/`GET`/`PATCH`/`DELETE` | `/api/v1/tenant/{t}/applications/{a}/webhooks...` | CRUD de webhooks e entregas (JWT de usuário). |
 
+### Auditoria de mutações (#450)
+
+Tabela `audit_log` (migração `0008` do `control_api`, sem FK para o tenant)
+regista mutações 2xx com ator canónico (`user|service|edge|system`),
+`action`, `resource_type/resource_id`, `request_id` e `delta` mínimo
+sanitizado (denylist recursiva de segredos; nunca payload bruto). Escrita
+best-effort em sessão própria; falha audita `audit.write_failed` e não
+reverte a mutação. Falhas 4xx e mutações internas do `identity_api` ficam
+fora de escopo.
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `GET` | `/api/v1/tenant/{tenant_id}/audit` | Lista paginada (cursor `created_at,id`) — admin do tenant/global. |
+| `GET` | `/api/v1/tenant/{tenant_id}/audit/export` | Export JSONL/CSV streaming (`since`, `until`, `limit` obrigatórios). |
+| `GET` | `/api/v1/admin/audit` | Lista cross-tenant — admin global/service token. |
+| `GET` | `/api/v1/admin/audit/export` | Export cross-tenant, filtro opcional `tenant_id`. |
+
+Retenção por omissão `AUDIT_LOG_RETENTION_DAYS=365`, purge em lotes com
+advisory lock via `python -m control_api.audit_purge`.
+
 ### Ingestão southbound
 
 | Método | Rota | Descrição |

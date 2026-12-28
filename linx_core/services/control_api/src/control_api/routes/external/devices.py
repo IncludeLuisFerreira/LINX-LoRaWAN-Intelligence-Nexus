@@ -15,6 +15,10 @@ from control_api.chirpstack import ChirpStackClient
 from control_api.dependencies import get_chirpstack_client
 from control_api.routes.external.apps import ensure_app, load_app
 from control_api.routes.external.audit import audit_external_request
+from control_api.services.audit_service import (
+    actor_from_credential,
+    record_audit,
+)
 from control_api.services.device_service import DeviceService
 
 router = APIRouter(tags=["External"])
@@ -61,13 +65,27 @@ def create_app_device(
     _audit: None = Depends(audit_external_request),
 ) -> Device:
     ensure_app(credential, app_id)
-    load_app(db, app_id)
+    application = load_app(db, app_id)
 
     # O app_id do corpo, se enviado, é ignorado: o path/credencial manda.
     device_payload = DeviceCreate(
         **{**payload.model_dump(exclude={"app_id"}), "app_id": app_id}
     )
-    return DeviceService().provision(db, chirpstack, device_payload)
+    device = DeviceService().provision(db, chirpstack, device_payload)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_credential(credential),
+        action="create",
+        resource_type="device",
+        resource_id=device.id,
+        delta={
+            "dev_eui": device.dev_eui,
+            "app_id": str(app_id),
+            "nickname": device.nickname,
+            "sensor_type": device.sensor_type,
+        },
+    )
+    return device
 
 
 @router.delete(
@@ -85,5 +103,15 @@ def delete_app_device(
     _audit: None = Depends(audit_external_request),
 ) -> None:
     ensure_app(credential, app_id)
+    application = load_app(db, app_id)
+    normalized = dev_eui.lower()
     DeviceService().remove_by_dev_eui(db, chirpstack, app_id, dev_eui)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_credential(credential),
+        action="delete",
+        resource_type="device",
+        resource_id=normalized,
+        delta={"dev_eui": normalized, "app_id": str(app_id)},
+    )
     return None

@@ -24,6 +24,10 @@ from control_api.services.api_credential_service import (
     ApiCredentialError,
     ApiCredentialService,
 )
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["ApiCredential"])
 
@@ -153,6 +157,18 @@ def create_credential(
     except ApiCredentialError as exc:
         raise _raised(exc) from exc
 
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="api_credential",
+        resource_id=credential.id,
+        delta={
+            "app_id": str(app_id),
+            "name": credential.name,
+            "scopes": list(credential.scopes or []),
+        },
+    )
     return _with_key(credential, full_key)
 
 
@@ -198,6 +214,18 @@ def rotate_credential(
     except ApiCredentialError as exc:
         raise _raised(exc) from exc
 
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="rotate",
+        resource_type="api_credential",
+        resource_id=credential.id,
+        delta={
+            "app_id": str(app_id),
+            "rotated_from": str(credential_id),
+            "name": credential.name,
+        },
+    )
     return _with_key(credential, full_key)
 
 
@@ -223,4 +251,12 @@ def revoke_credential(
     except ApiCredentialError as exc:
         raise _raised(exc) from exc
 
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="revoke",
+        resource_type="api_credential",
+        resource_id=credential_id,
+        delta={"app_id": str(app_id)},
+    )
     return None

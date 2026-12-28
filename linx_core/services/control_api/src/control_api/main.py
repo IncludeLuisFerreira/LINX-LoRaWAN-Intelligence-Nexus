@@ -43,6 +43,7 @@ from control_api.routes.application import router as application_router
 from control_api.routes.application_status import (
     router as application_status_router,
 )
+from control_api.routes.audit import router as audit_router
 from control_api.routes.board_integrations import (
     router as board_integrations_router,
 )
@@ -315,6 +316,7 @@ def create_app() -> FastAPI:
     application.include_router(application_router)
     application.include_router(api_credentials_router)
     application.include_router(application_status_router)
+    application.include_router(audit_router)
     application.include_router(alerts_router)
     application.include_router(jobs_router)
     application.include_router(tenant_router)

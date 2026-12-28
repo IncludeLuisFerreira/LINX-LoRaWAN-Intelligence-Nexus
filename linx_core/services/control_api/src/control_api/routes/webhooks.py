@@ -29,6 +29,7 @@ from fastapi import (
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
+from linx_shared.models.application import Application
 from linx_shared.security.egress import (
     OutboundURLError,
     resolve_outbound_target,
@@ -40,13 +41,17 @@ from sqlalchemy.orm import Session
 from control_api.config import _tenant_edge_base_url, settings
 from control_api.edge_proxy import (
     WEBHOOKS_PATH,
-    response_detail,
     json_body,
     proxy_request,
+    response_detail,
     validate,
     validate_list,
 )
 from control_api.require_scope import require_edge_token, require_scope
+from control_api.services.audit_service import (
+    actor_from_edge,
+    record_audit,
+)
 
 router = APIRouter(
     prefix="/internal/v1",
@@ -153,6 +158,16 @@ def _ensure_app(credential: ApiCredential, app_id: uuid.UUID) -> None:
         )
 
 
+def _tenant_id_for_app(db: Session, app_id: uuid.UUID) -> uuid.UUID:
+    application = db.get(Application, app_id)
+    if application is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found!",
+        )
+    return application.tenant_id
+
+
 def _proxy(
     method: str,
     path: str,
@@ -241,7 +256,20 @@ def create_webhook(
         json=payload.model_dump(),
         not_found_detail="Application not found!",
     )
-    return validate(WebhookEndpointCreated, json_body(response))
+    created = validate(WebhookEndpointCreated, json_body(response))
+    record_audit(
+        tenant_id=_tenant_id_for_app(db, app_id),
+        actor=actor_from_edge(credential, app_id=app_id),
+        action="create",
+        resource_type="webhook",
+        resource_id=created.id,
+        delta={
+            "app_id": str(app_id),
+            "events": created.events,
+            "enabled": created.enabled,
+        },
+    )
+    return created
 
 
 @router.get(
@@ -297,7 +325,16 @@ def update_webhook(
         expected_status=status.HTTP_200_OK,
         json=changes,
     )
-    return validate(WebhookEndpointResponse, json_body(response))
+    updated = validate(WebhookEndpointResponse, json_body(response))
+    record_audit(
+        tenant_id=_tenant_id_for_app(db, app_id),
+        actor=actor_from_edge(credential, app_id=app_id),
+        action="update",
+        resource_type="webhook",
+        resource_id=webhook_id,
+        delta={"app_id": str(app_id), **changes},
+    )
+    return updated
 
 
 @router.delete(
@@ -317,6 +354,14 @@ def delete_webhook(
         app_id=app_id,
         db=db,
         expected_status=status.HTTP_204_NO_CONTENT,
+    )
+    record_audit(
+        tenant_id=_tenant_id_for_app(db, app_id),
+        actor=actor_from_edge(credential, app_id=app_id),
+        action="delete",
+        resource_type="webhook",
+        resource_id=webhook_id,
+        delta={"app_id": str(app_id)},
     )
     return None
 
@@ -369,7 +414,16 @@ def rotate_webhook_secret(
     response.headers["Cache-Control"] = (
         edge_response.headers.get("cache-control") or "no-store"
     )
-    return validate(WebhookSecretRotated, json_body(edge_response))
+    rotated = validate(WebhookSecretRotated, json_body(edge_response))
+    record_audit(
+        tenant_id=_tenant_id_for_app(db, app_id),
+        actor=actor_from_edge(credential, app_id=app_id),
+        action="rotate",
+        resource_type="webhook",
+        resource_id=webhook_id,
+        delta={"app_id": str(app_id), "field": "secret"},
+    )
+    return rotated
 
 
 @router.post(
@@ -399,7 +453,19 @@ def replay_webhook_delivery(
         expected_status=status.HTTP_202_ACCEPTED,
         headers=headers or None,
     )
-    return validate(WebhookReplayResponse, json_body(response))
+    replayed = validate(WebhookReplayResponse, json_body(response))
+    record_audit(
+        tenant_id=_tenant_id_for_app(db, app_id),
+        actor=actor_from_edge(credential, app_id=app_id),
+        action="replay",
+        resource_type="webhook_delivery",
+        resource_id=delivery_id,
+        delta={
+            "app_id": str(app_id),
+            "webhook_id": str(webhook_id),
+        },
+    )
+    return replayed
 
 
 @router.get(

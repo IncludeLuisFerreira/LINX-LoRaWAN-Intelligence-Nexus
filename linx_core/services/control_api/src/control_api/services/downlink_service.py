@@ -25,6 +25,11 @@ from control_api.providers.base import (
 )
 from control_api.providers.factory import get_adapter
 from control_api.schemas import DownlinkResponse
+from control_api.services.audit_service import (
+    Actor,
+    record_audit,
+    system_actor,
+)
 from control_api.services.network_connection_service import (
     resolve_device_connection,
 )
@@ -83,6 +88,7 @@ class DownlinkService:
         data: bytes,
         f_port: int,
         confirmed: bool,
+        audit_actor: Actor | tuple[str, str] | None = None,
     ) -> DownlinkResponse:
         normalized = dev_eui.lower()
         device = db.scalar(
@@ -200,6 +206,34 @@ class DownlinkService:
                         f"{message}"
                     ),
                 ) from exc
+            record_audit(
+                tenant_id=application.tenant_id,
+                actor=audit_actor or system_actor("downlink"),
+                action="create",
+                resource_type="downlink",
+                resource_id=device.dev_eui,
+                delta={
+                    "app_id": str(application.id),
+                    "dev_eui": device.dev_eui,
+                    "f_port": f_port,
+                    "confirmed": confirmed,
+                    "status": row_status,
+                },
+            )
             return DownlinkResponse(status="queued")
 
+        record_audit(
+            tenant_id=application.tenant_id,
+            actor=audit_actor or system_actor("downlink"),
+            action="create",
+            resource_type="downlink",
+            resource_id=device.dev_eui,
+            delta={
+                "app_id": str(application.id),
+                "dev_eui": device.dev_eui,
+                "f_port": f_port,
+                "confirmed": confirmed,
+                "status": "queued",
+            },
+        )
         return DownlinkResponse(status="queued")

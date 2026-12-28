@@ -50,6 +50,10 @@ from control_api.mqtt_admin import MqttAdminClient
 from control_api.rabbitmq_client import RabbitMQClient
 from control_api.rate_limit import tenant_rate_limit
 from control_api.schemas import JobAcceptedResponse
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 from control_api.services.quota import (
     TENANT_QUOTA_RESPONSES,
     enforce_tenant_quotas,
@@ -231,6 +235,17 @@ def create_application(
             detail="Failed to persist application!",
         ) from None
     db.refresh(new_application)
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="application",
+        resource_id=new_application.id,
+        delta={
+            "name": new_application.name,
+            "description": new_application.description,
+        },
+    )
     response.headers["Location"] = (
         f"/api/v1/tenant/{tenant_id}/applications/{new_application.id}"
     )
@@ -340,6 +355,14 @@ def provision_application(
         application_id,
         settings.job_max_attempts,
     )
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="provision",
+        resource_type="application",
+        resource_id=application_id,
+        delta={"job_id": job.id},
+    )
     response.headers["Location"] = f"/api/v1/tenant/{tenant_id}/jobs/{job.id}"
 
     return JobAcceptedResponse(
@@ -395,6 +418,14 @@ def update_application(
             application_id,
         )
 
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="update",
+        resource_type="application",
+        resource_id=application_id,
+        delta=update_data,
+    )
     return application
 
 
@@ -479,4 +510,11 @@ def delete_application(
     db.delete(application)
     db.commit()
     _delete_tenant_user_best_effort(rabbitmq, mqtt_admin, str(application_id))
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="delete",
+        resource_type="application",
+        resource_id=application_id,
+    )
     return None

@@ -35,6 +35,10 @@ from control_api.routes.webhooks import (
     WebhookEndpointResponse,
     WebhookEndpointUpdate,
 )
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Webhook"])
 
@@ -188,7 +192,20 @@ def create_webhook(
         json=payload.model_dump(),
         not_found_detail="Application not found!",
     )
-    return _validate(WebhookEndpointCreated, _json_body(response))
+    created = _validate(WebhookEndpointCreated, _json_body(response))
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="webhook",
+        resource_id=created.id,
+        delta={
+            "app_id": str(app_id),
+            "events": created.events,
+            "enabled": created.enabled,
+        },
+    )
+    return created
 
 
 @router.get(
@@ -250,7 +267,16 @@ def update_webhook(
         expected_status=status.HTTP_200_OK,
         json=changes,
     )
-    return _validate(WebhookEndpointResponse, _json_body(response))
+    updated = _validate(WebhookEndpointResponse, _json_body(response))
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="update",
+        resource_type="webhook",
+        resource_id=webhook_id,
+        delta={"app_id": str(app_id), **changes},
+    )
+    return updated
 
 
 @router.delete(
@@ -274,6 +300,14 @@ def delete_webhook(
         f"{base_url}{WEBHOOKS_PATH}/{webhook_id}",
         app_id=app_id,
         expected_status=status.HTTP_204_NO_CONTENT,
+    )
+    record_audit(
+        tenant_id=tenant_id,
+        actor=actor_from_principal(principal),
+        action="delete",
+        resource_type="webhook",
+        resource_id=webhook_id,
+        delta={"app_id": str(app_id)},
     )
     return None
 

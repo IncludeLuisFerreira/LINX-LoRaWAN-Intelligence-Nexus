@@ -19,6 +19,10 @@ from sqlalchemy.orm import Session
 from control_api.auth import require_external_scope
 from control_api.routes.external.apps import ensure_app, load_app
 from control_api.routes.external.audit import audit_external_request
+from control_api.services.audit_service import (
+    actor_from_credential,
+    record_audit,
+)
 from control_api.services.network_connection_service import (
     NetworkConnectionError,
     NetworkConnectionService,
@@ -92,6 +96,19 @@ def create_network_connection(
         )
     except NetworkConnectionError as exc:
         raise _raised(exc) from exc
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_credential(credential),
+        action="create",
+        resource_type="network_connection",
+        resource_id=connection.id,
+        delta={
+            "app_id": str(app_id),
+            "name": connection.name,
+            "provider_type": connection.provider_type,
+            "is_default": connection.is_default,
+        },
+    )
     return _response(connection, token)
 
 
@@ -114,7 +131,7 @@ def rotate_ingest_token(
     ),
 ) -> NetworkConnectionResponse:
     ensure_app(credential, app_id)
-    load_app(db, app_id)
+    application = load_app(db, app_id)
 
     try:
         connection, token = service.rotate_ingest_token(
@@ -122,6 +139,14 @@ def rotate_ingest_token(
         )
     except NetworkConnectionError as exc:
         raise _raised(exc) from exc
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_credential(credential),
+        action="rotate",
+        resource_type="network_connection",
+        resource_id=connection.id,
+        delta={"app_id": str(app_id), "field": "ingest_token"},
+    )
     return _response(connection, token)
 
 
@@ -142,10 +167,18 @@ def delete_network_connection(
     ),
 ) -> None:
     ensure_app(credential, app_id)
-    load_app(db, app_id)
+    application = load_app(db, app_id)
 
     try:
         service.delete(db, app_id, connection_id)
     except NetworkConnectionError as exc:
         raise _raised(exc) from exc
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_credential(credential),
+        action="delete",
+        resource_type="network_connection",
+        resource_id=connection_id,
+        delta={"app_id": str(app_id)},
+    )
     return None

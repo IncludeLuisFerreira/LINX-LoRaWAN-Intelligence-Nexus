@@ -65,6 +65,7 @@ class ControleSettings(Settings):
     downlink_backoff_max_seconds: float = 30.0
     downlink_claim_ttl_seconds: float = 30.0
     downlink_retention_seconds: float = 604800.0
+    audit_log_retention_days: int = 365
     tenant_health_monitor_enabled: bool = False
     tenant_health_monitor_interval_seconds: float = 10.0
     tenant_health_monitor_timeout_seconds: float = 5.0
@@ -339,6 +340,7 @@ class ControleSettings(Settings):
     @field_validator(
         "rule_sync_max_attempts",
         "downlink_max_attempts",
+        "audit_log_retention_days",
         "downlink_max_queue_size",
         "tenant_agent_grpc_port",
     )

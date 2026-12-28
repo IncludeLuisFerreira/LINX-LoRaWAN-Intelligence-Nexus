@@ -42,6 +42,10 @@ from control_api.revocation import (
     restore_tenant_version,
     tenant_version_snapshot,
 )
+from control_api.services.audit_service import (
+    record_audit,
+    system_actor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -433,4 +437,12 @@ def teardown_tenant(
         tenant_id=tenant.id,
         actor_sub=actor_sub,
         app_ids=app_ids,
+    )
+    record_audit(
+        tenant_id=tenant.id,
+        actor=system_actor("tenant-teardown"),
+        action="delete",
+        resource_type="tenant",
+        resource_id=tenant.id,
+        delta={"apps": [str(app_id) for app_id in app_ids]},
     )

@@ -43,6 +43,10 @@ from control_api.dependencies import (
 )
 from control_api.mqtt_admin import MqttAdminClient
 from control_api.rabbitmq_client import RabbitMQClient
+from control_api.services.audit_service import (
+    actor_from_principal,
+    record_audit,
+)
 from control_api.services.tenant_teardown import teardown_tenant
 
 router = APIRouter(prefix="/api/v1/tenant", tags=["Tenant"])
@@ -256,6 +260,17 @@ def create_tenant(
         owner_user_id,
     )
 
+    record_audit(
+        tenant_id=new_tenant.id,
+        actor=actor_from_principal(principal),
+        action="create",
+        resource_type="tenant",
+        resource_id=new_tenant.id,
+        delta={
+            "name": new_tenant.name,
+            "description": new_tenant.description,
+        },
+    )
     response.headers["Location"] = str(
         request.url_for("get_tenant", tenant_id=new_tenant.id)
     )
@@ -295,6 +310,15 @@ def provision_tenant(
     )
     if already_existed:
         response.status_code = status.HTTP_200_OK
+    else:
+        record_audit(
+            tenant_id=tenant.id,
+            actor=actor_from_principal(None),
+            action="provision",
+            resource_type="tenant",
+            resource_id=tenant.id,
+            delta={"user_id": user.id, "name": tenant.name},
+        )
     return tenant
 
 
@@ -370,6 +394,14 @@ def update_tenant(
             tenant.id,
         )
 
+    record_audit(
+        tenant_id=tenant.id,
+        actor=actor_from_principal(principal),
+        action="update",
+        resource_type="tenant",
+        resource_id=tenant.id,
+        delta=update_data,
+    )
     return tenant
 
 

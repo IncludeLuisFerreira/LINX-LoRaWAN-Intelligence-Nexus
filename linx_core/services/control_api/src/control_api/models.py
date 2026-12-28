@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import linx_shared.models  # noqa: F401
 from linx_shared.db.base_class import Base
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Column,
@@ -19,7 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 rule_notification_contact = Table(
@@ -353,4 +354,62 @@ class DownlinkQueue(Base):
             "status",
             "scheduled_at",
         ),
+    )
+
+
+class AuditLog(Base):
+    """Trilha de auditoria das mutações do plano de controlo (#450).
+
+    ``tenant_id`` não é FK: o histórico sobrevive ao teardown do tenant.
+    ``delta`` guarda apenas campos mínimos e é sanitizado antes da escrita.
+    """
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        autoincrement=True,
+    )
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+    )
+    actor_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    delta: Mapped[dict] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "actor_type IN ('user', 'service', 'edge', 'system')",
+            name="ck_audit_log_actor_type",
+        ),
+        Index(
+            "ix_audit_log_tenant_created_at_id",
+            "tenant_id",
+            "created_at",
+            "id",
+        ),
+        Index(
+            "ix_audit_log_resource",
+            "resource_type",
+            "resource_id",
+        ),
+        Index("ix_audit_log_request_id", "request_id"),
+        Index("ix_audit_log_created_at_id", "created_at", "id"),
     )

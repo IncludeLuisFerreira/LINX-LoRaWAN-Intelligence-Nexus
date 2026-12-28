@@ -50,6 +50,10 @@ from control_api.require_scope import (
     require_scope,
 )
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
+from control_api.services.audit_service import (
+    actor_from_edge,
+    record_audit,
+)
 from control_api.services.device_service import (
     DEVICE_APP_DEV_EUI_CONSTRAINT,
     expand_telemetry_fields,
@@ -408,6 +412,21 @@ def create_app_device(
             detail="Device already exists!",
         ) from None
     db.refresh(new_device)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_edge(
+            credential, app_id=app_id, dev_eui=new_device.dev_eui
+        ),
+        action="create",
+        resource_type="device",
+        resource_id=new_device.id,
+        delta={
+            "dev_eui": new_device.dev_eui,
+            "app_id": str(app_id),
+            "nickname": new_device.nickname,
+            "sensor_type": new_device.sensor_type,
+        },
+    )
     return new_device
 
 
@@ -435,9 +454,18 @@ def delete_app_device(
             detail="Device not found!",
         )
 
+    application = _load_app(db, app_id)
     db.delete(device)
     db.commit()
     _delete_device_best_effort(chirpstack, normalized)
+    record_audit(
+        tenant_id=application.tenant_id,
+        actor=actor_from_edge(credential, app_id=app_id, dev_eui=normalized),
+        action="delete",
+        resource_type="device",
+        resource_id=device.id,
+        delta={"dev_eui": normalized, "app_id": str(app_id)},
+    )
     return None
 
 
@@ -499,4 +527,7 @@ def enqueue_app_downlink(
         payload.decoded_payload(),
         payload.f_port,
         payload.confirmed,
+        audit_actor=actor_from_edge(
+            credential, app_id=app_id, dev_eui=device.dev_eui
+        ),
     )
