@@ -15,6 +15,7 @@ from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4, ensure_uuid_v4
 from linx_shared.db.base import get_db
 from linx_shared.models.tenant import Tenant
+from linx_shared.retention_plan import resolve_tags_plan
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
 from linx_shared.schemas.tenant import (
@@ -343,11 +344,23 @@ def update_tenant(
     update_data = payload.model_dump(exclude_unset=True)
     name = update_data.get("name", tenant.name)
     description = update_data.get("description", tenant.description)
+    previous_plan = resolve_tags_plan(tenant.tags)
 
     for key, value in update_data.items():
         setattr(tenant, key, value)
     db.commit()
     db.refresh(tenant)
+
+    new_plan = resolve_tags_plan(tenant.tags)
+    if new_plan != previous_plan:
+        # O edge sincroniza o plano periodicamente via endpoint interno; aqui
+        # apenas registramos a transição (sem auditoria nesta issue).
+        logger.info(
+            "tenant %s retention plan changed: %s -> %s",
+            tenant.id,
+            previous_plan,
+            new_plan,
+        )
 
     try:
         chirpstack.update_tenant(str(tenant.id), name, description)

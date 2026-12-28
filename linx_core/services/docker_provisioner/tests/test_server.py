@@ -275,9 +275,21 @@ def test_provision_application_returns_public_fields():
         APP_ID, APP_PEPPER
     )
     assert env["APP_ID"] == APP_ID
+    assert env["TENANT_PLAN"] == ""
     assert "SERVICE_TOKEN" not in env
     assert "db_password" not in response.DESCRIPTOR.fields_by_name
     assert client.closed is True
+
+
+def test_provision_application_propagates_tenant_plan_env():
+    servicer, client = _servicer()
+    request = _request()
+    request.tenant_plan = "pro"
+
+    servicer.ProvisionApplication(request, FakeContext())
+
+    env = client.containers.run_calls[0]["environment"]
+    assert env["TENANT_PLAN"] == "pro"
 
 
 def test_provision_application_maps_daemon_unavailable():

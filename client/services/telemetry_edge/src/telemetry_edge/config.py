@@ -110,6 +110,19 @@ class ConsumerSettings(BaseSettings):
     webhook_reaper_poll_seconds: float = 1.0
     webhook_replay_max_per_window: int = 100
     webhook_replay_window_seconds: float = 3600.0
+    # Retenção/compressão (#449). O plano vem de Tenant.tags["plan"] via
+    # provisionamento (env TENANT_PLAN) e sync periódico com o control_api;
+    # ausente/desconhecido usa os defaults conservadores abaixo.
+    tenant_plan: str = ""
+    retention_policy_sync_enabled: bool = True
+    retention_policy_sync_interval_seconds: float = 60.0
+    retention_policy_sync_timeout_seconds: float = 5.0
+    retention_default_telemetry_days: int = 30
+    retention_default_compression_days: int = 7
+    retention_default_webhook_delivery_days: int = 7
+    webhook_purge_enabled: bool = True
+    webhook_purge_interval_seconds: float = 3600.0
+    webhook_purge_batch_size: int = 500
     webhook_secret_kms_key_id: str = ""
     webhook_secret_allow_local_fallback: bool = False
     linx_encryption_key: str = Field(default="", repr=False)

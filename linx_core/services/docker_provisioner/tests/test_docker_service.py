@@ -174,10 +174,22 @@ def test_provision_creates_network_and_container_with_env_and_labels():
         "DB_PASSWORD",
         "MQTT_TOPIC",
         "APP_SERVICE_TOKEN",
+        "TENANT_PLAN",
     }
+    assert call["environment"]["TENANT_PLAN"] == ""
     assert "SERVICE_TOKEN" not in call["environment"]
     assert "PROVISIONER_SERVICE_TOKEN" not in call["environment"]
     assert "db_password" not in result.__dict__
+
+
+def test_provision_injects_whitelisted_tenant_plan_env():
+    client = FakeDockerClient()
+
+    with _patch_socket():
+        _provision(client, tenant_plan="standard")
+
+    env = client.containers.run_calls[0]["environment"]
+    assert env["TENANT_PLAN"] == "standard"
 
 
 def test_provision_derives_distinct_tokens_per_application():

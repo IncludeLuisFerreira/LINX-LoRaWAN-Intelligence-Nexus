@@ -22,6 +22,8 @@ from linx_shared.models.api_credential import ApiCredential
 from linx_shared.models.application import Application
 from linx_shared.models.board_integration import BoardIntegration
 from linx_shared.models.device import Device
+from linx_shared.models.tenant import Tenant
+from linx_shared.retention_plan import resolve_tags_plan
 from linx_shared.schemas.application import ApplicationResponse
 from linx_shared.schemas.device import (
     DeviceCreate,
@@ -108,6 +110,11 @@ class TelemetryReadCredentialResponse(BaseModel):
     enabled: bool
     token_hash: str | None
     token_prefix: str | None
+
+
+class RetentionPolicyResponse(BaseModel):
+    # Slug da whitelist; None quando ausente/desconhecido (edge usa fallback).
+    plan: str | None
 
 
 def _not_found() -> HTTPException:
@@ -207,6 +214,34 @@ def get_telemetry_read_credential(
         enabled=integration.enabled,
         token_hash=credentials.get("token_hash"),
         token_prefix=credentials.get("token_prefix"),
+    )
+
+
+@router.get(
+    "/applications/{app_id}/retention-policy",
+    status_code=status.HTTP_200_OK,
+    response_model=RetentionPolicyResponse,
+)
+def get_retention_policy(
+    app_id: UUID4,
+    db: Session = Depends(get_db),
+    x_linx_app_id: str | None = Header(default=None, alias=APP_ID_HEADER),
+) -> RetentionPolicyResponse:
+    """Devolve só o plano whitelisted da app/tenant do chamador (#449)."""
+    if x_linx_app_id is None:
+        raise _not_found()
+    try:
+        header_app_id = uuid.UUID(x_linx_app_id)
+    except (TypeError, ValueError):
+        raise _not_found()
+    if header_app_id != app_id:
+        raise _not_found()
+    application = db.get(Application, app_id)
+    if application is None:
+        raise _not_found()
+    tenant = db.get(Tenant, application.tenant_id)
+    return RetentionPolicyResponse(
+        plan=resolve_tags_plan(tenant.tags if tenant is not None else None)
     )
 
 

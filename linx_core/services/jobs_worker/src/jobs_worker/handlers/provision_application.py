@@ -12,6 +12,8 @@ from linx_shared.jobs.constants import JOB_TYPE_PROVISION_APPLICATION
 from linx_shared.jobs.handlers import PermanentJobError, TransientJobError
 from linx_shared.models.application import Application
 from linx_shared.models.job import Job
+from linx_shared.models.tenant import Tenant
+from linx_shared.retention_plan import resolve_tags_plan
 from sqlalchemy.orm import Session
 
 from jobs_worker.config import settings
@@ -68,16 +70,29 @@ class ProvisionApplicationHandler:
         criaria um container órfão com credenciais de um tenant removido.
         Sem ``session_factory`` (harness mínimo) o guard é ignorado.
         """
+        exists, _ = self._application_context(app_id)
+        return exists
+
+    def _application_context(self, app_id: UUID) -> tuple[bool, str]:
+        """Retorna ``(existe, plano_whitelisted_ou_vazio)`` da aplicação."""
         if self._session_factory is None:
-            return True
+            return True, ""
         session = self._session_factory()
         try:
-            return session.get(Application, app_id) is not None
+            application = session.get(Application, app_id)
+            if application is None:
+                return False, ""
+            tenant = session.get(Tenant, application.tenant_id)
+            plan = resolve_tags_plan(
+                tenant.tags if tenant is not None else None
+            )
+            return True, plan or ""
         finally:
             session.close()
 
     def handle(self, job: Job) -> dict[str, Any]:
-        if not self._application_exists(job.subject_id):
+        exists, tenant_plan = self._application_context(job.subject_id)
+        if not exists:
             raise PermanentJobError(
                 f"Application {job.subject_id} no longer exists; "
                 "skipping provision",
@@ -85,7 +100,12 @@ class ProvisionApplicationHandler:
             )
         client = self._create_client()
         try:
-            result = client.provision(str(job.subject_id))
+            if tenant_plan:
+                result = client.provision(
+                    str(job.subject_id), tenant_plan=tenant_plan
+                )
+            else:
+                result = client.provision(str(job.subject_id))
         except ProvisionerClientError as exc:
             grpc_code = _grpc_code_name(exc.grpc_code)
             if exc.grpc_code is None:

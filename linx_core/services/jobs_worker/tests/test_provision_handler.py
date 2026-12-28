@@ -21,10 +21,14 @@ class FakeClient:
         self.error = error
         self.close_error = close_error
         self.requests: list[str] = []
+        self.tenant_plans: list[str] = []
         self.closed = False
 
-    def provision(self, app_id: str) -> ProvisionedApplication:
+    def provision(
+        self, app_id: str, *, tenant_plan: str = ""
+    ) -> ProvisionedApplication:
         self.requests.append(app_id)
+        self.tenant_plans.append(tenant_plan)
         if self.error is not None:
             raise self.error
         return self.result
@@ -253,3 +257,60 @@ def test_handler_provisions_when_application_exists(
 
     assert client.requests == [str(application.id)]
     assert result["container_id"] == "container-1"
+
+
+def test_handler_propagates_whitelisted_tenant_plan(
+    session_factory, db_session
+):
+    from linx_shared.models.application import Application
+    from linx_shared.models.tenant import Tenant
+
+    tenant = Tenant(name=f"tenant-{uuid4()}", tags={"plan": "standard"})
+    db_session.add(tenant)
+    db_session.flush()
+    application = Application(
+        id=uuid4(),
+        tenant_id=tenant.id,
+        name="Fazenda",
+        description="",
+    )
+    db_session.add(application)
+    db_session.flush()
+
+    client = FakeClient(result=_result())
+    handler = ProvisionApplicationHandler(
+        client_factory=lambda: client,
+        session_factory=session_factory,
+    )
+
+    handler.handle(_job(application.id))
+
+    assert client.tenant_plans == ["standard"]
+
+
+def test_handler_ignores_unknown_tenant_plan(session_factory, db_session):
+    from linx_shared.models.application import Application
+    from linx_shared.models.tenant import Tenant
+
+    tenant = Tenant(name=f"tenant-{uuid4()}", tags={"plan": "enterprise"})
+    db_session.add(tenant)
+    db_session.flush()
+    application = Application(
+        id=uuid4(),
+        tenant_id=tenant.id,
+        name="Fazenda",
+        description="",
+    )
+    db_session.add(application)
+    db_session.flush()
+
+    client = FakeClient(result=_result())
+    handler = ProvisionApplicationHandler(
+        client_factory=lambda: client,
+        session_factory=session_factory,
+    )
+
+    handler.handle(_job(application.id))
+
+    assert client.requests == [str(application.id)]
+    assert client.tenant_plans == [""]

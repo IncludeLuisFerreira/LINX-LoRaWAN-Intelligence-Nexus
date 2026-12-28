@@ -165,6 +165,7 @@ class DockerProvisionerServicer(
                     user=settings.provision_user,
                     network_internal=settings.provision_network_internal,
                     egress_network=settings.provision_egress_network,
+                    tenant_plan=getattr(request, "tenant_plan", ""),
                 )
             finally:
                 # Cada requisição cria um DockerClient; fecha a sessão HTTP

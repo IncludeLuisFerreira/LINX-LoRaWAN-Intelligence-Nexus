@@ -135,6 +135,64 @@ ALTER TABLE telemetry DROP COLUMN IF EXISTS app_id;
 
 > Referência completa do fluxo: `docs/superpowers/specs/2026-10-08-telemetry-consumer-design.md`.
 
+## Retenção, compressão e purge de webhooks (#449)
+
+`client/db/schema.sql` (volume novo) e `telemetry_edge.schema` (startup em
+bancos já existentes) aplicam o mesmo DDL na hypertable `telemetry`:
+
+```sql
+ALTER TABLE telemetry SET (
+    timescaledb.compress,
+    timescaledb.compress_segmentby = 'app_id,dev_eui',
+    timescaledb.compress_orderby = 'time DESC'
+);
+SELECT add_compression_policy('telemetry', compress_after => INTERVAL '7 days', if_not_exists => TRUE);
+SELECT add_retention_policy('telemetry', drop_after => INTERVAL '30 days', if_not_exists => TRUE);
+```
+
+O plano vem de `Tenant.tags["plan"]` (whitelist fechada: `free`, `standard`,
+`pro`; ausente/desconhecido usa o fallback conservador `30/7/7` ou os envs
+`RETENTION_DEFAULT_*_DAYS`). O provisionamento injeta `TENANT_PLAN` no
+container e o `telemetry_edge` sincroniza mudanças periodicamente via
+`GET /internal/v1/applications/{app_id}/retention-policy` (erro preserva o
+último plano aplicado). O startup/worker aplica os valores com `alter_job`
+idempotente (sem recriar hypertable ou policies).
+
+Para banco existente sem subir o edge, rode o script idempotente:
+
+```bash
+python scripts/apply_retention_policy.py --dsn "$TELEMETRY_STORE_URL" \
+    --plan standard   # ou TENANT_PLAN=...
+```
+
+### Purge de `webhook_deliveries`
+
+O worker do `telemetry_edge` purga em lotes somente entregas terminais
+(`status IN ('success','dead')`) com `created_at` além da janela
+`webhook_delivery_retention_days` do plano e sem `next_attempt_at` futuro;
+`pending`/`failed` e retries agendados nunca são apagados. O ciclo usa uma
+conexão dedicada com `pg_try_advisory_lock` por database (e libera em
+`finally`), então réplicas concorrentes não duplicam trabalho.
+
+### Impacto em histórico, replay e consultas
+
+- A retenção do TimescaleDB remove **chunks inteiros** antigos: consultas
+  REST/SSE/`history` e dashboards fora da janela retornam vazio (não erro).
+  Ajuste a janela do plano conforme a necessidade de histórico.
+- `app_id` e `dev_eui` continuam nos índices e na chave de segmentação da
+  compressão; filtros por `app_id`/`dev_eui` permanecem suportados, com custo
+  de descompressão em chunks comprimidos.
+- Retenção de chunks e purge de `webhook_deliveries` são **independentes**:
+  `webhook_deliveries` é tabela comum (não hypertable/comprimida), então o
+  purge não depende de DML em chunk comprimido. Na versão testada
+  (`timescaledb:2.13.1-pg14`), compressão tem custo de CPU e chunks
+  comprimidos têm restrições de UPDATE/DELETE; por isso o purge só toca a
+  tabela comum de webhooks.
+- Replay de webhook só funciona para entregas ainda existentes dentro da
+  janela de purge; downlinks e telemetria ao vivo não dependem do histórico.
+- Compressão/retention policies são catálogo global do TimescaleDB: em testes
+  com schemas isolados, remova as policies antes de dropar o schema.
+
 ## Migração do broker — isolamento por tenant
 
 A partir do isolamento por tenant, cada aplicação consome do seu próprio exchange

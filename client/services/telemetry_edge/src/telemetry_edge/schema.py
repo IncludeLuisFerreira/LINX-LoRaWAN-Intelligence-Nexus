@@ -8,11 +8,16 @@ startup para garantir que a configuração/entrega funcione em qualquer tenant.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 
 import asyncpg
 
 from telemetry_edge.store import validate_schema
+
+# Defaults equivalentes ao plano conservador e ao client/db/schema.sql.
+DEFAULT_RETENTION_DAYS = 30
+DEFAULT_COMPRESSION_DAYS = 7
 
 WEBHOOK_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
@@ -188,6 +193,196 @@ async def ensure_webhook_schema(
     try:
         for statement in statements:
             await conn.execute(statement)
+    finally:
+        await conn.close()
+
+
+async def _ensure_timescale_policy(
+    connection: asyncpg.Connection,
+    schema: str,
+    *,
+    proc_name: str,
+    config_key: str,
+    days: int,
+) -> int:
+    """Garante uma única policy com os parâmetros desejados.
+
+    Compara o intervalo configurado em ``timescaledb_information.jobs``; se
+    divergir ajusta via ``alter_job`` (sem remover/recriar a policy ou a
+    hypertable). Devolve o ``job_id`` da policy.
+    """
+    row = await connection.fetchrow(
+        """
+        SELECT job_id,
+               config,
+               ((config->>$3)::interval
+                    = make_interval(days => $4)) AS matches
+        FROM timescaledb_information.jobs
+        WHERE proc_name = $1
+          AND hypertable_schema = $2
+          AND hypertable_name = 'telemetry'
+        ORDER BY job_id
+        LIMIT 1
+        """,
+        proc_name,
+        schema,
+        config_key,
+        days,
+    )
+    hypertable = f'"{schema}".telemetry'
+    if row is None:
+        if proc_name == "policy_compression":
+            await connection.execute(
+                f"""
+                SELECT add_compression_policy(
+                    '{hypertable}',
+                    compress_after => make_interval(days => $1),
+                    if_not_exists => TRUE
+                )
+                """,
+                days,
+            )
+        else:
+            await connection.execute(
+                f"""
+                SELECT add_retention_policy(
+                    '{hypertable}',
+                    drop_after => make_interval(days => $1),
+                    if_not_exists => TRUE
+                )
+                """,
+                days,
+            )
+        job_id = await connection.fetchval(
+            """
+            SELECT job_id
+            FROM timescaledb_information.jobs
+            WHERE proc_name = $1
+              AND hypertable_schema = $2
+              AND hypertable_name = 'telemetry'
+            ORDER BY job_id
+            LIMIT 1
+            """,
+            proc_name,
+            schema,
+        )
+        return int(job_id)
+
+    if not row["matches"]:
+        raw_config = row["config"]
+        config = (
+            json.loads(raw_config)
+            if isinstance(raw_config, str)
+            else dict(raw_config or {})
+        )
+        config[config_key] = f"{int(days)} days"
+        await connection.execute(
+            "SELECT alter_job($1, config => $2::jsonb)",
+            row["job_id"],
+            json.dumps(config),
+        )
+    return int(row["job_id"])
+
+
+async def ensure_retention_policy(
+    connection: asyncpg.Connection,
+    *,
+    schema: str = "public",
+    retention_days: int = DEFAULT_RETENTION_DAYS,
+    compression_days: int = DEFAULT_COMPRESSION_DAYS,
+) -> tuple[int, int]:
+    """Aplica compressão + policies de compressão/retenção idempotentemente.
+
+    Mantém paridade com o DDL de ``client/db/schema.sql`` (volume novo) para
+    bancos já existentes. Retorna ``(compression_job_id, retention_job_id)``.
+    """
+    validated = validate_schema(schema)
+    if retention_days < 1:
+        raise ValueError("retention_days deve ser >= 1")
+    if compression_days < 1:
+        raise ValueError("compression_days deve ser >= 1")
+    # Funções do TimescaleDB vivem no schema da extensão (normalmente public).
+    await connection.execute(f'SET search_path TO "{validated}", public')
+    settings_rows = await connection.fetch(
+        """
+        SELECT attname,
+               segmentby_column_index,
+               orderby_column_index,
+               orderby_asc
+        FROM timescaledb_information.compression_settings
+        WHERE hypertable_schema = $1
+          AND hypertable_name = 'telemetry'
+        """,
+        validated,
+    )
+    segmentby = [
+        row["attname"]
+        for row in sorted(
+            (
+                row
+                for row in settings_rows
+                if row["segmentby_column_index"] is not None
+            ),
+            key=lambda row: row["segmentby_column_index"],
+        )
+    ]
+    orderby = sorted(
+        (
+            row
+            for row in settings_rows
+            if row["orderby_column_index"] is not None
+        ),
+        key=lambda row: row["orderby_column_index"],
+    )
+    compression_matches = (
+        segmentby == ["app_id", "dev_eui"]
+        and len(orderby) == 1
+        and orderby[0]["attname"] == "time"
+        and (orderby[0]["orderby_asc"] is False)
+    )
+    if not compression_matches:
+        # Em TimescaleDB 2.13 alterar a configuração com chunks já comprimidos
+        # falha; reaplicar os mesmos parâmetros é no-op e deve ser evitado.
+        await connection.execute(f"""
+            ALTER TABLE "{validated}".telemetry SET (
+                timescaledb.compress,
+                timescaledb.compress_segmentby = 'app_id,dev_eui',
+                timescaledb.compress_orderby = 'time DESC'
+            )
+            """)
+    compression_job = await _ensure_timescale_policy(
+        connection,
+        validated,
+        proc_name="policy_compression",
+        config_key="compress_after",
+        days=compression_days,
+    )
+    retention_job = await _ensure_timescale_policy(
+        connection,
+        validated,
+        proc_name="policy_retention",
+        config_key="drop_after",
+        days=retention_days,
+    )
+    return compression_job, retention_job
+
+
+async def apply_retention_policy(
+    dsn: str,
+    *,
+    schema: str = "public",
+    retention_days: int = DEFAULT_RETENTION_DAYS,
+    compression_days: int = DEFAULT_COMPRESSION_DAYS,
+) -> tuple[int, int]:
+    """Abre conexão, aplica as políticas e fecha (uso pelo script)."""
+    conn = await asyncpg.connect(dsn)
+    try:
+        return await ensure_retention_policy(
+            conn,
+            schema=schema,
+            retention_days=retention_days,
+            compression_days=compression_days,
+        )
     finally:
         await conn.close()
 

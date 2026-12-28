@@ -158,7 +158,9 @@ class DockerProvisionerClient:
         )
         return self._stub
 
-    def provision(self, app_id: str) -> ProvisionedApplication:
+    def provision(
+        self, app_id: str, *, tenant_plan: str = ""
+    ) -> ProvisionedApplication:
         """Chama o provisioner e converte a resposta para o domínio local."""
         if not self._provisioner_service_token:
             raise ProvisionerClientError(
@@ -170,7 +172,7 @@ class DockerProvisionerClient:
             linx_docker_provisioner_pb2,
             "ProvisionApplicationRequest",
         )
-        request = request_cls(app_id=app_id)
+        request = request_cls(app_id=app_id, tenant_plan=tenant_plan or "")
         metadata = (
             ("authorization", f"Bearer {self._provisioner_service_token}"),
         )

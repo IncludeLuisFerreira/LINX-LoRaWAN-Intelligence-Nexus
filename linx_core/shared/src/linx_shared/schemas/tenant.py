@@ -19,6 +19,9 @@ class TenantCreate(TenantBase):
 class TenantUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, min_length=1, max_length=100)
+    # Plano opcional de retenção em tags["plan"] (whitelist validada na
+    # resolução; não é auditoria). Demais tags são preservadas pelo caller.
+    tags: dict[str, str] | None = None
 
 
 class TenantProvision(BaseModel):
@@ -35,3 +38,4 @@ class TenantResponse(TenantBase):
     id: UUID4
     created_at: datetime
     updated_at: datetime
+    tags: dict[str, str] = Field(default_factory=dict)

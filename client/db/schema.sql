@@ -19,8 +19,18 @@ CREATE INDEX IF NOT EXISTS telemetry_dev_eui_time_idx
 CREATE INDEX IF NOT EXISTS telemetry_app_id_time_idx
     ON telemetry (app_id, time DESC);
 
-CREATE UNIQUE INDEX IF NOT EXISTS telemetry_dedup_idx
-    ON telemetry (app_id, dev_eui, time, event_type);
+DO $$
+BEGIN
+    IF to_regclass(
+        format('%I.telemetry_dedup_idx', current_schema())
+    ) IS NULL THEN
+        EXECUTE format(
+            'CREATE UNIQUE INDEX IF NOT EXISTS telemetry_dedup_idx '
+            'ON %I.telemetry (app_id, dev_eui, time, event_type)',
+            current_schema()
+        );
+    END IF;
+END $$;
 
 -- Motor de regras (#94): regras avaliadas a cada telemetria inserida.
 -- O operador é restrito na origem; o motor ainda revalida contra a whitelist
@@ -128,3 +138,36 @@ CREATE INDEX IF NOT EXISTS webhook_deliveries_application_created_idx
 CREATE INDEX IF NOT EXISTS webhook_deliveries_retry_pending_idx
     ON webhook_deliveries (next_attempt_at)
     WHERE status IN ('pending', 'failed');
+
+-- Retenção e compressão da hypertable telemetry (#449). Defaults equivalentes
+-- ao plano conservador (`free`); o telemetry_edge ajusta via alter_job conforme
+-- o plano do tenant. Mantenha em sincronia com
+-- telemetry_edge.schema.ensure_retention_policy.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM timescaledb_information.hypertables
+        WHERE hypertable_schema = current_schema()
+          AND hypertable_name = 'telemetry'
+          AND compression_enabled
+    ) THEN
+        ALTER TABLE telemetry SET (
+            timescaledb.compress,
+            timescaledb.compress_segmentby = 'app_id,dev_eui',
+            timescaledb.compress_orderby = 'time DESC'
+        );
+    END IF;
+END $$;
+
+SELECT add_compression_policy(
+    'telemetry',
+    compress_after => INTERVAL '7 days',
+    if_not_exists => TRUE
+);
+
+SELECT add_retention_policy(
+    'telemetry',
+    drop_after => INTERVAL '30 days',
+    if_not_exists => TRUE
+);

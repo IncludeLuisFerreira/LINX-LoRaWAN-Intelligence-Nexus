@@ -27,6 +27,7 @@ from telemetry_edge.external_telemetry import (
 )
 from telemetry_edge.fanout import Fanout
 from telemetry_edge.history import router as history_router
+from telemetry_edge.retention import RetentionPlanSync, RetentionWorker
 from telemetry_edge.schema import ensure_webhook_schema
 from telemetry_edge.store import TelemetryStore
 from telemetry_edge.stream import router as stream_router
@@ -167,11 +168,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         credential_cache.run(),
         name="telemetry-edge-credential-sync",
     )
+    plan_sync = RetentionPlanSync(app_settings)
+    retention_worker = RetentionWorker(
+        app_settings,
+        app_settings.store_dsn,
+        schema=app_settings.store_schema,
+        plan_sync=plan_sync,
+    )
+    plan_sync_task = asyncio.create_task(
+        plan_sync.run(),
+        name="telemetry-edge-retention-plan-sync",
+    )
+    retention_task = asyncio.create_task(
+        retention_worker.run(),
+        name="telemetry-edge-retention-worker",
+    )
     consumer = TelemetryConsumer(app_settings, handle)
     app.state.store = store
     app.state.fanout = fanout
     app.state.consumer = consumer
     app.state.credential_cache = credential_cache
+    app.state.retention_plan_sync = plan_sync
+    app.state.retention_worker = retention_worker
     app.state.webhook_repository = webhook_repository
     app.state.webhook_admin_repository = webhook_admin_repository
     app.state.webhook_delivery_service = delivery_service
@@ -194,11 +212,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if reaper_task is not None:
             reaper_task.cancel()
         credential_task.cancel()
+        plan_sync_task.cancel()
+        retention_task.cancel()
         await asyncio.gather(
             webhook_task,
             retry_task,
             *([reaper_task] if reaper_task is not None else []),
             credential_task,
+            plan_sync_task,
+            retention_task,
             return_exceptions=True,
         )
         await delivery_service.close()

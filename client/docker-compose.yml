@@ -100,6 +100,7 @@ services:
       - STREAM_BACKFILL_MAX_PAGES=${STREAM_BACKFILL_MAX_PAGES:-20}
       - STREAM_BACKFILL_TIMEOUT_SECONDS=${STREAM_BACKFILL_TIMEOUT_SECONDS:-10}
       - STREAM_BUFFER_LIMIT=${STREAM_BUFFER_LIMIT:-1000}
+      - TENANT_PLAN=${TENANT_PLAN:-}
     # Porta canônica do telemetry_edge do tenant (loopback). Interno: 8000.
     ports:
       - "127.0.0.1:8014:8000"

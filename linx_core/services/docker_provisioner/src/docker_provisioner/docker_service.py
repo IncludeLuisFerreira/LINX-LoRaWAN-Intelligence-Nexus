@@ -627,6 +627,7 @@ def provision_application(
     user: str = DEFAULT_USER,
     network_internal: bool = True,
     egress_network: str = "",
+    tenant_plan: str = "",
 ) -> ProvisionResult:
     """Provisiona (ou reaproveita) o container Docker de uma aplicação.
 
@@ -655,6 +656,7 @@ def provision_application(
             user=user,
             network_internal=network_internal,
             egress_network=egress_network,
+            tenant_plan=tenant_plan,
         )
 
 
@@ -677,6 +679,7 @@ def _provision_application_locked(
     user: str = DEFAULT_USER,
     network_internal: bool = True,
     egress_network: str = "",
+    tenant_plan: str = "",
 ) -> ProvisionResult:
     existing = _find_containers(client, app_id)
     if len(existing) > 1:
@@ -718,6 +721,8 @@ def _provision_application_locked(
         ),
         "DB_PASSWORD": secrets.token_urlsafe(16),
         "MQTT_TOPIC": mqtt_topic_for(app_id),
+        # Seed do plano de retenção; o edge também sincroniza mudanças depois.
+        "TENANT_PLAN": (tenant_plan or "").strip(),
     }
     labels = {
         MANAGED_LABEL: MANAGED_BY,

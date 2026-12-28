@@ -20,6 +20,8 @@ service DockerProvisioner {
 message ProvisionApplicationRequest {
   // UUID da application já validada pelo identity_api.
   string app_id = 1;
+  // Plano de retenção resolvido pelo control_api (opcional; vazio = fallback).
+  string tenant_plan = 2;
 }
 
 message ProvisionApplicationResponse {
