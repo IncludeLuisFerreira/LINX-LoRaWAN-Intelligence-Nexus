@@ -45,6 +45,7 @@ nav:
       - Runbook de Mensageria: devops/messaging-runbook.md
       - Backup e restore do PostgreSQL: devops/backup-restore.md
       - HA/DR (SLOs e operação): devops/ha-dr-runbook.md
+      - Frota e cobertura de gateways: runbooks/gateway-fleet.md
       - Failover (RDS/RabbitMQ/Redis): devops/failover-runbook.md
       - Storage EBS AZ-bound: devops/az-bound-storage-runbook.md
   - Manuais e Documentação:

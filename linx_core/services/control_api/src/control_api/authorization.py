@@ -12,14 +12,22 @@ ver ADR 0002 (emenda) e ADR 0004.
 """
 
 from typing import Any
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
+from linx_shared.db.base import get_db
+from linx_shared.models.tenant_user import TenantUser
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from control_api.auth import get_current_principal
+from control_api.config import parse_gateway_ops_tenant_allowlist, settings
+from control_api.redis_client import get_auth_redis
 from control_api.revocation import validate_tenant_version
 
 TENANT_ACCESS_DENIED = "Tenant access denied"
 TENANT_ADMIN_REQUIRED = "Tenant admin privileges required"
+GATEWAY_OPS_ACCESS_DENIED = "Gateway ops access denied"
 
 
 def _permissions(principal: dict[str, Any]) -> set[str]:
@@ -110,3 +118,108 @@ def ensure_tenant_access(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=TENANT_ACCESS_DENIED,
     )
+
+
+def _token_tenant_ids(principal: dict[str, Any]) -> set[UUID]:
+    """Extrai tenants inequívocos das claims de permissions/tenant_ver."""
+    tenants: set[UUID] = set()
+    permissions = _permissions(principal)
+    for permission in permissions:
+        parts = permission.split(":")
+        if len(parts) < 3 or parts[0] not in {"tenant", "device"}:
+            continue
+        try:
+            tenants.add(UUID(parts[1]))
+        except ValueError:
+            continue
+    tenant_ver = principal.get("tenant_ver")
+    if isinstance(tenant_ver, dict):
+        for raw in tenant_ver:
+            try:
+                tenants.add(UUID(str(raw)))
+            except ValueError:
+                continue
+    return tenants
+
+
+def require_gateway_ops_access(
+    principal: dict[str, Any] | None = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+    redis: Any = Depends(get_auth_redis),
+) -> dict[str, Any] | None:
+    """Autoriza operações da frota de gateways compartilhados (#459).
+
+    - X-Service-Token válido (``principal is None``) e admin global passam;
+    - JWT não-admin exige ``TenantUser.is_gateway_admin`` num tenant da
+      allowlist ops (CSV em ``GATEWAY_FLEET_TENANT_IDS``; vazia/malformada
+      nunca libera: vazia é fail-closed, malformada falha no startup);
+    - o tenant do vínculo precisa coincidir com o contexto do token
+      (permissions/tenant_ver); token sem claims de tenant é negado
+      (fail-closed), e a versão ``tenant_ver`` precisa estar atual no Redis;
+      vínculo/versão divergentes resultam 403;
+    - não consulta a tabela ``User`` (decisão stateless + membership).
+    """
+    if principal is None:
+        return None
+    if principal.get("is_admin") is True:
+        return principal
+
+    denied = HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=GATEWAY_OPS_ACCESS_DENIED,
+    )
+    raw_subject = principal.get("sub")
+    if not isinstance(raw_subject, str) or not raw_subject.strip():
+        raise denied
+    try:
+        subject = UUID(raw_subject)
+    except ValueError as exc:
+        raise denied from exc
+
+    try:
+        allowlist = parse_gateway_ops_tenant_allowlist(
+            settings.gateway_ops_tenant_allowlist
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Gateway ops allowlist is invalid",
+        ) from exc
+    if not allowlist:
+        raise denied
+
+    memberships = list(
+        db.scalars(
+            select(TenantUser.tenant_id).where(
+                TenantUser.user_id == subject,
+                TenantUser.is_gateway_admin.is_(True),
+                TenantUser.tenant_id.in_(allowlist),
+            )
+        ).all()
+    )
+    if not memberships:
+        raise denied
+
+    token_tenants = _token_tenant_ids(principal)
+    if not token_tenants:
+        raise denied
+    candidates = [
+        tenant_id for tenant_id in memberships if tenant_id in token_tenants
+    ]
+    if not candidates:
+        raise denied
+
+    for tenant_id in sorted(candidates, key=str):
+        try:
+            validate_tenant_version(principal, tenant_id, redis)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+                # Versão do vínculo revogada/desatualizada: negado no escopo
+                # desta operação (403), sem confundir com credencial ausente.
+                continue
+            raise
+        return principal
+    raise denied
+
+
+require_gateway_ops = require_gateway_ops_access

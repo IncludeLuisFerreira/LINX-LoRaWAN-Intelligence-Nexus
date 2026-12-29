@@ -44,6 +44,7 @@ from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
 from control_api.routes.downlinks import router as downlinks_router
 from control_api.routes.external import router as external_router
+from control_api.routes.gateways import router as gateways_router
 from control_api.routes.ingest.router import router as ingest_router
 from control_api.routes.internal import router as internal_router
 from control_api.routes.internal_credentials import (
@@ -385,6 +386,7 @@ def create_app() -> FastAPI:
     application.include_router(observability_router)
     application.include_router(usage_router)
     application.include_router(usage_internal_router)
+    application.include_router(gateways_router)
 
     return application
 

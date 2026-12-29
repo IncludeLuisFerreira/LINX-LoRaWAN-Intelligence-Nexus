@@ -11,6 +11,7 @@ data:
     worker_processes auto;
     events { worker_connections 1024; }
     http {
+      limit_req_zone $binary_remote_addr zone=control_plane:10m rate=100r/m;
       map $http_upgrade $connection_upgrade {
         default upgrade;
         ''      close;
@@ -41,6 +42,15 @@ data:
         }
         # Ingestão southbound (#376) fica no control-api, antes do catch-all.
         location ^~ /api/v1/ingest/ {
+          proxy_pass http://control-api.linx.svc.cluster.local:8000;
+        }
+        # Operações da frota de gateways compartilhados (#459) no control-api.
+        location = /api/v1/ops {
+          limit_req zone=control_plane burst=20 nodelay;
+          proxy_pass http://control-api.linx.svc.cluster.local:8000;
+        }
+        location ^~ /api/v1/ops/ {
+          limit_req zone=control_plane burst=20 nodelay;
           proxy_pass http://control-api.linx.svc.cluster.local:8000;
         }
         # Convite continua no identity_api (usa Redis e token de convite).

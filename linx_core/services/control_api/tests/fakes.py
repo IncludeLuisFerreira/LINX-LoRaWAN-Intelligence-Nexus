@@ -173,6 +173,8 @@ class FakeChirpStackClient:
         self.application_error: ExternalServiceError | None = None
         self.enqueued: list[tuple[str, bytes, int, bool]] = []
         self.enqueue_error: ExternalServiceError | None = None
+        self.gateways: list[api.GatewayListItem] = []
+        self.gateway_error: ExternalServiceError | None = None
 
     def create_tenant(self, name: str, description: str) -> str:
         if self.tenant_error is not None:
@@ -271,3 +273,8 @@ class FakeChirpStackClient:
         if self.enqueue_error is not None:
             raise self.enqueue_error
         self.enqueued.append((dev_eui, data, f_port, confirmed))
+
+    def list_gateways(self) -> list[api.GatewayListItem]:
+        if self.gateway_error is not None:
+            raise self.gateway_error
+        return list(self.gateways)

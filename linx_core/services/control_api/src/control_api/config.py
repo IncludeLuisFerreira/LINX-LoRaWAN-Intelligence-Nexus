@@ -2,6 +2,7 @@ import secrets
 import uuid
 from typing import Literal
 from urllib.parse import urlparse
+from uuid import UUID
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -33,6 +34,28 @@ from pydantic import (
 )
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+
+def parse_gateway_ops_tenant_allowlist(raw: str | None) -> frozenset[UUID]:
+    """Parseia CSV de UUIDs de tenants autorizados para a frota de gateways.
+
+    Espaços são aparados e entradas vazias ignoradas. Qualquer UUID malformado
+    levanta ``ValueError`` (erro de startup). Lista vazia resulta em conjunto
+    vazio, que a autorização trata como fail-closed para JWT não-admin.
+    """
+    tenants: set[UUID] = set()
+    for item in (raw or "").split(","):
+        cleaned = item.strip()
+        if not cleaned:
+            continue
+        try:
+            tenants.add(UUID(cleaned))
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise ValueError(
+                "GATEWAY_FLEET_TENANT_IDS contains an invalid UUID: "
+                f"{cleaned!r}"
+            ) from exc
+    return frozenset(tenants)
 
 
 class ControleSettings(Settings):
@@ -145,6 +168,21 @@ class ControleSettings(Settings):
     # Template determinístico do telemetry_edge por aplicação. Cada stack do
     # client/ sobe o serviço com alias DNS `telemetry-edge-<APP_ID>`.
     telemetry_edge_url_template: str = "http://telemetry-edge-{app_id}:8000"
+    # CSV de tenants autorizados a operar a frota compartilhada via JWT
+    # não-admin com TenantUser.is_gateway_admin. Vazio = fail-closed.
+    # Alias principal: GATEWAY_FLEET_TENANT_IDS; os nomes GATEWAY_OPS_*
+    # permanecem aceitos por compatibilidade.
+    gateway_ops_tenant_allowlist: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "GATEWAY_FLEET_TENANT_IDS",
+            "GATEWAY_OPS_TENANT_ALLOWLIST",
+            "GATEWAY_OPS_ALLOWED_TENANT_IDS",
+            "GATEWAY_OPS_TENANT_IDS",
+            "OPS_TENANT_ALLOWLIST",
+            "gateway_ops_tenant_allowlist",
+        ),
+    )
 
     @field_validator("auth_redis_url")
     @classmethod
@@ -410,6 +448,19 @@ class ControleSettings(Settings):
     @classmethod
     def _normalize_telemetry_edge_url_template(cls, value: str) -> str:
         return (value or "").strip().rstrip("/")
+
+    @field_validator("gateway_ops_tenant_allowlist", mode="before")
+    @classmethod
+    def _validate_gateway_ops_tenant_allowlist(cls, value: object) -> str:
+        raw = "" if value is None else str(value)
+        parse_gateway_ops_tenant_allowlist(raw)
+        return raw.strip()
+
+    @property
+    def gateway_ops_tenant_ids(self) -> frozenset[UUID]:
+        return parse_gateway_ops_tenant_allowlist(
+            self.gateway_ops_tenant_allowlist
+        )
 
     def credential_secret_for(self, credential_type: str, version: int) -> str:
         """Resolve segredo/pepper da versão para o tipo de credencial."""

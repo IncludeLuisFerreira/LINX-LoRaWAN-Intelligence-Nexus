@@ -553,3 +553,87 @@ class OnboardingIdempotency(Base):
             "created_at",
         ),
     )
+
+
+class GatewayInventory(Base):
+    """Inventário operacional local de gateways compartilhados (#459).
+
+    ``gateway_id`` é a chave natural de 16 hex minúsculos do ChirpStack, sem
+    FK para o banco do Network Server. A frequência/região/capacidade são
+    metadados locais da operação; status e última atividade vêm do ChirpStack
+    em tempo de leitura.
+    """
+
+    __tablename__ = "gateway_inventory"
+
+    gateway_id: Mapped[str] = mapped_column(
+        String(16),
+        primary_key=True,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="",
+        server_default="",
+    )
+    location: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+        default="",
+        server_default="",
+    )
+    region: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="",
+        server_default="",
+    )
+    frequency: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="",
+        server_default="",
+    )
+    max_clients: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    max_devices: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "gateway_id ~ '^[0-9a-f]{16}$'",
+            name="ck_gateway_inventory_gateway_id_format",
+        ),
+        CheckConstraint(
+            "max_clients >= 0",
+            name="ck_gateway_inventory_max_clients_non_negative",
+        ),
+        CheckConstraint(
+            "max_devices >= 0",
+            name="ck_gateway_inventory_max_devices_non_negative",
+        ),
+        Index("ix_gateway_inventory_region", "region"),
+        Index("ix_gateway_inventory_frequency", "frequency"),
+    )

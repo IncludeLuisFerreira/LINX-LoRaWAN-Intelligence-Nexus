@@ -79,7 +79,9 @@ def test_control_api_alembic_has_single_head():
 
 def test_upgrade_creates_tables_and_downgrade_drops(migration_db):
     command.upgrade(migration_db.identity_config, "head")
-    command.upgrade(migration_db.control_config, "head")
+    # Alvo fixo da #457: o head do control_api avança em issues seguintes
+    # (ex.: 0011/#459), por isso esta migration é validada no seu revision.
+    command.upgrade(migration_db.control_config, TARGET_REVISION)
 
     assert _control_revision(migration_db) == TARGET_REVISION
     assert NEW_TABLES <= _table_names(migration_db)

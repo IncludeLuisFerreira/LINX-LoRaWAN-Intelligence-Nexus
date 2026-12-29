@@ -256,5 +256,43 @@ class ChirpStackClient:
                 original_error=exc,
             ) from exc
 
+    def list_gateways(
+        self, tenant_id: str | None = None
+    ) -> list[api.GatewayListItem]:
+        """Lista gateways do ChirpStack (contrato v4.19).
+
+        Usa ``GatewayListItem.gateway_id``/``properties`` (o proto 4.19 não
+        expõe ``id``/``tags`` no item de listagem).
+        """
+        stub = api.GatewayServiceStub(self._channel)
+        try:
+            first = stub.List(
+                api.ListGatewaysRequest(
+                    limit=1,
+                    offset=0,
+                    tenant_id=tenant_id or "",
+                ),
+                metadata=self._metadata(),
+            )
+            total = first.total_count
+            if total == 0:
+                return []
+            response = stub.List(
+                api.ListGatewaysRequest(
+                    limit=total,
+                    offset=0,
+                    tenant_id=tenant_id or "",
+                ),
+                metadata=self._metadata(),
+            )
+            return list(response.result)
+        except grpc.RpcError as exc:
+            raise ExternalServiceError(
+                service="chirpstack",
+                operation="list_gateways",
+                message=str(exc.details() or exc),
+                original_error=exc,
+            ) from exc
+
     def close(self) -> None:
         self._channel.close()

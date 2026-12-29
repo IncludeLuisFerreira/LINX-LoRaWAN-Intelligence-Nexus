@@ -110,6 +110,29 @@ fora de escopo.
 Retenção por omissão `AUDIT_LOG_RETENTION_DAYS=365`, purge em lotes com
 advisory lock via `python -m control_api.audit_purge`.
 
+### Frota de gateways compartilhados (#459)
+
+Rotas operacionais restritas a service token, admin global ou usuário com
+`TenantUser.is_gateway_admin` em tenant da allowlist
+`GATEWAY_FLEET_TENANT_IDS` (CSV de UUIDs; vazio é fail-closed, UUID
+malformado falha no startup). O inventário local (`gateway_inventory`, sem FK
+para o ChirpStack) guarda região/frequência/capacidade; status e última
+atividade vêm do `last_seen_at` do ChirpStack 4.19. Heurística: `never_seen`
+sem `last_seen`, `online` <=15 min, `degraded` 15–60 min, `offline` >60 min.
+Mutações auditam com `tenant_id=null`. Ver
+[`docs/runbooks/gateway-fleet.md`](../../../docs/runbooks/gateway-fleet.md).
+
+| Método | Rota | Descrição |
+| :----: | ---- | --------- |
+| `GET` | `/api/v1/ops/gateways` | Lista inventário/status (filtros região/frequência/status). |
+| `POST` | `/api/v1/ops/gateways` | Cadastra gateway no inventário local. |
+| `GET` | `/api/v1/ops/gateways/{gateway_id}` | Detalha gateway. |
+| `PATCH` | `/api/v1/ops/gateways/{gateway_id}` | Atualiza metadados/capacidade. |
+| `DELETE` | `/api/v1/ops/gateways/{gateway_id}` | Remove do inventário local. |
+| `GET` | `/api/v1/ops/gateways/status` | Contadores por estado. |
+| `GET` | `/api/v1/ops/gateways/coverage` | Cobertura e capacidade planejada. |
+| `GET` | `/api/v1/ops/gateways/alerts` | Alertas de degradação/offline. |
+
 ### Ingestão southbound
 
 | Método | Rota | Descrição |
