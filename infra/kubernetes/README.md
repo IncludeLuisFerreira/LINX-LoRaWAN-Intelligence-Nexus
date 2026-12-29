@@ -128,8 +128,8 @@ placeholders (`change-me`) no startup:
 kubectl apply -f infra/kubernetes/base/namespace.yaml
 
 cp infra/kubernetes/linx-secrets.example.env infra/kubernetes/linx-secrets.env
-# editar linx-secrets.env; no laboratório DATABASE_URL aponta para
-# postgres-0.postgres.linx.svc.cluster.local:5432 (primary)
+# editar linx-secrets.env; #454: DATABASE_URL aponta para o endpoint RDS
+# (terraform output -raw rds_endpoint); postgres-0 foi removido
 
 # idempotente: pode rodar de novo sem "AlreadyExists"
 kubectl create secret generic linx-secrets -n linx \
@@ -259,7 +259,7 @@ O `base/chirpstack.yaml` exige dois Secrets:
 ```bash
 cp infra/kubernetes/chirpstack-secrets.example.env \
   infra/kubernetes/chirpstack-secrets.env
-# preencha CHIRPSTACK_POSTGRES_DSN (postgres-0) e CHIRPSTACK_API_SECRET
+# preencha CHIRPSTACK_POSTGRES_DSN (endpoint RDS) e CHIRPSTACK_API_SECRET
 
 kubectl create secret generic chirpstack-secrets -n linx \
   --from-env-file=infra/kubernetes/chirpstack-secrets.env \
@@ -334,8 +334,8 @@ Secret com o comando acima. Nenhum manifest precisa mudar. Exemplo de formato:
 DATABASE_URL=postgresql+psycopg://<user>:<pass>@<host>:5432/<database>
 ```
 
-O `postgres` do laboratório (`postgres-0.postgres.linx.svc.cluster.local`) continua no
-manifest, mas os serviços usam o host definido no Secret.
+O StatefulSet `postgres`/`postgres-0` foi removido em #454; os serviços usam
+sempre o host definido no Secret (`DATABASE_URL`/`CHIRPSTACK_POSTGRES_DSN`).
 
 ## Migrations e probes
 
@@ -377,8 +377,10 @@ e `control-api`. O `wait-for-db` cobre a disponibilidade inicial do banco; o
 
 O rate limiting do `identity-api` usa um Redis interno, sem exposição externa:
 
-- Redis é Deployment/Service interno (`redis.linx.svc.cluster.local:6379`),
-  sem persistência e sem NodePort.
+- Redis HA/TLS passou a StatefulSet 3 réplicas + Sentinel 3 réplicas com
+  AOF/auth/TLS no overlay opt-in `infra/kubernetes/overlays/ha-redis` (#454,
+  ADR 0006); o base mantém o Redis legado (Service `redis`) para os clientes
+  atuais até à migração para Sentinel/TLS.
 - `linx-config` define `RATE_LIMIT_STORAGE_URI`, `RATE_LIMIT_DEFAULT`,
   `RATE_LIMIT_LOGIN` e `FORWARDED_ALLOW_IPS` (pod network do k3s,
   `10.42.0.0/16`; ajuste para o CIDR real do ingress/proxy e nunca use `*`).
@@ -406,24 +408,35 @@ docker push includeluisferreira/identity-api:dev
 ### Ordem de apply
 
 Aplique o Redis e o ConfigMap antes (ou junto) do Deployment e confirme o
-rollout:
+rollout. O base usa o Redis legado (`redis-legacy`, Service `redis`); o
+overlay opt-in `overlays/ha-redis` traz o Redis/Sentinel HA (ADR 0006):
 
 ```bash
-kubectl apply -f infra/kubernetes/base/redis.yaml
+# Cenário base (Redis legado)
+kubectl apply -f infra/kubernetes/base/redis-legacy.yaml
 kubectl apply -f infra/kubernetes/base/linx-config.yaml
-kubectl -n linx rollout status deploy/redis
+kubectl -n linx rollout status deploy/redis-legacy
 kubectl apply -k infra/kubernetes
 kubectl -n linx rollout status deploy/identity-api
+
+# Cenário HA/Sentinel (opt-in, substitui o legado pelo StatefulSet HA)
+kubectl apply -k infra/kubernetes/overlays/ha-redis
+kubectl -n linx rollout status statefulset/redis
+kubectl -n linx rollout status statefulset/redis-sentinel
 ```
 
-Verificação:
+Verificação (cenário base):
 
 ```bash
-kubectl -n linx exec deploy/redis -- redis-cli ping   # PONG
+kubectl -n linx exec deploy/redis-legacy -- redis-cli ping   # PONG
 kubectl -n linx rollout status deploy/identity-api
-kubectl -n linx exec deploy/redis -- redis-cli --scan --pattern '*identity_api*'
+kubectl -n linx exec deploy/redis-legacy -- redis-cli --scan --pattern '*identity_api*'
 # as chaves reais começam com LIMITS:LIMITER/identity_api/...
 ```
+
+No cenário HA, use `redis-cli --tls --cacert /etc/redis/tls/ca.crt` com
+`REDISCLI_AUTH`/`REDIS_PASSWORD` nos pods `redis-*` (ver
+`docs/devops/ha-dr-runbook.md`).
 
 ## Logs no CloudWatch
 
@@ -764,7 +777,7 @@ kubectl -n linx logs deploy/jobs-worker -c jobs-worker | grep "leader election"
 ```bash
 kubectl -n linx get pods -o wide
 # 2x identity-api, 3x jobs-worker, 2x jobs-status-worker,
-# 1x rabbitmq, 1x redis, postgres-0 + postgres-1, todos Running
+# 3x rabbitmq (quorum), 3x redis + 3x sentinel; Postgres gerido em RDS (#454)
 # (initContainers concluídos)
 
 kubectl -n linx get endpoints identity-api

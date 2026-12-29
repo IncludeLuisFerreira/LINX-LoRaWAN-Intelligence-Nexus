@@ -53,9 +53,16 @@ data:
   LEADER_ELECTION_ENABLED: "true"
   LEADER_ELECTION_LEASE_NAME: "jobs-worker"
   LEADER_ELECTION_NAMESPACE: "linx"
+  # Cutover isolado (ADR 0006): o base mantém o Redis legado de migração
+  # (Service `redis`); o HA TLS-only 3+3 vive no overlay opt-in
+  # `overlays/ha-redis`. As URLs abaixo apontam para o legado até os clientes
+  # migrarem para Sentinel/TLS (rediss://).
   RATE_LIMIT_STORAGE_URI: "redis://redis.linx.svc.cluster.local:6379/0"
   RATE_LIMIT_DEFAULT: "100/minute"
   RATE_LIMIT_LOGIN: "10/minute"
+  # Variáveis preparadas para a migração dos clientes para Sentinel/TLS.
+  REDIS_SENTINEL_HOSTS: "redis-sentinel-0.redis-sentinel-headless.linx.svc.cluster.local:26379,redis-sentinel-1.redis-sentinel-headless.linx.svc.cluster.local:26379,redis-sentinel-2.redis-sentinel-headless.linx.svc.cluster.local:26379"
+  REDIS_SENTINEL_MASTER: "mymaster"
   REDIS_URL: "redis://redis.linx.svc.cluster.local:6379/1"
   AUTH_REDIS_URL: "redis://redis.linx.svc.cluster.local:6379/1"
   # Backup do PostgreSQL (issue #107). Preencha BACKUP_S3_BUCKET com

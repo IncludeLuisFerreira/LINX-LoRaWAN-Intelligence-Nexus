@@ -1,0 +1,394 @@
+# Redis HA com Sentinel (ADR 0006, #454).
+# Topologia: StatefulSet redis (3 réplicas: 1 master + 2 réplicas, PVC EBS
+# gp3 por pod, AOF everysec, noeviction, auth+TLS) + StatefulSet
+# redis-sentinel (3 réplicas, quorum 2, TLS+auth).
+# EBS é AZ-bound: cada réplica tem volume na sua AZ; falha de AZ perde a
+# réplica dessa AZ e o failover usa as restantes (ver runbook AZ-bound).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-config
+  namespace: linx
+data:
+  redis-entrypoint.sh: |
+    #!/bin/sh
+    set -eu
+    ORDINAL="${HOSTNAME##*-}"
+    SELF_HOST="${HOSTNAME}.redis-headless.linx.svc.cluster.local"
+    SELF_IP="$(hostname -i | awk '{print $1}')"
+    SENTINELS="redis-sentinel-0.redis-sentinel-headless.linx.svc.cluster.local redis-sentinel-1.redis-sentinel-headless.linx.svc.cluster.local redis-sentinel-2.redis-sentinel-headless.linx.svc.cluster.local"
+    SENTINEL_PORT="${REDIS_SENTINEL_TLS_PORT:-26379}"
+    MASTER_HOST=""
+    if command -v redis-cli >/dev/null 2>&1; then
+      for s in $SENTINELS; do
+        addr="$(REDISCLI_AUTH="$REDIS_SENTINEL_PASSWORD" redis-cli \
+          --tls --cacert /etc/redis/tls/ca.crt \
+          -h "$s" -p "$SENTINEL_PORT" --no-auth-warning \
+          SENTINEL get-master-addr-by-name mymaster 2>/dev/null | head -n 1 || true)"
+        if [ -n "$addr" ]; then
+          MASTER_HOST="$addr"
+          break
+        fi
+      done
+    fi
+    if [ -z "$MASTER_HOST" ]; then
+      MASTER_HOST="redis-0.redis-headless.linx.svc.cluster.local"
+    fi
+    is_self="0"
+    if [ "$MASTER_HOST" = "$SELF_HOST" ] || [ "$MASTER_HOST" = "$SELF_IP" ] || [ "$MASTER_HOST" = "$HOSTNAME" ]; then
+      is_self="1"
+    fi
+    set -- redis-server \
+      --port 0 \
+      --tls-port 6379 \
+      --tls-cert-file /etc/redis/tls/tls.crt \
+      --tls-key-file /etc/redis/tls/tls.key \
+      --tls-ca-cert-file /etc/redis/tls/ca.crt \
+      --tls-auth-clients no \
+      --tls-replication yes \
+      --resolve-hostnames yes \
+      --appendonly yes \
+      --appendfsync everysec \
+      --save "" \
+      --maxmemory-policy noeviction \
+      --dir /data \
+      --requirepass "$REDIS_PASSWORD" \
+      --masterauth "$REDIS_PASSWORD" \
+      --protected-mode no
+    if [ "$is_self" = "0" ]; then
+      set -- "$@" --replicaof "$MASTER_HOST" 6379
+    fi
+    echo "[redis] ordinal=$ORDINAL master=$MASTER_HOST is_self=$is_self"
+    exec "$@"
+  redis-sentinel-entrypoint.sh: |
+    #!/bin/sh
+    set -eu
+    ORDINAL="${HOSTNAME##*-}"
+    SENTINEL_CONF="/data/sentinel.conf"
+    REDIS_CANDIDATES="redis-0.redis-headless.linx.svc.cluster.local redis-1.redis-headless.linx.svc.cluster.local redis-2.redis-headless.linx.svc.cluster.local"
+    MASTER_HOST="redis-0.redis-headless.linx.svc.cluster.local"
+    for r in $REDIS_CANDIDATES; do
+      role="$(REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli \
+        --tls --cacert /etc/redis/tls/ca.crt \
+        -h "$r" -p 6379 --no-auth-warning INFO replication 2>/dev/null \
+        | awk -F: '/^role:/{gsub(/\r/,"",$2); print $2}' || true)"
+      if [ "$role" = "master" ]; then
+        MASTER_HOST="$r"
+        break
+      fi
+    done
+    cat > "$SENTINEL_CONF" <<EOF
+    port 0
+    tls-port 26379
+    tls-cert-file /etc/redis/tls/tls.crt
+    tls-key-file /etc/redis/tls/tls.key
+    tls-ca-cert-file /etc/redis/tls/ca.crt
+    tls-auth-clients no
+    tls-replication yes
+    requirepass $REDIS_SENTINEL_PASSWORD
+    sentinel monitor mymaster $MASTER_HOST 6379 2
+    sentinel auth-pass mymaster $REDIS_PASSWORD
+    sentinel down-after-milliseconds mymaster 5000
+    sentinel failover-timeout mymaster 60000
+    sentinel parallel-syncs mymaster 1
+    sentinel resolve-hostnames yes
+    sentinel announce-hostnames yes
+    EOF
+    echo "[sentinel] ordinal=$ORDINAL initial_master=$MASTER_HOST"
+    exec redis-server "$SENTINEL_CONF" --sentinel
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  namespace: linx
+spec:
+  serviceName: redis-headless
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: redis
+      tier: ha
+  template:
+    metadata:
+      labels:
+        app: redis
+        tier: ha
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 999
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: redis
+              tier: ha
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/scripts/redis-entrypoint.sh"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          env:
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: linx-secrets
+                  key: REDIS_PASSWORD
+            - name: REDIS_SENTINEL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: linx-secrets
+                  key: REDIS_SENTINEL_PASSWORD
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tls
+              mountPath: /etc/redis/tls
+              readOnly: true
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 ping | grep -q PONG
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 6379 ping | grep -q PONG
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+      volumes:
+        - name: scripts
+          configMap:
+            name: redis-config
+            defaultMode: 0555
+        - name: tls
+          secret:
+            secretName: redis-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: ebs-gp3
+        resources:
+          requests:
+            storage: 1Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-sentinel
+  namespace: linx
+spec:
+  serviceName: redis-sentinel-headless
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: redis-sentinel
+  template:
+    metadata:
+      labels:
+        app: redis-sentinel
+    spec:
+      automountServiceAccountToken: false
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: redis-sentinel
+      containers:
+        - name: sentinel
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/scripts/redis-sentinel-entrypoint.sh"]
+          ports:
+            - name: sentinel
+              containerPort: 26379
+          env:
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: linx-secrets
+                  key: REDIS_PASSWORD
+            - name: REDIS_SENTINEL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: linx-secrets
+                  key: REDIS_SENTINEL_PASSWORD
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tls
+              mountPath: /etc/redis/tls
+              readOnly: true
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - REDISCLI_AUTH="$REDIS_SENTINEL_PASSWORD" redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 26379 ping | grep -q PONG
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - REDISCLI_AUTH="$REDIS_SENTINEL_PASSWORD" redis-cli --tls --cacert /etc/redis/tls/ca.crt -h 127.0.0.1 -p 26379 ping | grep -q PONG
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 6
+      volumes:
+        - name: scripts
+          configMap:
+            name: redis-config
+            defaultMode: 0555
+        - name: tls
+          secret:
+            secretName: redis-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-headless
+  namespace: linx
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: redis
+    tier: ha
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-sentinel-headless
+  namespace: linx
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: redis-sentinel
+  ports:
+    - name: sentinel
+      port: 26379
+      targetPort: sentinel
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-sentinel
+  namespace: linx
+spec:
+  selector:
+    app: redis-sentinel
+  ports:
+    - name: sentinel
+      port: 26379
+      targetPort: sentinel
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-ha
+  namespace: linx
+spec:
+  # Endpoint único do cluster HA (não faz seleção dinâmica de master).
+  # Clientes devem usar Sentinel/TLS (rediss://); o Service `redis` do base
+  # pertence ao Redis legado de migração.
+  selector:
+    app: redis
+    tier: ha
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redis
+  namespace: linx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: redis
+      tier: ha
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redis-sentinel
+  namespace: linx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: redis-sentinel

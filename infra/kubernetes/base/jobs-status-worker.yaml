@@ -16,6 +16,13 @@ spec:
       labels:
         app: jobs-status-worker
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: jobs-status-worker
       automountServiceAccountToken: false
       initContainers:
         - name: wait-for-db

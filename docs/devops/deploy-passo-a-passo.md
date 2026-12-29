@@ -79,7 +79,8 @@ kubectl apply -f infra/kubernetes/base/namespace.yaml
 ```bash
 cp infra/kubernetes/linx-secrets.example.env infra/kubernetes/linx-secrets.env
 # editar:
-#   DATABASE_URL  -> postgres-0.postgres.linx.svc.cluster.local:5432
+#   DATABASE_URL  -> endpoint RDS (terraform output -raw rds_endpoint):5432
+#                    (o StatefulSet postgres-0 foi removido em #454)
 #   SERVICE_TOKEN
 #   PROVISIONER_SERVICE_TOKEN
 #   APP_SERVICE_TOKEN_PEPPER
@@ -137,7 +138,7 @@ kubectl create secret generic linx-control-secrets -n linx \
 ```bash
 cp infra/kubernetes/chirpstack-secrets.example.env \
   infra/kubernetes/chirpstack-secrets.env
-# preencher CHIRPSTACK_POSTGRES_DSN (postgres-0) e CHIRPSTACK_API_SECRET
+# preencher CHIRPSTACK_POSTGRES_DSN (endpoint RDS) e CHIRPSTACK_API_SECRET
 
 kubectl create secret generic chirpstack-secrets -n linx \
   --from-env-file=infra/kubernetes/chirpstack-secrets.env \
@@ -248,7 +249,9 @@ Testes manuais:
 4. Confira o job e o container do tenant:
 
 ```bash
-kubectl -n linx exec postgres-0 -- psql -U linx -d linx \
+kubectl -n linx run psql-client --rm -i --restart=Never \
+  --image=postgres:16-alpine --labels=app=postgres-backup \
+  -- psql "$DATABASE_URL" \
   -c "select type,status,attempts,error from jobs order by created_at desc limit 5"
 kubectl -n linx exec deploy/docker-provisioner -c dind -- docker ps -a
 ```
@@ -263,7 +266,7 @@ O job deve terminar `succeeded` e o container `linx-app-<id>` deve ficar
 | `ImagePullBackOff` | tag `dev` ainda não publicada; rode o workflow ou use `sha-<commit>` |
 | `control-api` em `CreateContainerConfigError` | falta `linx-control-secrets` |
 | `chirpstack` em `CreateContainerConfigError` | faltam `chirpstack-secrets` ou `chirpstack-tls` |
-| `connection refused` para `postgres` | `DATABASE_URL` apontando para a réplica; use `postgres-0` |
+| `connection refused` para `postgres` | `DATABASE_URL` ainda aponta para o Postgres in-cluster removido (#454); use o endpoint RDS (`rds_endpoint`) |
 | `chirpstack.tenant_create_failed` | `CHIRPSTACK_HOST`/CA errados ou API key inválida |
 | job preso em `pending` | `jobs-status-worker` com 0 réplicas ou RabbitMQ fora |
 | container do tenant não sobe | DinD/provisioner fora ou imagem do tenant não puxada |

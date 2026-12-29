@@ -1,14 +1,76 @@
-# RabbitMQ efêmero do laboratório (Entrega 3).
-# O jobs_worker consome as filas de jobs via RABBITMQ_AMQP_URL (Secret). Sem
-# broker, o leader election funciona, mas outbox-relay/job-reaper aguardam
-# ready_event e não executam trabalho.
+# RabbitMQ HA — StatefulSet 3 réplicas em 3 AZs com quorum queues (ADR 0007).
+# - Peer discovery via Kubernetes API (ServiceAccount/Role mínimos);
+# - 1 PVC EBS gp3 por réplica (AZ-bound: o PVC não migra entre AZs);
+# - default_queue_type=quorum (filas duráveis críticas com 3 réplicas);
+# - PDB minAvailable=2 e topologySpreadConstraint por zona.
+# O Job rabbitmq-routing-bootstrap continua one-shot/idempotente.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+  namespace: linx
+data:
+  enabled_plugins: |
+    [rabbitmq_management,rabbitmq_peer_discovery_k8s].
+  rabbitmq.conf: |
+    cluster_name = linx-rabbitmq
+    cluster_formation.peer_discovery_backend = rabbit_peer_discovery_k8s
+    cluster_formation.k8s.host = kubernetes.default.svc.cluster.local
+    cluster_formation.k8s.address_type = hostname
+    cluster_formation.k8s.service_name = rabbitmq-headless
+    cluster_formation.k8s.namespace = linx
+    cluster_formation.node_cleanup.interval = 30
+    cluster_formation.node_cleanup.only_log_warning = true
+    cluster_partition_handling = pause_minority
+    queue_master_locator = min-masters
+    default_queue_type = quorum
+    listeners.tcp.default = 5672
+    management.tcp.port = 15672
+    vm_memory_high_watermark.relative = 0.6
+    disk_free_limit.absolute = 1GB
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rabbitmq
+  namespace: linx
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rabbitmq-peer-discovery
+  namespace: linx
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "endpoints", "services"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rabbitmq-peer-discovery
+  namespace: linx
+subjects:
+  - kind: ServiceAccount
+    name: rabbitmq
+    namespace: linx
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rabbitmq-peer-discovery
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: rabbitmq
   namespace: linx
 spec:
-  replicas: 1
+  serviceName: rabbitmq-headless
+  replicas: 3
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app: rabbitmq
@@ -17,6 +79,18 @@ spec:
       labels:
         app: rabbitmq
     spec:
+      serviceAccountName: rabbitmq
+      automountServiceAccountToken: true
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        fsGroup: 999
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: rabbitmq
       containers:
         - name: rabbitmq
           image: rabbitmq:3.13-management-alpine
@@ -26,7 +100,17 @@ spec:
               containerPort: 5672
             - name: management
               containerPort: 15672
+            - name: epmd
+              containerPort: 4369
           env:
+            - name: HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: RABBITMQ_NODENAME
+              value: "rabbit@$(HOSTNAME).rabbitmq-headless.linx.svc.cluster.local"
+            - name: RABBITMQ_USE_LONGNAME
+              value: "true"
             - name: RABBITMQ_DEFAULT_USER
               valueFrom:
                 secretKeyRef:
@@ -37,6 +121,17 @@ spec:
                 secretKeyRef:
                   name: linx-secrets
                   key: RABBITMQ_ADMIN_PASSWORD
+            - name: RABBITMQ_ERLANG_COOKIE
+              valueFrom:
+                secretKeyRef:
+                  name: linx-secrets
+                  key: RABBITMQ_ERLANG_COOKIE
+          volumeMounts:
+            - name: config
+              mountPath: /etc/rabbitmq
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/rabbitmq
           resources:
             requests:
               cpu: 100m
@@ -46,7 +141,10 @@ spec:
               memory: 512Mi
           readinessProbe:
             exec:
-              command: [rabbitmq-diagnostics, -q, ping]
+              command:
+                - sh
+                - -c
+                - rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_if_node_is_quorum_critical
             initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
@@ -58,6 +156,40 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 6
+      volumes:
+        - name: config
+          configMap:
+            name: rabbitmq-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: ebs-gp3
+        resources:
+          requests:
+            storage: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-headless
+  namespace: linx
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+    - name: management
+      port: 15672
+      targetPort: management
+    - name: epmd
+      port: 4369
+      targetPort: epmd
 ---
 apiVersion: v1
 kind: Service
@@ -74,3 +206,14 @@ spec:
     - name: management
       port: 15672
       targetPort: management
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rabbitmq
+  namespace: linx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: rabbitmq

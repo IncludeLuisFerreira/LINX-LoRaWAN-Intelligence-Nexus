@@ -1,4 +1,6 @@
-# Backup diário do PostgreSQL do plano de controle para S3 (issue #107).
+# Backup lógico diário do PostgreSQL gerido (RDS) para S3 (issues #107 e #454).
+# Camada secundária de DR: o PITR do RDS é a via primária (RPO <= 5 min);
+# este dump mantém RPO até 24 h e restore testado via scripts/restore-test.sh.
 # A imagem embute scripts/backup.sh (pg_dump -Fc + aws s3 cp). Credenciais AWS
 # vêm do instance profile do nó via IMDSv2; o pod não monta token do K8s.
 # Retenção de 7 dias é feita pelo lifecycle do bucket no Terraform.
@@ -29,6 +31,7 @@ spec:
               image: includeluisferreira/linx-postgres-backup:dev
               imagePullPolicy: Always
               command: ["/usr/local/bin/backup.sh"]
+              # DATABASE_URL (Secret) aponta para o endpoint RDS; sem postgres in-cluster.
               env:
                 - name: DATABASE_URL
                   valueFrom:

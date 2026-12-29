@@ -68,6 +68,9 @@ RABBITMQ_ADMIN_USER
 RABBITMQ_ADMIN_PASSWORD
 RABBITMQ_TENANT_SECRET
 RABBITMQ_AMQP_URL
+RABBITMQ_ERLANG_COOKIE
+REDIS_PASSWORD
+REDIS_SENTINEL_PASSWORD
 "
 for key in $REQUIRED_KEYS; do
   if ! printf '%s\n' "$PARAM_VALUE" | grep -q "^${key}="; then
@@ -75,8 +78,8 @@ for key in $REQUIRED_KEYS; do
   fi
 done
 
-if printf '%s\n' "$PARAM_VALUE" | grep -Eq '^DATABASE_URL=.*@postgres\.linx\.svc\.cluster\.local'; then
-  echo "WARNING: DATABASE_URL aponta para o Service headless 'postgres', que pode resolver para a réplica read-only. Use postgres-0.postgres.linx.svc.cluster.local para escrita." >&2
+if printf '%s\n' "$PARAM_VALUE" | grep -Eq '^DATABASE_URL=.*@(postgres|postgres-0\.postgres)\.linx\.svc\.cluster\.local'; then
+  echo "WARNING: DATABASE_URL ainda aponta para o Postgres in-cluster (postgres/postgres-0), removido em #454. Use o endpoint RDS Multi-AZ (terraform output -raw rds_endpoint)." >&2
 fi
 
 # --from-env-file=/dev/stdin evita gravar o segredo em disco; o dry-run

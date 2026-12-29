@@ -22,6 +22,8 @@ data:
     dsn="$CHIRPSTACK_POSTGRES_DSN"
     max_open_connections=10
 
+    # Redis legado (compatibilidade); cutover Sentinel/TLS isolado no overlay
+    # ha-redis após migração dos clientes/ChirpStack (ADR 0006).
     [redis]
     servers=["redis://redis.linx.svc.cluster.local:6379/2"]
 
@@ -107,14 +109,26 @@ spec:
           args:
             - |
               set -eu
-              export PGPASSWORD="$POSTGRES_PASSWORD"
-              until pg_isready -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER"; do
+              DSN="${CHIRPSTACK_POSTGRES_DSN:?CHIRPSTACK_POSTGRES_DSN is required}"
+              QUERY=""
+              case "$DSN" in *\?*) QUERY="?${DSN#*\?}";; esac
+              BASE="${DSN%%\?*}"
+              DB_ROOT="${BASE%/*}"
+              ADMIN_DSN="${DB_ROOT}/postgres${QUERY}"
+              TARGET_DSN="${DB_ROOT}/chirpstack${QUERY}"
+              until pg_isready -d "$ADMIN_DSN"; do
                 sleep 2
               done
-              if ! psql -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='chirpstack'" | grep -q 1; then
-                psql -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE chirpstack OWNER $POSTGRES_USER"
+              if ! psql "$ADMIN_DSN" -tAc "SELECT 1 FROM pg_database WHERE datname='chirpstack'" | grep -q 1; then
+                psql "$ADMIN_DSN" -c "CREATE DATABASE chirpstack OWNER ${POSTGRES_USER}"
               fi
-              psql -h postgres-0.postgres.linx.svc.cluster.local -U "$POSTGRES_USER" -d chirpstack -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+              psql "$TARGET_DSN" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+          env:
+            - name: CHIRPSTACK_POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: chirpstack-secrets
+                  key: CHIRPSTACK_POSTGRES_DSN
           envFrom:
             - secretRef:
                 name: linx-secrets

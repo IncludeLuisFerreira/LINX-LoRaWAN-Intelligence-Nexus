@@ -1,0 +1,62 @@
+# Redis legado single-replica (compatibilidade de migração, ADR 0006).
+# Mantém os clientes atuais (`redis://redis.linx...`) operacionais enquanto
+# o cutover para Sentinel/TLS (3+3 com auth/TLS) fica isolado no overlay
+# `overlays/ha-redis` e na migração dos clientes. Estado não é durável
+# (sem AOF); remover após o cutover dos clientes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-legacy
+  namespace: linx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+      tier: legacy
+  template:
+    metadata:
+      labels:
+        app: redis
+        tier: legacy
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          imagePullPolicy: IfNotPresent
+          args: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 192Mi
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: linx
+spec:
+  selector:
+    app: redis
+    tier: legacy
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis

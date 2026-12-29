@@ -157,3 +157,17 @@ docker compose -f infra/docker-compose.base.yml exec rabbitmq \
 - Métricas Prometheus de mensageria: #314.
 - TLS/AMQP seguro: #78.
 - DR/backup: #128.
+
+
+## Referência HA (#454)
+
+Em cluster K3s com os manifests #454, o broker é um StatefulSet de 3 réplicas
+(quorum queues em 3 AZs, PDB minAvailable 2) e não o Deployment singleton.
+
+- Evidência/failover: `scripts/ha-rabbitmq-quorum-test.sh`
+  (`CONFIRM_RABBITMQ_FAILOVER=yes` para teste destrutivo em dev).
+- Runbooks: [`failover-runbook.md`](failover-runbook.md),
+  [`az-bound-storage-runbook.md`](az-bound-storage-runbook.md) e
+  [`ha-dr-runbook.md`](ha-dr-runbook.md).
+- O Compose local (`infra/docker-compose.base.yml`) permanece broker único de
+  desenvolvimento.

@@ -124,6 +124,50 @@ jobs:
           echo "$out" | grep -q "^kind: CronJob$"
           echo "$out" | grep -A2 "^  name: postgres-backup$" | grep -q "namespace: linx"
           echo "$out" | grep -qF "schedule: 0 3 * * *"
+          # HA/DR (#454): Postgres in-cluster removido; RDS gerido fora do cluster.
+          ! echo "$out" | grep -q "^  name: postgres$"
+          echo "$out" | grep -q "^kind: StorageClass$"
+          echo "$out" | grep -q "name: ebs-gp3"
+          echo "$out" | grep -q "provisioner: ebs.csi.aws.com"
+          echo "$out" | grep -q "volumeBindingMode: WaitForFirstConsumer"
+          echo "$out" | grep -q "reclaimPolicy: Retain"
+          # RabbitMQ StatefulSet 3 réplicas quorum/EBS/PDB/spread.
+          rabbit="$(echo "$out" | awk 'BEGIN{RS="---"} /kind: StatefulSet/ && /name: rabbitmq/ {print; exit}')"
+          test -n "$rabbit"
+          echo "$rabbit" | grep -q "replicas: 3"
+          echo "$rabbit" | grep -q "storageClassName: ebs-gp3"
+          echo "$out" | grep -q "default_queue_type = quorum"
+          echo "$out" | grep -q "check_if_node_is_quorum_critical"
+          echo "$out" | grep -q "name: rabbitmq-headless"
+          # Redis legado de compatibilidade; HA/TLS fica no overlay ha-redis.
+          echo "$out" | grep -q "name: redis-legacy"
+          echo "$out" | grep -qF -- "--maxmemory-policy noeviction"
+          ! echo "$out" | grep -q "name: redis-sentinel-headless"
+          # PDBs e >=2 réplicas nas apps críticas; spread por zona.
+          echo "$out" | grep -q "^kind: PodDisruptionBudget$"
+          for app in control-api api-gateway routing identity-api frontend integration-edge jobs-worker jobs-status-worker rabbitmq; do
+            echo "$out" | grep -A2 "^  name: $app$" | grep -q "namespace: linx" || { echo "PDB $app ausente"; exit 1; }
+          done
+          [ "$(echo "$out" | grep -c "^kind: PodDisruptionBudget$")" -ge 9 ]
+          echo "$out" | grep -q "name: allow-egress-rds"
+          echo "$out" | grep -q "topology.kubernetes.io/zone"
+
+      - name: Render ha-redis overlay (Redis Sentinel/TLS opt-in)
+        run: |
+          out="$(kubectl kustomize infra/kubernetes/overlays/ha-redis)"
+          test -n "$out"
+          # Redis Sentinel 3+3 com AOF/auth/TLS e réplicas TLS.
+          echo "$out" | grep -q "name: redis-sentinel-headless"
+          echo "$out" | grep -qF "sentinel monitor mymaster"
+          echo "$out" | grep -qF -- "--tls-replication yes"
+          echo "$out" | grep -qF "tls-replication yes"
+          echo "$out" | grep -qF -- "--maxmemory-policy noeviction"
+          echo "$out" | grep -qF -- "--tls-port 6379"
+          echo "$out" | grep -q "name: redis-legacy"
+          for app in redis redis-sentinel; do
+            echo "$out" | grep -A2 "^  name: $app$" | grep -q "namespace: linx" || { echo "PDB $app ausente"; exit 1; }
+          done
+          [ "$(echo "$out" | grep -c "^kind: PodDisruptionBudget$")" -ge 11 ]
 
       - name: Render network-policies overlay (default-deny opt-in)
         run: |
@@ -191,7 +235,7 @@ jobs:
           ! echo "$base" | grep -q "name: dind-rootless"
       - name: Validar LOG_GROUP_NAME em todos os overlays de deploy (#453)
         run: |
-          for ov in dockerhub ecr nodeport network-policies platform dev-dind-rootless; do
+          for ov in dockerhub ecr nodeport network-policies platform dev-dind-rootless ha-redis; do
             out="$(kubectl kustomize "infra/kubernetes/overlays/$ov")"
             test -n "$out"
             echo "$out" | grep -A2 "name: LOG_GROUP_NAME" | grep -q "value: /linx/dev/k3s/containers" \

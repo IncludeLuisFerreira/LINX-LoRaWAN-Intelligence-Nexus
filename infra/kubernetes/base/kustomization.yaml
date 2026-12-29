@@ -2,8 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - namespace.yaml
-  - postgres.yaml
-  - redis.yaml
+  - redis-legacy.yaml
+  - storageclass-ebs-gp3.yaml
   - rabbitmq.yaml
   - rabbitmq-routing-bootstrap.yaml
   - linx-config.yaml
@@ -22,6 +22,7 @@ resources:
   - jobs-worker.yaml
   - jobs-status-worker.yaml
   - postgres-backup.yaml
+  - pdbs.yaml
   - fluent-bit.yaml
   # Allowlists entram no base; o default-deny é opt-in no overlay
   # overlays/network-policies (#441), aplicado depois das allowlists.

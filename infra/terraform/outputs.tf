@@ -14,9 +14,44 @@ output "ssh_command" {
   value       = "ssh -i ~/.ssh/${var.key_name}.pem ubuntu@${aws_instance.master.public_ip}"
 }
 
-output "worker_private_ips" {
-  description = "IPs privados dos Workers."
-  value       = aws_instance.worker[*].private_ip
+output "worker_asg_name" {
+  description = "Nome do Auto Scaling Group dos workers K3s (multi-AZ)."
+  value       = aws_autoscaling_group.worker.name
+}
+
+output "private_subnet_ids" {
+  description = "Subnets privadas (RDS) nas 3 AZs."
+  value       = aws_subnet.private[*].id
+}
+
+output "nat_gateway_id" {
+  description = "NAT Gateway único de egress das subnets privadas (SPOF declarado)."
+  value       = aws_nat_gateway.nat.id
+}
+
+output "rds_endpoint" {
+  description = "Endpoint do RDS Multi-AZ (aplicar somente após o gate do ADR 0005)."
+  value       = aws_db_instance.postgres.endpoint
+}
+
+output "rds_address" {
+  description = "Host DNS do RDS PostgreSQL."
+  value       = aws_db_instance.postgres.address
+}
+
+output "rds_port" {
+  description = "Porta TCP do RDS PostgreSQL."
+  value       = aws_db_instance.postgres.port
+}
+
+output "rds_db_subnet_group_name" {
+  description = "DB subnet group privado do RDS."
+  value       = aws_db_subnet_group.rds.name
+}
+
+output "ebs_csi_policy_arn" {
+  description = "ARN da policy IAM do AWS EBS CSI driver."
+  value       = aws_iam_policy.ebs_csi.arn
 }
 
 output "k3s_token" {

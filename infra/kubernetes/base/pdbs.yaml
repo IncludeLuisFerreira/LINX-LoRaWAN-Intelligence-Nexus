@@ -1,0 +1,90 @@
+# PodDisruptionBudgets dos workloads críticos (#454).
+# Aplicado com o base; minAvailable evita que drains voluntários derrubem
+# todas as réplicas. RabbitMQ/Redis/Sentinel têm PDB nos respetivos manifests.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: control-api
+  namespace: linx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: control-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-gateway
+  namespace: linx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: routing
+  namespace: linx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: routing
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: identity-api
+  namespace: linx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: identity-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: frontend
+  namespace: linx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: frontend
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: integration-edge
+  namespace: linx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: integration-edge
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: jobs-worker
+  namespace: linx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: jobs-worker
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: jobs-status-worker
+  namespace: linx
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: jobs-status-worker

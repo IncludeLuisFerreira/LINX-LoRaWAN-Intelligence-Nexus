@@ -242,6 +242,12 @@ spec:
   - from:
     - podSelector:
         matchLabels:
+          app: redis
+    - podSelector:
+        matchLabels:
+          app: redis-sentinel
+    - podSelector:
+        matchLabels:
           app: identity-api
     - podSelector:
         matchLabels:
@@ -271,6 +277,9 @@ spec:
   - from:
     - podSelector:
         matchLabels:
+          app: rabbitmq
+    - podSelector:
+        matchLabels:
           app: identity-api
     - podSelector:
         matchLabels:
@@ -290,6 +299,12 @@ spec:
     ports:
     - protocol: TCP
       port: 5672
+    - protocol: TCP
+      port: 4369
+    - protocol: TCP
+      port: 25672
+    - protocol: TCP
+      port: 15672
   - from:
     - podSelector:
         matchLabels:
@@ -705,7 +720,21 @@ spec:
       app: redis
   policyTypes:
   - Egress
-  egress: []
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: redis
+    ports:
+    - protocol: TCP
+      port: 6379
+  - to:
+    - podSelector:
+        matchLabels:
+          app: redis-sentinel
+    ports:
+    - protocol: TCP
+      port: 26379
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -718,7 +747,23 @@ spec:
       app: rabbitmq
   policyTypes:
   - Egress
-  egress: []
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: rabbitmq
+    ports:
+    - protocol: TCP
+      port: 4369
+    - protocol: TCP
+      port: 5672
+    - protocol: TCP
+      port: 15672
+    - protocol: TCP
+      port: 25672
+  - ports:
+    - protocol: TCP
+      port: 443
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -879,3 +924,136 @@ spec:
   - ports:
     - protocol: TCP
       port: 443
+---
+# #454: egress para RDS PostgreSQL nas subnets privadas (10.0.11-13.0/24).
+# A regra antiga para pods app=postgres mantém-se para fallback CNPG; o
+# ipBlock cobre o endpoint RDS (VPC 10.0.0.0/16, TCP/5432) sem default-deny
+# bloquear o tráfego gerido.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-rds
+  namespace: linx
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - identity-api
+          - control-api
+          - integration-edge
+          - jobs-worker
+          - jobs-status-worker
+          - chirpstack
+          - docker-provisioner
+          - postgres-backup
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 10.0.0.0/16
+    ports:
+    - protocol: TCP
+      port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-redis-sentinel
+  namespace: linx
+spec:
+  podSelector:
+    matchLabels:
+      app: redis-sentinel
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: redis
+    - podSelector:
+        matchLabels:
+          app: redis-sentinel
+    - podSelector:
+        matchLabels:
+          app: identity-api
+    - podSelector:
+        matchLabels:
+          app: control-api
+    - podSelector:
+        matchLabels:
+          app: integration-edge
+    - podSelector:
+        matchLabels:
+          app: chirpstack
+    ports:
+    - protocol: TCP
+      port: 26379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-redis-sentinel
+  namespace: linx
+spec:
+  podSelector:
+    matchLabels:
+      app: redis-sentinel
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: redis
+    - podSelector:
+        matchLabels:
+          app: redis-sentinel
+    - podSelector:
+        matchLabels:
+          app: identity-api
+    - podSelector:
+        matchLabels:
+          app: control-api
+    - podSelector:
+        matchLabels:
+          app: integration-edge
+    - podSelector:
+        matchLabels:
+          app: chirpstack
+    ports:
+    - protocol: TCP
+      port: 6379
+    - protocol: TCP
+      port: 26379
+
+---
+# Clientes Redis podem consultar Sentinel (TLS/auth) para descobrir o master.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-clients-redis-sentinel
+  namespace: linx
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - identity-api
+          - control-api
+          - integration-edge
+          - chirpstack
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: redis-sentinel
+    ports:
+    - protocol: TCP
+      port: 26379

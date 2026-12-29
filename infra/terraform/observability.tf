@@ -82,20 +82,18 @@ resource "aws_cloudwatch_metric_alarm" "master_cpu" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
-resource "aws_cloudwatch_metric_alarm" "worker_cpu" {
-  count = var.node_count
-
-  alarm_name          = "${local.name_prefix}-cpu-worker-${count.index}-high"
-  alarm_description   = "CPU do worker ${count.index} acima de ${var.cpu_alarm_threshold}% por 10 minutos. Ver dashboard ${local.name_prefix}-dashboard-infrastructure."
-  namespace           = "AWS/EC2"
-  metric_name         = "CPUUtilization"
-  dimensions          = { InstanceId = aws_instance.worker[count.index].id }
-  statistic           = "Average"
-  period              = 300
+resource "aws_cloudwatch_metric_alarm" "worker_asg_capacity" {
+  alarm_name          = "${local.name_prefix}-worker-capacity-low"
+  alarm_description   = "ASG de workers com menos de ${var.node_count} instâncias in-service por 2 minutos (multi-AZ). Ver dashboard ${local.name_prefix}-dashboard-infrastructure."
+  namespace           = "AWS/AutoScaling"
+  metric_name         = "GroupInServiceInstances"
+  dimensions          = { AutoScalingGroupName = aws_autoscaling_group.worker.name }
+  statistic           = "Minimum"
+  period              = 60
   evaluation_periods  = 2
-  threshold           = var.cpu_alarm_threshold
-  comparison_operator = "GreaterThanThreshold"
-  treat_missing_data  = "missing"
+  threshold           = var.node_count
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
@@ -106,24 +104,6 @@ resource "aws_cloudwatch_metric_alarm" "master_status_check" {
   namespace           = "AWS/EC2"
   metric_name         = "StatusCheckFailed"
   dimensions          = { InstanceId = aws_instance.master.id }
-  statistic           = "Maximum"
-  period              = 60
-  evaluation_periods  = 2
-  threshold           = 1
-  comparison_operator = "GreaterThanOrEqualToThreshold"
-  treat_missing_data  = "missing"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
-}
-
-resource "aws_cloudwatch_metric_alarm" "worker_status_check" {
-  count = var.node_count
-
-  alarm_name          = "${local.name_prefix}-status-worker-${count.index}-failed"
-  alarm_description   = "StatusCheckFailed do worker ${count.index} (2 avaliações de 60s). Ver dashboard ${local.name_prefix}-dashboard-infrastructure."
-  namespace           = "AWS/EC2"
-  metric_name         = "StatusCheckFailed"
-  dimensions          = { InstanceId = aws_instance.worker[count.index].id }
   statistic           = "Maximum"
   period              = 60
   evaluation_periods  = 2
@@ -195,12 +175,7 @@ resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_hosts" {
 locals {
   log_group_name = aws_cloudwatch_log_group.k3s.name
 
-  worker_alarm_arns = flatten([
-    for i in range(var.node_count) : [
-      aws_cloudwatch_metric_alarm.worker_cpu[i].arn,
-      aws_cloudwatch_metric_alarm.worker_status_check[i].arn,
-    ]
-  ])
+  worker_alarm_arns = [aws_cloudwatch_metric_alarm.worker_asg_capacity.arn]
 
   all_alarm_arns = concat(
     [
@@ -215,31 +190,14 @@ locals {
     ] : []
   )
 
-  cpu_metrics = concat(
-    [["AWS/EC2", "CPUUtilization", "InstanceId", aws_instance.master.id, { label = "Control plane" }]],
-    [
-      for i in range(var.node_count) : [
-        "AWS/EC2",
-        "CPUUtilization",
-        "InstanceId",
-        aws_instance.worker[i].id,
-        { label = "Worker ${i}" },
-      ]
-    ]
-  )
+  cpu_metrics = [
+    ["AWS/EC2", "CPUUtilization", "InstanceId", aws_instance.master.id, { label = "Control plane" }],
+    ["AWS/AutoScaling", "GroupInServiceInstances", "AutoScalingGroupName", aws_autoscaling_group.worker.name, { label = "Workers in-service" }],
+  ]
 
-  status_metrics = concat(
-    [["AWS/EC2", "StatusCheckFailed", "InstanceId", aws_instance.master.id, { label = "Control plane" }]],
-    [
-      for i in range(var.node_count) : [
-        "AWS/EC2",
-        "StatusCheckFailed",
-        "InstanceId",
-        aws_instance.worker[i].id,
-        { label = "Worker ${i}" },
-      ]
-    ]
-  )
+  status_metrics = [
+    ["AWS/EC2", "StatusCheckFailed", "InstanceId", aws_instance.master.id, { label = "Control plane" }],
+  ]
 
   overview_widgets = concat(
     [
@@ -427,7 +385,7 @@ locals {
         width  = 24
         height = 3
         properties = {
-          markdown = "# LINX — Infraestrutura\n${var.node_count} worker(s) + control plane. Memória, disco e saúde interna do K3s **não** são coletados.\n\nRecomendação: janela de 3 h e refresh manual; o dashboard não fixa esses valores."
+          markdown = "# LINX — Infraestrutura\n${var.node_count} worker(s) em ASG multi-AZ + control plane. Memória, disco e saúde interna do K3s **não** são coletados.\n\nRecomendação: janela de 3 h e refresh manual; o dashboard não fixa esses valores."
         }
       },
       {

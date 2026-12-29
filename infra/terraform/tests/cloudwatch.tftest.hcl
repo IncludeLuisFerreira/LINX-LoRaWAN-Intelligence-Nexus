@@ -5,6 +5,18 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_iam_policy" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:policy/linx-ebs-csi"
+    }
+  }
+
+  mock_resource "aws_launch_template" {
+    defaults = {
+      id = "lt-0123456789abcdef0"
+    }
+  }
+
   mock_resource "aws_lb" {
     defaults = {
       arn        = "arn:aws:elasticloadbalancing:us-east-2:123456789012:loadbalancer/app/linx-dev-alb/1234567890abcdef"
@@ -33,7 +45,7 @@ mock_provider "aws" {
 
   mock_data "aws_availability_zones" {
     defaults = {
-      names = ["us-east-2a", "us-east-2b"]
+      names = ["us-east-2a", "us-east-2b", "us-east-2c"]
     }
   }
 
@@ -45,8 +57,9 @@ mock_provider "aws" {
 }
 
 variables {
-  key_name = "test-key"
-  ssh_cidr = "203.0.113.10/32"
+  key_name     = "test-key"
+  ssh_cidr     = "203.0.113.10/32"
+  rds_password = "test-rds-password-1234"
 }
 
 run "alb_disabled" {

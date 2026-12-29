@@ -33,9 +33,84 @@ variable "key_name" {
 }
 
 variable "node_count" {
-  description = "Número de workers."
+  description = "Número desejado/mínimo de workers K3s no ASG (>=3 para spread em 3 AZs)."
   type        = number
-  default     = 2
+  default     = 3
+
+  validation {
+    condition     = var.node_count >= 1
+    error_message = "node_count deve ser >= 1 (recomendado 3 para multi-AZ)."
+  }
+}
+
+variable "max_worker_count" {
+  description = "Tamanho máximo do ASG de workers."
+  type        = number
+  default     = 6
+
+  validation {
+    condition     = var.max_worker_count >= var.node_count
+    error_message = "max_worker_count deve ser >= node_count."
+  }
+}
+
+variable "rds_instance_class" {
+  description = "Classe da instância RDS PostgreSQL (validar disponibilidade/quota no gate do ADR 0005)."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "rds_engine_version" {
+  description = "Versão major do engine PostgreSQL para o RDS (compatível com migrations Alembic)."
+  type        = string
+  default     = "15"
+}
+
+variable "rds_allocated_storage" {
+  description = "Storage inicial (GiB) do RDS PostgreSQL."
+  type        = number
+  default     = 20
+}
+
+variable "rds_max_allocated_storage" {
+  description = "Storage máximo autoscaling (GiB) do RDS PostgreSQL."
+  type        = number
+  default     = 100
+}
+
+variable "rds_backup_retention_period" {
+  description = "Dias de retenção de automated backups/PITR do RDS (mínimo 7)."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.rds_backup_retention_period >= 7
+    error_message = "rds_backup_retention_period deve ser >= 7 para PITR."
+  }
+}
+
+variable "rds_db_name" {
+  description = "Nome do banco inicial no RDS."
+  type        = string
+  default     = "linx"
+}
+
+variable "rds_username" {
+  description = "Utilizador master do RDS."
+  type        = string
+  default     = "linx"
+}
+
+variable "rds_password" {
+  description = "Password do utilizador master do RDS (sensível; definir em tfvars/SSM, nunca commitar)."
+  type        = string
+  sensitive   = true
+  default     = ""
+
+  validation {
+    condition     = length(trimspace(var.rds_password)) >= 12
+    error_message = "Gate ADR 0005: rds_password é obrigatório (>= 12 caracteres) via TF_VAR_rds_password/tfvars local; vazio bloqueia plan/apply."
+  }
 }
 
 variable "master_instance_type" {

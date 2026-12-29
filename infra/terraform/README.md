@@ -1,9 +1,10 @@
 # Terraform — Cluster K3s (AWS)
 
-Infraestrutura da sandbox LINX em `us-east-2`: VPC com duas subnets públicas,
-um master K3s e `node_count` workers em EC2, IAM de menor privilégio, token no
-SSM Parameter Store, CloudWatch (log group, métricas, alarmes e SNS) e ALB
-opcional. O state fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10),
+Infraestrutura da sandbox LINX em `us-east-2`: VPC com 3 subnets públicas e
+3 privadas (NAT único), um master K3s e ASG de `node_count` workers em 3 AZs,
+RDS PostgreSQL Multi-AZ/PITR (preparado, **apply bloqueado pelo gate do ADR
+0005**), IAM de menor privilégio + policy EBS CSI, token no SSM Parameter
+Store, CloudWatch (log group, métricas, alarmes e SNS) e ALB opcional. O state fica em S3 com lock nativo (`use_lockfile`, Terraform >= 1.10),
 em **um bucket único** com chave por ambiente (`env/dev/terraform.tfstate` e
 `env/prod/terraform.tfstate`).
 
@@ -18,10 +19,11 @@ em **um bucket único** com chave por ambiente (`env/dev/terraform.tfstate` e
 
 | Camada | Recursos |
 | --- | --- |
-| Rede | VPC `10.0.0.0/16`, subnets públicas `10.0.1.0/24` (primeira AZ disponível; ex. `us-east-2a`) e `10.0.2.0/24` (segunda AZ; ex. `us-east-2b`), IGW, route table e associações. As AZs são derivadas de `data.aws_availability_zones` conforme `aws_region`. Sem NAT/private subnets. |
-| Computação | 1 master K3s (`t3.small`) + `node_count` workers (`t3.small`), Ubuntu 22.04, IP público, IMDSv2 obrigatório, root EBS gp3 20 GiB criptografado. |
+| Rede | VPC `10.0.0.0/16`; 3 subnets públicas `10.0.1-3.0/24` (AZs a/b/c); 3 subnets privadas `10.0.11-13.0/24` (RDS); 1 NAT Gateway em `us-east-2a` (SPOF de egress das privadas) + route table privada. AZs derivadas de `data.aws_availability_zones`. |
+| Computação | 1 master K3s (`t3.small`, SPOF declarado ADR 0008) + ASG de workers `t3.small` (`node_count` default 3, `max_worker_count` 6) distribuído pelas 3 subnets públicas; Ubuntu 22.04, IMDSv2 obrigatório, root EBS gp3 20 GiB criptografado. |
+| RDS (preparado) | `aws_db_instance.postgres` Multi-AZ, `publicly_accessible=false`, 3 subnets privadas, SG `linx-rds` (TCP/5432 só do SG dos nós), storage cifrado, `backup_retention_period>=7`, `deletion_protection=true`, `skip_final_snapshot=false`. **Apply bloqueado** até ao gate do ADR 0005 (orçamento/SCP/RCP/disponibilidade). |
 | K3s | Server com `--secrets-encryption`; token gerado por `random_password`, salvo em `/linx/k3s/token` (SSM `SecureString`) e buscado no first boot via instance profile. |
-| IAM | Role/instance profile `linx-k3s-node` com CloudWatch Logs/Metrics, leitura dos parâmetros SSM do projeto e `kms:Decrypt` na chave `alias/aws/ssm`. Sem chaves de acesso estáticas. |
+| IAM | Role/instance profile `linx-k3s-node` com CloudWatch Logs/Metrics, leitura dos parâmetros SSM do projeto, `kms:Decrypt` em `alias/aws/ssm`, S3 backup **e restore** (`postgres/*`) e attachment da policy `linx-ebs-csi` (volumes/snapshots/KMS EBS; IRSA fica como evolução). Sem chaves estáticas. |
 | Observabilidade | Log Group `/linx/${var.environment}/k3s/containers`, dois filtros de métrica, tópico SNS, alarmes de CPU/status/erros, três dashboards por domínio e quatro consultas Logs Insights. O Fluent Bit é um DaemonSet em `infra/kubernetes/base/fluent-bit.yaml`, com `LOG_GROUP_NAME` ajustado por overlay/patch de ambiente, aplicado separadamente. |
 | ALB | Opt-in (`enable_alb = true`), público, em duas AZs. Target groups `instance` na 30080 (`identity-api`, health `GET /health`) e na 30081 (`frontend`, health `GET /`), além do listener dedicado 8080 para o CloudFront da SPA. HTTP 80 e HTTPS 443 opcional via certificado ACM. |
 | Segredos da app | Parâmetro SSM opcional `/linx/app-secrets` (`SecureString`, env-file) criado só quando `linx_app_secrets_env` é informado. |
@@ -128,7 +130,16 @@ cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars
 | `environment` | `dev` | Usado em tags e nomes (até 12 caracteres). |
 | `key_name` | — | **Obrigatório**: EC2 Key Pair existente. |
 | `ssh_cidr` | — | **Obrigatório**: CIDR /32 do seu IP. `0.0.0.0/0` e `::/0` são rejeitados pela validação. |
-| `node_count` | `2` | Número de workers. |
+| `node_count` | `3` | Workers desejados/mínimos no ASG (recomendado 3 para 3 AZs). |
+| `max_worker_count` | `6` | Máximo do ASG de workers. |
+| `rds_instance_class` | `db.t4g.micro` | Classe RDS (validar no gate ADR 0005). |
+| `rds_engine_version` | `15` | Versão major PostgreSQL. |
+| `rds_allocated_storage` | `20` | Storage inicial (GiB). |
+| `rds_max_allocated_storage` | `100` | Storage máximo (GiB). |
+| `rds_backup_retention_period` | `7` | Dias de backup/PITR (mínimo 7). |
+| `rds_db_name` | `linx` | Database inicial. |
+| `rds_username` | `linx` | Master user. |
+| `rds_password` | `""` | Sensível; definir via `TF_VAR_rds_password`/tfvars local (>=12 chars). Vazio bloqueia plan/apply (Gate ADR 0005). |
 | `master_instance_type` | `t3.small` | Tipo do master. Workers usam `t3.small`. |
 | `nodeport_enabled` | `false` | Se `true`, libera 30000-32767 no SG a partir de `ssh_cidr`. |
 | `log_retention_days` | `7` | Retenção do CloudWatch Log Group. |
@@ -180,7 +191,8 @@ criptografa o volume root. Em um cluster criado pela versão anterior, o `plan`
 vai mostrar **`must be replaced`** para o master e os workers, porque
 `user_data`, `iam_instance_profile` e `root_block_device` mudaram (e
 `user_data_replace_on_change = true`). Isso recria as instâncias e apaga dados
-locais: PVCs `local-path` (incluindo o Postgres do laboratório) e `emptyDir`.
+locais: PVCs `local-path`/`emptyDir` de workloads antigos (o Postgres do
+laboratório foi removido em #454 e vive em RDS; os volumes HA usam `ebs-gp3`).
 Faça backup/export do que importa e planeje uma janela, ou trate como
 recriação de ambiente descartável. O bucket/state não é afetado.
 
@@ -189,7 +201,7 @@ recriação de ambiente descartável. O bucket/state não é afetado.
 ```bash
 terraform -chdir=infra/terraform output master_public_ip
 terraform -chdir=infra/terraform output -raw ssh_command
-terraform -chdir=infra/terraform output worker_private_ips
+terraform -chdir=infra/terraform output worker_asg_name
 
 ssh -i ~/.ssh/<key_name>.pem ubuntu@<master_public_ip>
 kubectl get nodes
@@ -684,7 +696,7 @@ Sintomas comuns:
 | --- | --- |
 | `master_public_ip` | IP público do master. |
 | `ssh_command` | Comando SSH pronto (usa `~/.ssh/<key_name>.pem`). |
-| `worker_private_ips` | IPs privados dos workers. |
+| `worker_asg_name` | Nome do Auto Scaling Group dos workers. |
 | `k3s_token` | Token do cluster (sensível). |
 | `ssm_k3s_token_name` | Nome do parâmetro SSM do token. |
 | `cloudwatch_log_group_name` | Nome do Log Group. |
@@ -704,3 +716,24 @@ Sintomas comuns:
 | `cognito_issuer` | Issuer OIDC para validar o `id_token` (null com `enable_alb = false`). |
 | `cognito_callback_urls` | Callbacks registrados (`localhost:4321`, site e SPA; vazio com `enable_alb = false`). |
 | `cognito_logout_urls` | Logout URLs registradas (vazio com `enable_alb = false`). |
+
+
+## HA/DR (#454) — gate e evidências pendentes
+
+- **ADR 0005 Proposto/BLOQUEADO:** não executar `terraform apply` de RDS/NAT/VPC/
+  ASG antes de anexar à issue #454 a evidência de orçamento/spend limit,
+  SCP/RCP, disponibilidade de classe/engine e quotas em `us-east-2`. Comandos
+  em [`docs/devops/ha-dr-runbook.md`](../../docs/devops/ha-dr-runbook.md)
+  secção 2.
+- Depois do apply autorizado: guardar `terraform plan`/backup do state, rever
+  substituições de subnets/instâncias, e validar com
+  `scripts/ha-rds-evidence.sh`.
+- EBS CSI: policy `linx-ebs-csi` criada e associada ao role dos nós; instalar
+  o chart `aws-ebs-csi-driver` no cluster e aplicar
+  `infra/kubernetes/base/storageclass-ebs-gp3.yaml` (ver runbook HA/DR).
+- Outputs novos: `rds_endpoint`, `rds_address`, `rds_port`,
+  `rds_db_subnet_group_name`, `private_subnet_ids`, `nat_gateway_id`,
+  `worker_asg_name`, `ebs_csi_policy_arn`.
+- Testes locais (sem credenciais AWS):
+  `terraform fmt -check -recursive`, `terraform init -backend=false -input=false`,
+  `terraform validate`, `terraform test -no-color` (mock provider).

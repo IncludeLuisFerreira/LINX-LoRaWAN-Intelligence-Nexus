@@ -1,0 +1,11 @@
+# Overlay opt-in do Redis HA/TLS (ADR 0006, #454).
+# Isola o cutover: o base mantém o Redis legado para os clientes atuais;
+# este overlay adiciona Redis 3 réplicas + Sentinel 3 réplicas com AOF,
+# auth/TLS e PDBs. O Redis legado permanece como compatibilidade até os
+# clientes (identity-api, control-api, integration-edge, ChirpStack) serem
+# migrados para Sentinel/TLS; não remover o legado antes desse cutover.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - redis.yaml

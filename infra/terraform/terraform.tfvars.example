@@ -1,10 +1,13 @@
-# Exemplo de valores NÃO sensíveis para o Terraform (issue #339).
+# Exemplo de valores NÃO sensíveis para o Terraform (issue #339 + #454).
 #
 # Copie para terraform.tfvars (ignorado pelo git) e ajuste:
 #   cp infra/terraform/terraform.tfvars.example infra/terraform/terraform.tfvars
 #
 # NUNCA coloque segredos aqui. O token K3s é gerado pelo Terraform e o
 # parâmetro /linx/app-secrets deve ser populado via SSM (ver README).
+# Para RDS, prefira exportar TF_VAR_rds_password ou preencher apenas no
+# terraform.tfvars local (nunca versionar). O apply do RDS está BLOQUEADO
+# até ao gate de evidência do ADR 0005 (#454).
 
 aws_region  = "us-east-2"
 aws_profile = "linx-dev"
@@ -18,8 +21,21 @@ key_name = "vockey"
 #   curl -s https://checkip.amazonaws.com
 ssh_cidr = "203.0.113.10/32"
 
-node_count           = 2
+# Workers: ASG multi-AZ (3 AZs). node_count >= 3 é o recomendado.
+node_count           = 3
+max_worker_count     = 6
 master_instance_type = "t3.small"
+
+# RDS Multi-AZ + PITR (somente após gate ADR 0005). Defina rds_password
+# via TF_VAR_rds_password ou no terraform.tfvars local.
+rds_instance_class          = "db.t4g.micro"
+rds_engine_version          = "15"
+rds_allocated_storage       = 20
+rds_max_allocated_storage   = 100
+rds_backup_retention_period = 7
+rds_db_name                 = "linx"
+rds_username                = "linx"
+rds_password                = "" # export TF_VAR_rds_password com segredo real
 
 # NodePort público desligado por padrão. Ligue apenas para testes locais.
 nodeport_enabled = false

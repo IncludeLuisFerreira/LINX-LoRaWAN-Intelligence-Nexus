@@ -21,14 +21,11 @@ locals {
   ])
 
   # O K3s server é schedulable por padrão, então o identity-api pode cair no
-  # master. Registre master + workers no target group, sem duplicar targets.
-  alb_targets = merge(
-    { master = aws_instance.master.id },
-    {
-      for index in range(var.node_count) :
-      "worker-${index}" => aws_instance.worker[index].id
-    }
-  )
+  # master. O master entra por attachment explícito; os workers entram pelo
+  # ASG (target_group_arns), sem duplicar targets.
+  alb_targets = {
+    master = aws_instance.master.id
+  }
 }
 
 data "aws_caller_identity" "current" {}
@@ -39,6 +36,10 @@ data "aws_availability_zones" "available" {
 
 data "aws_kms_alias" "ssm" {
   name = "alias/aws/ssm"
+}
+
+data "aws_kms_alias" "ebs" {
+  name = "alias/aws/ebs"
 }
 
 # AMI Ubuntu 22.04 LTS (Canonical).

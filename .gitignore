@@ -32,6 +32,8 @@ infra/configuration/mosquitto/data/
 # Certificados TLS do Mosquitto (issue #81) — gerar via gen-mosquitto-certs.sh.
 # Nunca versionar CA key, certificado de servidor ou chave privada.
 infra/configuration/mosquitto/certs/
+# Certificados TLS do Redis/Sentinel (#454) — gerar via gen-redis-certs.sh.
+infra/configuration/redis/certs/
 infra/configuration/mosquitto/private/
 
 # === Build / Compilação ===

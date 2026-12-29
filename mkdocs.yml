@@ -42,6 +42,9 @@ nav:
       - CloudWatch (dashboards, logs e alarmes): devops/cloudwatch.md
       - Runbook de Mensageria: devops/messaging-runbook.md
       - Backup e restore do PostgreSQL: devops/backup-restore.md
+      - HA/DR (SLOs e operação): devops/ha-dr-runbook.md
+      - Failover (RDS/RabbitMQ/Redis): devops/failover-runbook.md
+      - Storage EBS AZ-bound: devops/az-bound-storage-runbook.md
   - Manuais e Documentação:
       - Integração ThingsBoard (UI): runbooks/thingsboard-ui.md
       - Análise de Segurança ChirpStack: analise_seguranca_chirpstack/chirpstack_security_analysis.md
@@ -51,6 +54,11 @@ nav:
   - ADRs:
       - ADR 0001 — app_key em repouso: adr/0001-app-key-at-rest.md
       - ADR 0002 — Fronteira identity_api × control_api: adr/0002-fronteira-identity-control-api.md
+      - ADR 0004 — Revogação de tokens Redis: adr/0004-revogacao-tokens-redis.md
+      - ADR 0005 — PostgreSQL RDS Multi-AZ (bloqueado): adr/0005-postgres-ha-dr-rds.md
+      - ADR 0006 — Redis Sentinel HA: adr/0006-redis-ha-sentinel.md
+      - ADR 0007 — RabbitMQ quorum HA: adr/0007-rabbitmq-ha-quorum.md
+      - ADR 0008 — K3s control plane SPOF: adr/0008-k3s-control-plane-spof.md
 
 exclude_docs: |
   superpowers/*

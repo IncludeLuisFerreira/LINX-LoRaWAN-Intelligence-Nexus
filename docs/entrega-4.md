@@ -232,7 +232,7 @@ Saídas úteis:
 ```bash
 terraform output master_public_ip
 terraform output -raw ssh_command
-terraform output worker_private_ips
+terraform output worker_asg_name
 terraform output cloudwatch_log_group_name
 terraform output sns_alerts_topic_arn
 ```
@@ -259,7 +259,7 @@ kubectl get nodes
 ```bash
 # Na sua máquina (não versione este arquivo)
 cp infra/kubernetes/linx-secrets.example.env /tmp/linx-secrets.env
-# edite os valores reais; DATABASE_URL aponta para postgres-0...
+# edite os valores reais; DATABASE_URL aponta para o endpoint RDS (#454)...
 aws ssm put-parameter \
   --name /linx/app-secrets \
   --type SecureString \
@@ -711,7 +711,53 @@ terraform -chdir=infra/terraform destroy -var-file=terraform.tfvars
 - O Log Group é destruído junto com o restante do state; exporte as evidências
   antes do `terraform destroy`.
 
+## 5.9 HA/DR pós-#454 — SLOs e limitações (preparação local, sem apply)
+
+> **Estado:** os manifestos/scripts/Terraform de HA/DR da issue #454 estão
+> preparados e validados localmente. **Não foram aplicados** nesta entrega:
+> o ADR 0005 (RDS Multi-AZ) está **Proposto/BLOQUEADO** até ao gate de
+> orçamento/SCP/RCP/disponibilidade em `us-east-2`, e as evidências de
+> failover/PITR/quórum/Sentinel/AZ estão pendentes na issue #454. Não
+> interpretar esta secção como HA já em produção.
+
+| Componente | HA/failover | DR/restore |
+| --- | --- | --- |
+| PostgreSQL (RDS Multi-AZ, ADR 0005) | RTO <= 5 min, RPO 0 (standby síncrono) | PITR RTO <= 4 h, RPO <= 5 min; dump S3 diário RPO <= 24 h, RTO <= 4 h |
+| RabbitMQ (quorum 3 AZs + EBS CSI, ADR 0007) | RTO <= 15 min, RPO 0 condicionado a quórum 2/3, publisher confirms e reconnect | Perda total: definitions diárias; mensagens não confirmadas podem perder-se |
+| Redis (Sentinel 3+3, AOF/auth/TLS, ADR 0006) | RTO <= 5 min, RPO <= 1 s (AOF everysec); auth/TLS fail-closed | Perda total DB1: rotacionar JWT/invalidar sessões antes de reabrir; DB2 reconstruível |
+| K3s control plane (ADR 0008) | Sem HA; master único é SPOF declarado | Reconstrução via Terraform/backup de estado |
+| Workloads críticos | >=2 réplicas, PDB e topology spread (control-api, api-gateway, routing, identity-api, integration-edge, frontend, jobs-*) | Rollback de Deployment/ReplicaSet |
+
+Limitações que continuam válidas (não prometer além do implementado):
+- **EBS é AZ-bound:** PVC/PV de RabbitMQ/Redis fica preso à AZ; falha de AZ
+  perde a réplica dessa AZ e não migra volume (runbook de recriação de PVC e
+  ressincronização). RabbitMQ fica degradado 2/3 até recuperar a 3ª réplica.
+- **NAT único** em `us-east-2a` é SPOF de egress das subnets privadas; o
+  failover RDS não depende dele (3 NATs só com orçamento aprovado).
+- **K3s master único:** queda do control plane bloqueia agendamento/failover
+  de pods mesmo com dados em RDS/RabbitMQ/Redis.
+- **Redis async/AOF everysec:** janela de perda <=1 s; perda total de DB1 pode
+  reabrir tokens antigos (miss=versão 0) até rotação de JWT/sessões.
+- **RabbitMQ quorum:** filas clássicas transitórias não ganham HA; sem
+  publisher confirms não há RPO=0; migração clássica->quorum exige janela,
+  drenagem, definitions exportadas e rollback testado.
+- **Dependências de rollout:** EBS CSI driver/StorageClass `ebs-gp3`, Secret
+  `redis-tls`, chaves `REDIS_*`/`RABBITMQ_ERLANG_COOKIE` e migração dos clientes
+  Python para Sentinel/TLS continuam pendentes de execução em cluster; sem
+  isso, não aplicar os manifests em produção.
+- **Custo a validar:** RDS Multi-AZ + storage/backups + NAT Gateway + volumes
+  EBS adicionais; gate orçamental/spend limit bloqueia o apply.
+
+Ver [`docs/devops/ha-dr-runbook.md`](devops/ha-dr-runbook.md),
+[`failover-runbook.md`](devops/failover-runbook.md),
+[`az-bound-storage-runbook.md`](devops/az-bound-storage-runbook.md) e
+[`backup-restore.md`](devops/backup-restore.md).
+
 ## 6. Limitações e trade-offs conscientes
+
+> Limitações históricas da Entrega 4 (antes da preparação HA/DR da issue
+> #454). O estado preparado e os SLOs/limitações atualizados estão na secção
+> 5.9; nenhum item de #454 foi aplicado nesta entrega.
 
 - **Single-AZ de workloads:** master e workers ficam na primeira AZ disponível
   (ex. `us-east-2a`); a subnet B existe só para o ALB. Não há spread multi-AZ
