@@ -102,7 +102,7 @@ def _queue(client, clock: FakeClock, **overrides) -> RedisWebhookQueue:
         now_factory=clock,
     )
     params.update(overrides)
-    return RedisWebhookQueue(client, **params)
+    return RedisWebhookQueue(client, **params)  # type: ignore[arg-type]
 
 
 def _envelope(app_id: str, event: dict, clock: FakeClock) -> QueueEnvelope:

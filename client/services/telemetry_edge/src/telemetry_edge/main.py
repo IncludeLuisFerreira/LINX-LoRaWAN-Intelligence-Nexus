@@ -143,7 +143,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         else None
     )
     retry_executor = WebhookRetryExecutor(
-        retry_queue,
+        retry_queue,  # type: ignore[arg-type]
         webhook_repository,
         delivery_service,
         batch_size=app_settings.webhook_retry_batch_size,

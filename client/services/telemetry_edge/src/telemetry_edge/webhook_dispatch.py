@@ -541,10 +541,12 @@ class WebhookWorker:
             )
         heartbeat_task: asyncio.Task | None = None
         if self._queue is not None and self._app_id:
+            queue = self._queue
+            app_id = str(self._app_id)
 
             async def _hb() -> None:
                 interval = max(
-                    float(getattr(self._queue, "_consumer_ttl", 30.0)) / 3.0,
+                    float(getattr(queue, "_consumer_ttl", 30.0)) / 3.0,
                     0.05,
                 )
                 while not stop.is_set():
@@ -554,8 +556,8 @@ class WebhookWorker:
                     except asyncio.TimeoutError:
                         pass
                     try:
-                        await self._queue.register_consumer(
-                            str(self._app_id), self._consumer_id
+                        await queue.register_consumer(
+                            app_id, self._consumer_id
                         )
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("heartbeat de consumer falhou: %s", exc)

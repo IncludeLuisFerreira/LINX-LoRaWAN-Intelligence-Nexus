@@ -161,7 +161,7 @@ def _settings(**overrides) -> ConsumerSettings:
         webhook_purge_batch_size=2,
     )
     params.update(overrides)
-    return ConsumerSettings(**params)
+    return ConsumerSettings(**params)  # type: ignore[arg-type]
 
 
 def _transport(handler):

@@ -824,7 +824,7 @@ def test_rollback_and_purge_reconcile_before_deleting_broker_and_compensate(
     assert _states(db_session, app_id, "rabbitmq")[0].status == "grace"
 
 
-def test_start_integrity_error_after_reconcile_compensates_container_and_broker(
+def test_start_integrity_error_compensates_container_and_broker(
     db_session, rabbitmq, docker_provisioner, monkeypatch
 ):
     _, application = _app(db_session)

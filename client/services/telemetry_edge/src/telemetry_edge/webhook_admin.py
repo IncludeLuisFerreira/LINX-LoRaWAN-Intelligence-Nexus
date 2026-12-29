@@ -932,6 +932,7 @@ async def replay_webhook_delivery(
         )
     except ReplayIdempotencyConflict as exc:
         existing = exc.existing
+        assert existing.replay_id is not None
         return WebhookReplayResponse(
             replay_id=existing.replay_id,
             delivery=WebhookDeliveryResponse.model_validate(existing),

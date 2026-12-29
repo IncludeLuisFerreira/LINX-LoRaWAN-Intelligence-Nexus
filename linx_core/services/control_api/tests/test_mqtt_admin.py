@@ -405,7 +405,7 @@ def test_get_mqtt_admin_client_builds_with_host(monkeypatch):
     assert client._ca_cert is None
 
 
-def test_provision_tenant_version_creates_specific_version_without_deleting_others():
+def test_provision_tenant_version_preserves_other_versions():
     captured, executor = _commands(lambda commands: [{} for _ in commands])
 
     _client(executor).provision_tenant_version("app-1", 2, "pass-v2")

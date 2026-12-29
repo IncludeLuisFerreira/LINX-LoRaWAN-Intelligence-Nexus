@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
@@ -12,6 +13,9 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from linx_shared.db.base_class import Base
+
+if TYPE_CHECKING:
+    from linx_shared.models.tenant import Tenant
 
 # Recursos de quota por tenant (#444). ``limit=0`` explícito bloqueia o
 # recurso com 403 ``feature_disabled``; ausência de linha cai no legado
