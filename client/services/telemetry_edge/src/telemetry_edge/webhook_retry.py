@@ -183,8 +183,7 @@ class RedisRetryQueue:
     async def _claim_lua(
         self, app_id: str, now: datetime, limit: int
     ) -> list[RetryEntry]:
-        from telemetry_edge.webhook_queue import dlq_key
-        from telemetry_edge.webhook_queue import _RETRY_CLAIM_LUA
+        from telemetry_edge.webhook_queue import _RETRY_CLAIM_LUA, dlq_key
 
         raw_members = await self._client.eval(
             _RETRY_CLAIM_LUA,

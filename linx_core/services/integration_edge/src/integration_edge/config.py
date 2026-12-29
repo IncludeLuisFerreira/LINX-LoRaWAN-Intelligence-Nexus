@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from linx_shared.core.config import Settings as SharedSettings, require_secret
+from linx_shared.core.config import Settings as SharedSettings
+from linx_shared.core.config import require_secret
 from pydantic import Field, model_validator
 from pydantic_settings import SettingsConfigDict
 

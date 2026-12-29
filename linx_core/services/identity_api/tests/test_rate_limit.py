@@ -148,7 +148,8 @@ def _failing_rate_limit_app() -> FastAPI:
     failing_app = FastAPI()
     failing_app.state.limiter = failing_limiter
     failing_app.add_exception_handler(
-        RateLimitExceeded, _rate_limit_exceeded_handler
+        RateLimitExceeded,
+        _rate_limit_exceeded_handler,  # type: ignore[arg-type]
     )
 
     def unavailable(request: Request, exc: Exception) -> JSONResponse:

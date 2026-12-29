@@ -57,7 +57,10 @@ def test_v2_vectors_are_frozen_per_type():
 def test_v2_vectors_use_domain_per_type_and_lengths():
     assert derive_credential(CREDENTIAL_RABBITMQ, APP, SECRET, 2) == RABBIT_V2
     assert derive_credential(CREDENTIAL_MQTT, APP, SECRET, 2) == MQTT_V2
-    assert derive_credential(CREDENTIAL_APP_SERVICE_TOKEN, APP, SECRET, 2) == TOKEN_V2
+    assert (
+        derive_credential(CREDENTIAL_APP_SERVICE_TOKEN, APP, SECRET, 2)
+        == TOKEN_V2
+    )
     assert len(RABBIT_V2) == 40
     assert len(MQTT_V2) == 40
     assert len(TOKEN_V2) == 43
@@ -65,12 +68,24 @@ def test_v2_vectors_use_domain_per_type_and_lengths():
 
 
 def test_username_and_role_versions_keep_legacy_v1():
-    assert credential_username(CREDENTIAL_RABBITMQ, "app-1", 1) == ("tenant.app-1")
-    assert credential_username(CREDENTIAL_RABBITMQ, "app-1", 2) == ("tenant.app-1.v2")
-    assert credential_username(CREDENTIAL_MQTT, "app-1", 1) == ("linx_tenant.app-1")
-    assert credential_username(CREDENTIAL_MQTT, "app-1", 3) == ("linx_tenant.app-1.v3")
-    assert credential_role_name(CREDENTIAL_MQTT, "app-1", 1) == ("tenant-app-1")
-    assert credential_role_name(CREDENTIAL_MQTT, "app-1", 3) == ("tenant-app-1.v3")
+    assert credential_username(CREDENTIAL_RABBITMQ, "app-1", 1) == (
+        "tenant.app-1"
+    )
+    assert credential_username(CREDENTIAL_RABBITMQ, "app-1", 2) == (
+        "tenant.app-1.v2"
+    )
+    assert credential_username(CREDENTIAL_MQTT, "app-1", 1) == (
+        "linx_tenant.app-1"
+    )
+    assert credential_username(CREDENTIAL_MQTT, "app-1", 3) == (
+        "linx_tenant.app-1.v3"
+    )
+    assert credential_role_name(CREDENTIAL_MQTT, "app-1", 1) == (
+        "tenant-app-1"
+    )
+    assert credential_role_name(CREDENTIAL_MQTT, "app-1", 3) == (
+        "tenant-app-1.v3"
+    )
 
 
 def test_build_tenant_rabbit_url_versioned_uses_versioned_user_and_password():
@@ -149,7 +164,9 @@ def test_parse_dynsec_response_rejects_unknown_errors():
     parse_dynsec_response({"error": "Client already exists"})
     parse_dynsec_response({"error": "Role does not exist"})
     with pytest.raises(ValueError, match="createClient: Not authorized"):
-        parse_dynsec_response({"error": "Not authorized"}, command="createClient")
+        parse_dynsec_response(
+            {"error": "Not authorized"}, command="createClient"
+        )
 
 
 def test_app_token_grace_accepts_previous_until_grace_until():

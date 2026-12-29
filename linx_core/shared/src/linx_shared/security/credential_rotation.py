@@ -80,7 +80,9 @@ def parse_secret_keyring(raw: str | None) -> dict[int, str]:
         match = re.fullmatch(r"v?(0|[1-9][0-9]*)\s*[:=]\s*(.+)", token)
         if match is None:
             # Nunca ecoar o conteúdo: pode conter o próprio segredo.
-            raise CredentialKeyringError(f"invalid keyring entry at index {index}")
+            raise CredentialKeyringError(
+                f"invalid keyring entry at index {index}"
+            )
         version = int(match.group(1))
         secret = _validate_secret_value(match.group(2).strip())
         entries[version] = secret
@@ -158,7 +160,9 @@ def derive_credential(
     raise ValueError(f"unsupported credential type: {credential_type}")
 
 
-def credential_username(credential_type: str, app_id: str, version: int = 1) -> str:
+def credential_username(
+    credential_type: str, app_id: str, version: int = 1
+) -> str:
     """Username versionado (RabbitMQ/MQTT); token não tem username."""
     if credential_type == CREDENTIAL_RABBITMQ:
         return tenant_user_version(app_id, version)
@@ -167,7 +171,9 @@ def credential_username(credential_type: str, app_id: str, version: int = 1) -> 
     raise ValueError(f"credential type has no username: {credential_type}")
 
 
-def credential_role_name(credential_type: str, app_id: str, version: int = 1) -> str:
+def credential_role_name(
+    credential_type: str, app_id: str, version: int = 1
+) -> str:
     if credential_type != CREDENTIAL_MQTT:
         raise ValueError("only mqtt credentials have roles")
     return mqtt_tenant_role_version(app_id, version)
@@ -245,7 +251,9 @@ def parse_rabbitmq_url(url: str) -> RabbitURLParts:
     )
 
 
-def parse_dynsec_response(response: dict | None, *, command: str | None = None) -> None:
+def parse_dynsec_response(
+    response: dict | None, *, command: str | None = None
+) -> None:
     """Valida uma resposta dynsec sem ofuscar erros desconhecidos.
 
     Respostas ``already exists``/``not found`` são consideradas idempotentes;

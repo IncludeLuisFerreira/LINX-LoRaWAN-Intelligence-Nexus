@@ -67,11 +67,11 @@ os.environ.setdefault(
 os.environ.setdefault("RABBITMQ_AMQP_URL", "amqp://linx:ci@localhost:5672/")
 os.environ.setdefault("GRPC_ENABLED", "false")
 
-from control_api import redis_client as control_redis_client  # noqa: E402
-from control_api.auth import (  # noqa: E402
+from control_api import redis_client as control_redis_client  # type: ignore[import-not-found]  # noqa: E402
+from control_api.auth import (  # type: ignore[import-not-found]  # noqa: E402
     require_access_token,
 )
-from control_api.revocation import (  # noqa: E402
+from control_api.revocation import (  # type: ignore[import-not-found]  # noqa: E402
     bump_tenant_version,
     validate_access_claims,
     validate_tenant_version,

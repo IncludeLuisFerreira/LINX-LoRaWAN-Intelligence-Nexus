@@ -233,9 +233,7 @@ def test_provisioner_settings_invalid_keyring_does_not_leak_secret(
     from pydantic import ValidationError
 
     secret = "super-secret-keyring-startup-0123456789"
-    monkeypatch.setenv(
-        "APP_SERVICE_TOKEN_SECRETS", f"invalid-entry-{secret}"
-    )
+    monkeypatch.setenv("APP_SERVICE_TOKEN_SECRETS", f"invalid-entry-{secret}")
     with pytest.raises(ValidationError) as exc_info:
         DockerProvisionerSettings(_env_file=None)
     error = exc_info.value

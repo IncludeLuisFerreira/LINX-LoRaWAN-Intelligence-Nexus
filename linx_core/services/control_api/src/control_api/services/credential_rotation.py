@@ -200,14 +200,16 @@ class CredentialRotationService:
     ) -> dict[str, tuple[int, int | None, datetime | None]]:
         """Retorna por tipo: (versão efetiva, versão anterior ativa, grace)."""
         result: dict[str, tuple[int, int | None, datetime | None]] = {
-            credential_type: (1, None, None) for credential_type in CREDENTIAL_TYPES
+            credential_type: (1, None, None)
+            for credential_type in CREDENTIAL_TYPES
         }
         for credential_type in CREDENTIAL_TYPES:
             non_terminal = self._non_terminal(app_id, credential_type)
             if non_terminal is not None:
                 if non_terminal.status == "rolled_back":
                     effective = int(
-                        non_terminal.previous_version or non_terminal.current_version
+                        non_terminal.previous_version
+                        or non_terminal.current_version
                     )
                     result[credential_type] = (effective, None, None)
                 else:
@@ -262,7 +264,9 @@ class CredentialRotationService:
                         previous if version == current else current,
                         grace,
                     )
-        return self._build_resolved(app_id, versions, include_dual=include_dual)
+        return self._build_resolved(
+            app_id, versions, include_dual=include_dual
+        )
 
     def _build_resolved(
         self,
@@ -274,7 +278,9 @@ class CredentialRotationService:
         token_version, token_prev_version, token_grace = versions[
             CREDENTIAL_APP_SERVICE_TOKEN
         ]
-        app_token = self._derive(CREDENTIAL_APP_SERVICE_TOKEN, app_id, token_version)
+        app_token = self._derive(
+            CREDENTIAL_APP_SERVICE_TOKEN, app_id, token_version
+        )
         previous_token = ""
         grace_iso = ""
         if (
@@ -311,7 +317,9 @@ class CredentialRotationService:
             # MQTT pode não estar configurado em ambientes sem broker.
             mqtt_username = ""
             mqtt_password = ""
-        requested_version = max(version for version, _prev, _grace in versions.values())
+        requested_version = max(
+            version for version, _prev, _grace in versions.values()
+        )
         return _ResolvedCredentials(
             app_service_token=app_token,
             previous_app_service_token=previous_token,
@@ -327,7 +335,9 @@ class CredentialRotationService:
         user = tenant_user_version(str(app_id), version)
         password = self._derive(CREDENTIAL_RABBITMQ, app_id, version)
         self.rabbitmq.put_user(user, password)
-        self.rabbitmq.set_permissions(user, tenant_namespace_regex(str(app_id)))
+        self.rabbitmq.set_permissions(
+            user, tenant_namespace_regex(str(app_id))
+        )
 
     def _delete_rabbit_version(self, app_id: UUID, version: int) -> None:
         self.rabbitmq.delete_user(tenant_user_version(str(app_id), version))
@@ -339,7 +349,9 @@ class CredentialRotationService:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         password = self._derive(CREDENTIAL_MQTT, app_id, version)
-        self.mqtt_admin.provision_tenant_version(str(app_id), version, password)
+        self.mqtt_admin.provision_tenant_version(
+            str(app_id), version, password
+        )
 
     def _delete_mqtt_version(self, app_id: UUID, version: int) -> None:
         if self.mqtt_admin is None:
@@ -432,7 +444,9 @@ class CredentialRotationService:
                 rabbit_url=credentials.rabbit_url,
                 mqtt_username=credentials.mqtt_username,
                 mqtt_password=credentials.mqtt_password,
-                previous_app_service_token=(credentials.previous_app_service_token),
+                previous_app_service_token=(
+                    credentials.previous_app_service_token
+                ),
                 app_service_token_grace_until=(
                     credentials.app_service_token_grace_until
                 ),
@@ -447,7 +461,9 @@ class CredentialRotationService:
                 f"Failed to reconcile application container: {exc.message}",
                 status_code=status.HTTP_502_BAD_GATEWAY,
             ) from exc
-        applied_version = int(getattr(result, "applied_credential_version", 0) or 0)
+        applied_version = int(
+            getattr(result, "applied_credential_version", 0) or 0
+        )
         if applied_version != int(requested_version):
             raise CredentialRotationError(
                 "Provisioner did not confirm the requested credential version "
@@ -455,7 +471,9 @@ class CredentialRotationService:
                 "upgrade docker_provisioner before control_api",
                 status_code=status.HTTP_502_BAD_GATEWAY,
             )
-        applied_fp = str(getattr(result, "applied_token_fingerprint", "") or "")
+        applied_fp = str(
+            getattr(result, "applied_token_fingerprint", "") or ""
+        )
         if (
             applied_fp
             and credentials.app_service_token
@@ -516,10 +534,14 @@ class CredentialRotationService:
             include_dual=(credential_type != CREDENTIAL_APP_SERVICE_TOKEN),
         )
         container_reconciled = False
-        should_delete_previous = previous_version is not None and credential_type in {
-            CREDENTIAL_RABBITMQ,
-            CREDENTIAL_MQTT,
-        }
+        should_delete_previous = (
+            previous_version is not None
+            and credential_type
+            in {
+                CREDENTIAL_RABBITMQ,
+                CREDENTIAL_MQTT,
+            }
+        )
         try:
             # Reconciliar o container ANTES de remover credencial do broker.
             self._reconcile_container(
@@ -617,7 +639,9 @@ class CredentialRotationService:
             container_reconciled = False
             state: CredentialRotationState | None = None
             try:
-                old_credentials = self._resolve_credentials(app_id, include_dual=True)
+                old_credentials = self._resolve_credentials(
+                    app_id, include_dual=True
+                )
                 created_version = current_version
                 if ctype == CREDENTIAL_RABBITMQ:
                     self._ensure_rabbit_version(app_id, current_version)
@@ -640,7 +664,9 @@ class CredentialRotationService:
                     status="active",
                     started_at=self.now,
                     grace_until=grace_until,
-                    created_by=((actor or actor_from_principal(self.principal)).id),
+                    created_by=(
+                        (actor or actor_from_principal(self.principal)).id
+                    ),
                     updated_at=self.now,
                 )
                 self.db.add(state)
@@ -663,7 +689,9 @@ class CredentialRotationService:
                 self.db.rollback()
                 restored = True
                 if container_reconciled and old_credentials is not None:
-                    restored = self._compensate_container(app_id, old_credentials)
+                    restored = self._compensate_container(
+                        app_id, old_credentials
+                    )
                 if restored:
                     self._cleanup_created(app_id, ctype, created_version)
                 raise CredentialRotationError(
@@ -674,7 +702,9 @@ class CredentialRotationService:
                 self.db.rollback()
                 restored = True
                 if container_reconciled and old_credentials is not None:
-                    restored = self._compensate_container(app_id, old_credentials)
+                    restored = self._compensate_container(
+                        app_id, old_credentials
+                    )
                 if restored:
                     self._cleanup_created(app_id, ctype, created_version)
                 raise
@@ -682,7 +712,9 @@ class CredentialRotationService:
                 self.db.rollback()
                 restored = True
                 if container_reconciled and old_credentials is not None:
-                    restored = self._compensate_container(app_id, old_credentials)
+                    restored = self._compensate_container(
+                        app_id, old_credentials
+                    )
                 if restored:
                     self._cleanup_created(app_id, ctype, created_version)
                 raise CredentialRotationError(
@@ -693,7 +725,9 @@ class CredentialRotationService:
                 self.db.rollback()
                 restored = True
                 if container_reconciled and old_credentials is not None:
-                    restored = self._compensate_container(app_id, old_credentials)
+                    restored = self._compensate_container(
+                        app_id, old_credentials
+                    )
                 if restored:
                     self._cleanup_created(app_id, ctype, created_version)
                 raise CredentialRotationError(
@@ -704,7 +738,9 @@ class CredentialRotationService:
                 self.db.rollback()
                 restored = True
                 if container_reconciled and old_credentials is not None:
-                    restored = self._compensate_container(app_id, old_credentials)
+                    restored = self._compensate_container(
+                        app_id, old_credentials
+                    )
                 if restored:
                     self._cleanup_created(app_id, ctype, created_version)
                 raise
@@ -787,7 +823,9 @@ class CredentialRotationService:
                 )
             previous_version = state.previous_version
             current_version = int(state.current_version)
-            old_credentials = self._resolve_credentials(app_id, include_dual=True)
+            old_credentials = self._resolve_credentials(
+                app_id, include_dual=True
+            )
             # Mesma versão solicitada no payload e validada na resposta.
             credentials = self._resolve_credentials(app_id, include_dual=True)
             container_reconciled = False
@@ -858,7 +896,9 @@ class CredentialRotationService:
                 )
             previous = int(state.previous_version or state.current_version)
             old_current = int(state.current_version)
-            old_credentials = self._resolve_credentials(app_id, include_dual=True)
+            old_credentials = self._resolve_credentials(
+                app_id, include_dual=True
+            )
             # _effective_versions ainda vê state active/grace; resolve
             # manualmente para versão anterior (preservando dual do token).
             credentials = self._resolve_credentials_for_rollback(
@@ -945,7 +985,9 @@ class CredentialRotationService:
             # Override explícito (rollback/purge) remove dual/grace do token;
             # para outros tipos preserva o tuple do token intacto.
             versions[ctype] = (version, None, None)
-        return self._build_resolved(app_id, versions, include_dual=include_token_dual)
+        return self._build_resolved(
+            app_id, versions, include_dual=include_token_dual
+        )
 
     def purge(
         self,
@@ -992,8 +1034,12 @@ class CredentialRotationService:
                 )
             previous_version = state.previous_version
             status_before = state.status
-            old_credentials = self._resolve_credentials(app_id, include_dual=True)
-            credentials = self._resolve_credentials_for_purge(app_id, ctype, state)
+            old_credentials = self._resolve_credentials(
+                app_id, include_dual=True
+            )
+            credentials = self._resolve_credentials_for_purge(
+                app_id, ctype, state
+            )
             container_reconciled = False
             try:
                 # Reconciliar container ANTES de remover credencial do broker.
@@ -1018,7 +1064,10 @@ class CredentialRotationService:
                         )
                 from_version = previous_version
                 to_version = int(state.current_version)
-                if status_before == "rolled_back" and previous_version is not None:
+                if (
+                    status_before == "rolled_back"
+                    and previous_version is not None
+                ):
                     # Após rollback o recurso vigente é o anterior.
                     state.current_version = int(previous_version)
                     state.previous_version = None
@@ -1080,7 +1129,8 @@ class CredentialRotationService:
         base_versions = self._effective_versions(app_id)
         target_version = (
             int(state.previous_version)
-            if state.status == "rolled_back" and state.previous_version is not None
+            if state.status == "rolled_back"
+            and state.previous_version is not None
             else int(state.current_version)
         )
         overrides = {credential_type: target_version}

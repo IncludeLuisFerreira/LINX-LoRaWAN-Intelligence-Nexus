@@ -1045,8 +1045,8 @@ async def test_admin_routes_rotate_replay_auth_and_queue(pg_repo, monkeypatch):
     from linx_shared.security.egress import (
         resolve_outbound_target_async as real_resolve_outbound_target_async,
     )
-    from telemetry_edge import webhook_admin as webhook_admin_module
 
+    from telemetry_edge import webhook_admin as webhook_admin_module
     from telemetry_edge.config import ConsumerSettings
     from telemetry_edge.main import create_app
     from tests.tokens import token_for
@@ -1409,10 +1409,11 @@ async def test_dispatch_dead_letter_failure_no_ack(redis_client):
 
 
 async def test_replay_queue_unavailable_and_failure_compensates(pg_repo):
+    import httpx
+
     from telemetry_edge.config import ConsumerSettings
     from telemetry_edge.main import create_app
     from tests.tokens import token_for
-    import httpx
 
     admin_repo, dispatch_repo, _, _, _ = pg_repo
     app_id = uuid4()
@@ -1485,10 +1486,12 @@ async def test_replay_queue_unavailable_and_failure_compensates(pg_repo):
 
 async def test_replay_idempotency_concurrent_race(pg_repo, monkeypatch):
     import socket
+
     import httpx
     from linx_shared.security.egress import (
         resolve_outbound_target_async as real_resolve,
     )
+
     from telemetry_edge import webhook_admin as admin_mod
     from telemetry_edge.config import ConsumerSettings
     from telemetry_edge.main import create_app
@@ -1583,6 +1586,7 @@ async def test_replay_idempotency_concurrent_race(pg_repo, monkeypatch):
 
 async def test_dlq_scoping_nested_shape_and_missing_owner(pg_repo):
     import httpx
+
     from telemetry_edge.config import ConsumerSettings
     from telemetry_edge.main import create_app
     from tests.tokens import token_for

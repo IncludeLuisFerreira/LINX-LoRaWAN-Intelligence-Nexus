@@ -63,17 +63,17 @@ patches:
             protocol: UDP
             nodePort: 30170
   # Basics Station opcional (#441): expõe 3001 via NodePort 30301.
-  - patch: |-
-      apiVersion: v1
+  - target:
       kind: Service
-      metadata:
-        name: chirpstack-gateway-bridge-basicstation
-        namespace: linx
-      spec:
-        type: NodePort
-        ports:
-          - name: basicstation
-            port: 3001
-            targetPort: basicstation
-            protocol: TCP
-            nodePort: 30301
+      name: chirpstack-gateway-bridge-basicstation
+      namespace: linx
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: NodePort
+      - op: add
+        path: /spec/ports/0/nodePort
+        value: 30301
+      - op: add
+        path: /spec/ports/0/protocol
+        value: TCP

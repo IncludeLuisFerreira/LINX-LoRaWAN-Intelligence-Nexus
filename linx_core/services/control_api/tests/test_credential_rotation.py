@@ -35,7 +35,8 @@ def _rotation_settings(monkeypatch):
     monkeypatch.setattr(
         settings,
         "rabbitmq_tenant_secrets",
-        '{"2":"rabbit-secret-v2","3":"rabbit-secret-v3",' '"4":"rabbit-secret-v4"}',
+        '{"2":"rabbit-secret-v2","3":"rabbit-secret-v3",'
+        '"4":"rabbit-secret-v4"}',
     )
     monkeypatch.setattr(
         settings,
@@ -47,8 +48,12 @@ def _rotation_settings(monkeypatch):
         "app_service_token_secrets",
         '{"2":"token-pepper-v2","3":"token-pepper-v3","4":"token-pepper-v4"}',
     )
-    monkeypatch.setattr(settings, "mosquitto_tenant_secret", "mqtt-legacy-secret-01")
-    monkeypatch.setattr(settings, "rabbitmq_tenant_secret", "rabbit-legacy-secret-01")
+    monkeypatch.setattr(
+        settings, "mosquitto_tenant_secret", "mqtt-legacy-secret-01"
+    )
+    monkeypatch.setattr(
+        settings, "rabbitmq_tenant_secret", "rabbit-legacy-secret-01"
+    )
     monkeypatch.setattr(
         settings,
         "app_service_token_pepper",
@@ -98,7 +103,9 @@ def test_rabbitmq_legacy_overlap_rollback_purge_and_410(
     _, application = _app(db_session)
     app_id = application.id
     legacy_user = tenant_user(str(app_id))
-    legacy_pass = derive_tenant_password(str(app_id), settings.rabbitmq_tenant_secret)
+    legacy_pass = derive_tenant_password(
+        str(app_id), settings.rabbitmq_tenant_secret
+    )
     rabbitmq.put_user(legacy_user, legacy_pass)
     rabbitmq.set_permissions(legacy_user, "")
 
@@ -237,7 +244,9 @@ def test_mqtt_dual_lazy_purge_legacy_and_purge(
     # Dual aditivo: v1 e v2 coexistem.
     assert (str(app_id), 1) in mqtt_admin.clients
     assert (str(app_id), 2) in mqtt_admin.clients
-    assert (str(app_id), 2) in [(a, v) for a, v, _ in mqtt_admin.provisioned_versions]
+    assert (str(app_id), 2) in [
+        (a, v) for a, v, _ in mqtt_admin.provisioned_versions
+    ]
     assert mqtt_admin.purged_versions == []
     call = docker_provisioner.provisioned[-1]
     assert call["credential_version"] == 2
@@ -332,7 +341,9 @@ def test_app_service_token_rollback_restores_old_token_and_purge_410(
     assert call["app_service_token"] == old_token
     assert call["previous_app_service_token"] == ""
     assert verify_token(str(app_id), old_token, db=db_session) is True
-    new_token = derive_app_service_token(str(app_id), "token-pepper-v2", version=2)
+    new_token = derive_app_service_token(
+        str(app_id), "token-pepper-v2", version=2
+    )
     assert verify_token(str(app_id), new_token) is False
     _post("purge", app_id, "app_service_token")
     _post("rollback", app_id, "app_service_token", expect=410)
@@ -359,7 +370,9 @@ def test_mixed_deploy_unconfirmed_provisioner_fails_and_keeps_old_credential(
     assert _states(db_session, app_id, "rabbitmq") == []
 
 
-def test_mixed_deploy_fingerprint_mismatch_fails(db_session, docker_provisioner):
+def test_mixed_deploy_fingerprint_mismatch_fails(
+    db_session, docker_provisioner
+):
     _, application = _app(db_session)
     app_id = application.id
     docker_provisioner.fingerprint_override = "wrong-fingerprint"
@@ -401,7 +414,9 @@ def test_rotation_of_one_tenant_does_not_touch_other(
     _, app_a = _app(db_session, "TA")
     _, app_b = _app(db_session, "TB")
     _post("start", app_a.id, "rabbitmq", expect=201)
-    provisioned_apps = {item["app_id"] for item in docker_provisioner.provisioned}
+    provisioned_apps = {
+        item["app_id"] for item in docker_provisioner.provisioned
+    }
     assert provisioned_apps == {str(app_a.id)}
     assert tenant_user_version(str(app_b.id), 1) not in rabbitmq.users
     assert tenant_user_version(str(app_b.id), 2) not in rabbitmq.users
@@ -421,10 +436,14 @@ def test_admin_endpoint_requires_admin_and_audits_mutations(db_session):
     assert response.status_code == 201
     events = list(
         db_session.scalars(
-            select(AuditLog).where(AuditLog.action == "credential_rotation.start")
+            select(AuditLog).where(
+                AuditLog.action == "credential_rotation.start"
+            )
         ).all()
     )
-    event = [e for e in events if e.resource_id == f"{application.id}:rabbitmq"]
+    event = [
+        e for e in events if e.resource_id == f"{application.id}:rabbitmq"
+    ]
     assert event
     assert event[-1].tenant_id == tenant.id
     assert event[-1].delta["app_id"] == str(application.id)
@@ -558,11 +577,18 @@ def test_delete_application_and_teardown_remove_all_credential_versions(
         _post("purge", app_id, "rabbitmq")
         assert _states(db_session, app_id, "rabbitmq")
 
-        response = client.delete(f"/api/v1/tenant/{tenant.id}/applications/{app_id}")
+        response = client.delete(
+            f"/api/v1/tenant/{tenant.id}/applications/{app_id}"
+        )
         assert response.status_code == 204, response.text
         for version in (1, 2, 3):
-            assert tenant_user_version(str(app_id), version) in rabbitmq.deleted_users
-        assert {v for a, v in mqtt_admin.deleted_versions if a == str(app_id)} >= {
+            assert (
+                tenant_user_version(str(app_id), version)
+                in rabbitmq.deleted_users
+            )
+        assert {
+            v for a, v in mqtt_admin.deleted_versions if a == str(app_id)
+        } >= {
             1,
             2,
             3,
@@ -594,8 +620,13 @@ def test_delete_tenant_teardown_removes_all_versions_and_cascades_states(
         response = client.delete(f"/api/v1/tenant/{tenant.id}")
         assert response.status_code == 204, response.text
         for version in (1, 2, 3):
-            assert tenant_user_version(str(app_id), version) in rabbitmq.deleted_users
-        assert {v for a, v in mqtt_admin.deleted_versions if a == str(app_id)} >= {1, 2}
+            assert (
+                tenant_user_version(str(app_id), version)
+                in rabbitmq.deleted_users
+            )
+        assert {
+            v for a, v in mqtt_admin.deleted_versions if a == str(app_id)
+        } >= {1, 2}
         assert _states(db_session, app_id, "rabbitmq") == []
         assert _states(db_session, app_id, "mqtt") == []
     finally:
@@ -669,10 +700,14 @@ def test_multi_type_start_failure_keeps_first_type_durable_and_clean(
 
     events = list(
         db_session.scalars(
-            select(AuditLog).where(AuditLog.action == "credential_rotation.start")
+            select(AuditLog).where(
+                AuditLog.action == "credential_rotation.start"
+            )
         ).all()
     )
-    rabbit_events = [e for e in events if e.resource_id == f"{app_id}:rabbitmq"]
+    rabbit_events = [
+        e for e in events if e.resource_id == f"{app_id}:rabbitmq"
+    ]
     mqtt_events = [e for e in events if e.resource_id == f"{app_id}:mqtt"]
     assert rabbit_events
     assert mqtt_events == []
@@ -708,7 +743,9 @@ def test_rollback_and_purge_of_other_type_preserve_token_grace(
         str(app_id), settings.app_service_token_pepper, version=1
     )
     _post("start", app_id, "app_service_token", expect=201)
-    new_token = derive_app_service_token(str(app_id), "token-pepper-v2", version=2)
+    new_token = derive_app_service_token(
+        str(app_id), "token-pepper-v2", version=2
+    )
 
     _post("start", app_id, "rabbitmq", expect=201)
     call = docker_provisioner.provisioned[-1]
@@ -740,7 +777,9 @@ def test_expire_of_other_type_preserves_token_grace(
     _post("start", app_id, "app_service_token", expect=201)
     _post("start", app_id, "rabbitmq", expect=201)
     rabbit_state = _states(db_session, app_id, "rabbitmq")[0]
-    rabbit_state.grace_until = datetime.now(timezone.utc) - timedelta(seconds=1)
+    rabbit_state.grace_until = datetime.now(timezone.utc) - timedelta(
+        seconds=1
+    )
     db_session.commit()
 
     response = client.get(f"{ROTATION_URL}/{app_id}")
