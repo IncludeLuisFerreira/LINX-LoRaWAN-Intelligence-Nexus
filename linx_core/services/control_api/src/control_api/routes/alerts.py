@@ -2,18 +2,18 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from control_api.auth import AUTH_HEADERS, get_current_principal
-from control_api.models import Alert, Rule
-from control_api.schemas import AlertResponse
-from control_api.services.features import FeatureDisabledError
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from linx_shared.db.base import get_db
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.plan_catalog import FEATURE_ALERTS
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from control_api.auth import AUTH_HEADERS, get_current_principal
+from control_api.models import Alert, Rule
+from control_api.schemas import AlertResponse
+from control_api.services.features import FeatureDisabledError
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["Alert"])
 

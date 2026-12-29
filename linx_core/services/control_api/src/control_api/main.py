@@ -3,6 +3,18 @@ import contextlib
 import logging
 from contextlib import asynccontextmanager
 
+from fastapi import Depends, FastAPI, Response, status
+from linx_shared.auth_revocation import verify_redis_noeviction_policy
+from linx_shared.db.base import SessionLocal, get_db
+from linx_shared.grpc import linx_agent_pb2_grpc
+from linx_shared.logging import (
+    configure_logging,
+    install_request_id_middleware,
+)
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
 from control_api.auth import (
     ensure_service_token_configured,
     require_access_token,
@@ -79,18 +91,6 @@ from control_api.services.quota import (
     QuotaError,
     quota_exception_handler,
 )
-from fastapi import Depends, FastAPI, Response, status
-from sqlalchemy import func, select, text
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
-
-from linx_shared.auth_revocation import verify_redis_noeviction_policy
-from linx_shared.db.base import SessionLocal, get_db
-from linx_shared.grpc import linx_agent_pb2_grpc
-from linx_shared.logging import (
-    configure_logging,
-    install_request_id_middleware,
-)
 
 logger = logging.getLogger(__name__)
 DOWNLINK_WORKER_SHUTDOWN_TIMEOUT_SECONDS = 15.0
@@ -116,6 +116,7 @@ async def lifespan(_app: FastAPI):
             from concurrent import futures
 
             import grpc
+
             from control_api.grpc_server import (
                 ControlAgentServicer,
                 _build_server_credentials,

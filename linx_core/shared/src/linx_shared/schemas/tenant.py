@@ -1,9 +1,10 @@
 from datetime import datetime
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.plan_catalog import normalize_plan
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TenantBase(BaseModel):

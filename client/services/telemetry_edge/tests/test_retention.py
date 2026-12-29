@@ -344,7 +344,7 @@ async def test_plan_sync_tag_changes_alter_job_and_fallback(tsdb):
     )
     assert jobs["policy_retention"]["config"]["drop_after"] == "365 days"
     assert seen_paths[-1] == (
-        f"/internal/v1/applications/app-a/retention-policy"
+        "/internal/v1/applications/app-a/retention-policy"
     )
     assert seen_headers[-1]["x-linx-app-id"] == "app-a"
     assert seen_headers[-1]["x-edge-service-token"] == "x" * 40

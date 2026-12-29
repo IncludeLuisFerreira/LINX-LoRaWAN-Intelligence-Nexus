@@ -7,17 +7,6 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from control_api.config import settings
-from control_api.providers.base import (
-    ProviderError,
-    ProviderUnsupportedOperation,
-    connection_config,
-)
-from control_api.providers.factory import get_adapter
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.network_connection import NetworkConnection
@@ -31,6 +20,17 @@ from linx_shared.security.secrets import (
     hash_ingest_token,
     load_secret_encryption_key,
 )
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from control_api.config import settings
+from control_api.providers.base import (
+    ProviderError,
+    ProviderUnsupportedOperation,
+    connection_config,
+)
+from control_api.providers.factory import get_adapter
 
 AdapterFactory = Callable[[NetworkConnection], Any]
 

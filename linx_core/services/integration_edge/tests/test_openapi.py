@@ -41,7 +41,8 @@ def test_external_contract_paths_present():
         "/api/v1/ext/v1/apps/{app_id}/webhooks/{webhook_id}",
         "/api/v1/ext/v1/apps/{app_id}/webhooks/{webhook_id}/deliveries",
         "/api/v1/ext/v1/apps/{app_id}/webhooks/{webhook_id}/rotate-secret",
-        "/api/v1/ext/v1/apps/{app_id}/webhooks/{webhook_id}/deliveries/{delivery_id}/replay",
+        "/api/v1/ext/v1/apps/{app_id}/webhooks/{webhook_id}/deliveries/"
+        "{delivery_id}/replay",
         "/api/v1/ext/v1/apps/{app_id}/webhooks/{webhook_id}/dlq",
         "/api/v1/ext/v1/apps/{app_id}/stream/tickets",
         "/api/v1/ext/v1/apps/{app_id}/stream",

@@ -855,8 +855,9 @@ def test_control_settings_invalid_keyring_does_not_leak_secret(
 ):
     import logging
 
-    from control_api.config import ControleSettings
     from pydantic import ValidationError
+
+    from control_api.config import ControleSettings
 
     secret = "super-secret-keyring-startup-0123456789"
     monkeypatch.setenv("RABBITMQ_TENANT_SECRETS", f"invalid-entry-{secret}")

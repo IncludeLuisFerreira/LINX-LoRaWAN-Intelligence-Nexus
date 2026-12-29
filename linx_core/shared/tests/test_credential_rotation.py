@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+
 from linx_shared.core.mqtt import derive_mqtt_tenant_password
 from linx_shared.core.rabbitmq import (
     build_tenant_rabbit_url,

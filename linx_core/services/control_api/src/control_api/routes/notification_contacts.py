@@ -1,6 +1,15 @@
 import re
 from uuid import UUID
 
+from fastapi import APIRouter, Depends, HTTPException, status
+from linx_shared.db.base import get_db
+from linx_shared.models.application import Application
+from linx_shared.models.tenant import Tenant
+from linx_shared.plan_catalog import FEATURE_NOTIFICATION_CONTACTS
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
 from control_api.auth import get_current_principal
 from control_api.authorization import ensure_tenant_access
 from control_api.models import NotificationContact
@@ -14,15 +23,6 @@ from control_api.services.audit_service import (
     record_audit,
 )
 from control_api.services.features import require_tenant_feature
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-
-from linx_shared.db.base import get_db
-from linx_shared.models.application import Application
-from linx_shared.models.tenant import Tenant
-from linx_shared.plan_catalog import FEATURE_NOTIFICATION_CONTACTS
 
 router = APIRouter(prefix="/api/v1", tags=["NotificationContact"])
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")

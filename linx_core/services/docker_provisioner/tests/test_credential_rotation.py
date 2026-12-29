@@ -1,7 +1,6 @@
 from unittest.mock import patch
 
 import pytest
-
 from linx_shared.app_service_token import derive_app_service_token
 from linx_shared.grpc import linx_docker_provisioner_pb2
 from linx_shared.security.credential_rotation import token_fingerprint
@@ -229,8 +228,9 @@ def test_provisioner_settings_invalid_keyring_does_not_leak_secret(
 ):
     import logging
 
-    from docker_provisioner.config import DockerProvisionerSettings
     from pydantic import ValidationError
+
+    from docker_provisioner.config import DockerProvisionerSettings
 
     secret = "super-secret-keyring-startup-0123456789"
     monkeypatch.setenv("APP_SERVICE_TOKEN_SECRETS", f"invalid-entry-{secret}")

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from control_api.config import settings
-from control_api.dependencies import get_chirpstack_client
-from control_api.main import app
 from fastapi.testclient import TestClient
 from linx_shared.models.application import Application
 from linx_shared.models.tenant import Tenant
 from linx_shared.security.secrets import derive_app_service_token
 
+from control_api.config import settings
+from control_api.dependencies import get_chirpstack_client
+from control_api.main import app
 from tests.fakes import FakeChirpStackClient
 
 SERVICE_TOKEN = "test-service-token-0123456789abcdef"

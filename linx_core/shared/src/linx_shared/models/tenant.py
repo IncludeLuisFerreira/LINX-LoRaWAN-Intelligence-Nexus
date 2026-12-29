@@ -2,7 +2,6 @@ import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from linx_shared.db.base_class import Base
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -12,6 +11,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from linx_shared.db.base_class import Base
 
 if TYPE_CHECKING:
     from linx_shared.models.application import Application
