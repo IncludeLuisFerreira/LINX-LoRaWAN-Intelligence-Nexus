@@ -552,7 +552,7 @@ class CredentialRotationService:
             container_reconciled = True
             if should_delete_previous:
                 self._delete_broker_version(
-                    app_id, credential_type, int(previous_version)
+                    app_id, credential_type, int(previous_version or 0)
                 )
             state.status = "retired"
             state.purged_at = self.now
@@ -563,7 +563,7 @@ class CredentialRotationService:
             self.db.rollback()
             if should_delete_previous and container_reconciled:
                 self._compensate_broker_restore(
-                    app_id, credential_type, int(previous_version)
+                    app_id, credential_type, int(previous_version or 0)
                 )
             if container_reconciled:
                 self._compensate_container(app_id, old_credentials)
@@ -575,7 +575,7 @@ class CredentialRotationService:
             self.db.rollback()
             if should_delete_previous and container_reconciled:
                 self._compensate_broker_restore(
-                    app_id, credential_type, int(previous_version)
+                    app_id, credential_type, int(previous_version or 0)
                 )
             if container_reconciled:
                 self._compensate_container(app_id, old_credentials)
@@ -1054,7 +1054,7 @@ class CredentialRotationService:
                         # Promovido: remove a versão anterior; a atual fica.
                         if previous_version is not None:
                             self._delete_broker_version(
-                                app_id, ctype, int(previous_version)
+                                app_id, ctype, int(previous_version or 0)
                             )
                     else:
                         # Rolled back: garante ausência do recurso novo;
@@ -1069,9 +1069,9 @@ class CredentialRotationService:
                     and previous_version is not None
                 ):
                     # Após rollback o recurso vigente é o anterior.
-                    state.current_version = int(previous_version)
+                    state.current_version = int(previous_version or 0)
                     state.previous_version = None
-                    to_version = int(previous_version)
+                    to_version = int(previous_version or 0)
                 state.status = "retired"
                 state.purged_at = self.now
                 state.updated_at = self.now
@@ -1086,7 +1086,7 @@ class CredentialRotationService:
                     and container_reconciled
                 ):
                     self._compensate_broker_restore(
-                        app_id, ctype, int(previous_version)
+                        app_id, ctype, int(previous_version or 0)
                     )
                 if container_reconciled:
                     self._compensate_container(app_id, old_credentials)
@@ -1103,7 +1103,7 @@ class CredentialRotationService:
                     and container_reconciled
                 ):
                     self._compensate_broker_restore(
-                        app_id, ctype, int(previous_version)
+                        app_id, ctype, int(previous_version or 0)
                     )
                 if container_reconciled:
                     self._compensate_container(app_id, old_credentials)

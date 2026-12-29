@@ -180,7 +180,11 @@ def _provision_race(monkeypatch, *, constraint_name: str, winner_exists: bool):
         lambda connection, **kwargs: adapter,
     )
     with pytest.raises(HTTPException) as exc:
-        DeviceService().provision(db, None, _payload(application.id))
+        DeviceService().provision(
+            db,  # type: ignore[arg-type]
+            None,
+            _payload(application.id),
+        )
     assert exc.value.status_code == 409
     assert exc.value.detail == "Device already exists!"
     assert db.rolled_back is True

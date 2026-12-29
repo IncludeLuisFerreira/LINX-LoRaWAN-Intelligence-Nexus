@@ -46,12 +46,13 @@ def resolve_device_for_principal(
     das permissões do principal e rejeita ambiguidade com 409.
     """
     normalized = dev_eui.strip().lower()
-    rows = db.execute(
+    raw_rows = db.execute(
         select(Device, Application)
         .join(Application, Device.app_id == Application.id)
         .where(Device.dev_eui == normalized)
         .order_by(Device.created_at, Device.id)
     ).all()
+    rows = [(row[0], row[1]) for row in raw_rows]
     if not rows:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

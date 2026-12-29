@@ -16,7 +16,7 @@ import threading
 from collections import defaultdict
 from typing import Any
 
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError  # type: ignore[import-not-found]
 
 logger = logging.getLogger(__name__)
 

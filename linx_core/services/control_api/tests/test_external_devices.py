@@ -274,15 +274,15 @@ def _internal_create_race(
         dev_eui=DEV_EUI,
         join_eui="0011223344556677",
         app_key="00112233445566778899aabbccddeeff",
-        device_profile_id=PROFILE_ID,
+        device_profile_id=PROFILE_ID,  # type: ignore[arg-type]
     )
     with pytest.raises(HTTPException) as exc:
         internal_module.create_app_device(
             app_id=app_id,
             payload=payload,
-            db=db,
-            chirpstack=backend,
-            credential=credential,
+            db=db,  # type: ignore[arg-type]
+            chirpstack=backend,  # type: ignore[arg-type]
+            credential=credential,  # type: ignore[arg-type]
         )
     assert exc.value.status_code == 409
     assert db.rolled_back is True

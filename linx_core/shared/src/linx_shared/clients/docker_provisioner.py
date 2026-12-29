@@ -184,7 +184,7 @@ class DockerProvisionerClient:
             linx_docker_provisioner_pb2,
             "ProvisionApplicationRequest",
         )
-        request_kwargs = {
+        request_kwargs: dict[str, object] = {
             "app_id": app_id,
             "tenant_plan": tenant_plan or "",
         }
