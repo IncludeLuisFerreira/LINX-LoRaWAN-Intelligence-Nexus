@@ -59,6 +59,15 @@ resource "aws_iam_role_policy" "k3s_node" {
         Resource = "*"
       },
       {
+        # Somente leitura de métricas para a visão operacional do control_api
+        # (#455). Sem DescribeAlarms/ListMetrics: o dashboard/alarmes ficam no
+        # Terraform e o cliente só consulta GetMetricData filtrado por tenant.
+        Sid      = "CloudWatchReadMetrics"
+        Effect   = "Allow"
+        Action   = "cloudwatch:GetMetricData"
+        Resource = "*"
+      },
+      {
         Sid    = "ReadLinxParameters"
         Effect = "Allow"
         Action = [

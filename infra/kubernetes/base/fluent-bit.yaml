@@ -35,7 +35,10 @@ data:
     # Extrai o JSON emitido pelos serviços (LOG_FORMAT=json) para que o campo
     # `level` fique no topo do evento — é o que o filtro de métrica do
     # CloudWatch ({ $.level = "ERROR" || $.level = "CRITICAL" }) avalia.
-    # Linhas que não forem JSON são mantidas como vieram.
+    # `Reserve_Data On` mantém os campos originais; o bloco EMF `_aws` do
+    # JSON precisa ficar no topo (não aninhado em `log`) para o CloudWatch
+    # extrair as métricas por tenant. Linhas que não forem JSON são mantidas
+    # como vieram.
     [FILTER]
         Name          parser
         Match         kube.*

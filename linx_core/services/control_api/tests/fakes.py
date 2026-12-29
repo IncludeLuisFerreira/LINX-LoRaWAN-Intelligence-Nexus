@@ -75,6 +75,7 @@ class FakeRabbitMQClient:
         self.users: dict[str, str] = {}
         self.permissions: dict[str, str] = {}
         self.deleted_users: list[str] = []
+        self.queues: list[dict] = []
         self.error: ExternalServiceError | None = None
 
     def put_user(self, user: str, password: str) -> None:
@@ -93,6 +94,11 @@ class FakeRabbitMQClient:
         self.deleted_users.append(user)
         self.users.pop(user, None)
         self.permissions.pop(user, None)
+
+    def list_queues(self) -> list[dict]:
+        if self.error is not None:
+            raise self.error
+        return list(self.queues)
 
 
 class FakeMqttAdminClient:

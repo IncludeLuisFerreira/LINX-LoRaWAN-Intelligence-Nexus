@@ -22,6 +22,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from linx_shared.observability.emf import EmfEmitter
+from linx_shared.observability.metrics import (
+    METRIC_WEBHOOK_QUEUE_ENQUEUED,
+    METRIC_WEBHOOK_QUEUE_TRIMMED,
+    SERVICE_TELEMETRY_EDGE,
+)
+
 logger = logging.getLogger(__name__)
 
 WEBHOOK_QUEUE_PREFIX = "linx.telemetry.webhooks"
@@ -426,6 +433,12 @@ class RedisWebhookQueue:
         self._consumer_ttl = max(float(consumer_ttl_seconds), 0.1)
         self._max_attempts = max(int(max_attempts), 1)
         self._now = now_factory
+        self._emitter = EmfEmitter(SERVICE_TELEMETRY_EDGE)
+
+    def _emit_for(self, app_id: str, name: str, value: float) -> None:
+        self._emitter.with_context(app_id=app_id).emit_metric(
+            name, value, "Count"
+        )
 
     @property
     def client(self) -> Any:
@@ -453,8 +466,12 @@ class RedisWebhookQueue:
             )
         )
         METRICS.enqueued += 1
+        self._emit_for(envelope.app_id, METRIC_WEBHOOK_QUEUE_ENQUEUED, 1)
         if trimmed > 0:
             METRICS.trimmed += trimmed
+            self._emit_for(
+                envelope.app_id, METRIC_WEBHOOK_QUEUE_TRIMMED, trimmed
+            )
             logger.warning(
                 "fila de webhook truncada app_id=%s descartados=%s max=%s",
                 envelope.app_id,
@@ -581,6 +598,7 @@ class RedisWebhookQueue:
         trimmed = trimmed_queue + trimmed_dlq
         if trimmed:
             METRICS.trimmed += trimmed
+            self._emit_for(app_id, METRIC_WEBHOOK_QUEUE_TRIMMED, trimmed)
             logger.warning(
                 "reaper de webhooks truncou entradas app_id=%s "
                 "fila=%s dlq=%s",
@@ -666,6 +684,7 @@ class RedisWebhookQueue:
         METRICS.dead_lettered += 1
         if trimmed > 0:
             METRICS.trimmed += trimmed
+            self._emit_for(app_id, METRIC_WEBHOOK_QUEUE_TRIMMED, trimmed)
             logger.warning(
                 "DLQ de webhook truncada app_id=%s descartados=%s",
                 app_id,

@@ -118,6 +118,51 @@ run "alb_disabled" {
     condition     = toset(aws_cloudwatch_query_definition.errors_last_hour.log_group_names) == toset([aws_cloudwatch_log_group.k3s.name])
     error_message = "consultas salvas devem usar o log group do ambiente"
   }
+
+  assert {
+    condition     = aws_cloudwatch_dashboard.observability.dashboard_name == "linx-dev-dashboard-observability"
+    error_message = "dashboard de observabilidade operacional deve existir"
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudwatch_dashboard.observability.dashboard_body, "LINX/Application") && strcontains(aws_cloudwatch_dashboard.observability.dashboard_body, "TenantId")
+    error_message = "dashboard de observabilidade deve mostrar métricas LINX/Application filtráveis por tenant"
+  }
+
+  assert {
+    condition     = strcontains(aws_iam_role_policy.k3s_node.policy, "cloudwatch:GetMetricData") && !strcontains(aws_iam_role_policy.k3s_node.policy, "cloudwatch:Describe")
+    error_message = "role que consulta deve ter apenas cloudwatch:GetMetricData, sem outras ações de leitura/describe"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.observability_ingest_failed.namespace == "LINX/Application" && aws_cloudwatch_metric_alarm.observability_ingest_failed.metric_name == "IngestFailed"
+    error_message = "alarme de falha de ingestão deve usar LINX/Application/IngestFailed"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.observability_ingest_failed.dimensions) == 1 && lookup(aws_cloudwatch_metric_alarm.observability_ingest_failed.dimensions, "Service", "") == "telemetry-consumer" && lookup(aws_cloudwatch_metric_alarm.observability_ingest_failed.dimensions, "TenantId", "") == ""
+    error_message = "alarme público deve usar o agregado somente Service (sem TenantId/AppId)"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.observability_webhook_dlq.namespace == "LINX/Application" && aws_cloudwatch_metric_alarm.observability_webhook_dlq.metric_name == "WebhookDeadLettered" && lookup(aws_cloudwatch_metric_alarm.observability_webhook_dlq.dimensions, "TenantId", "") == ""
+    error_message = "alarme de DLQ de webhook deve usar o agregado por Service sem TenantId"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.observability_queue_lag.namespace == "LINX/Application" && aws_cloudwatch_metric_alarm.observability_queue_lag.metric_name == "QueueLag" && lookup(aws_cloudwatch_metric_alarm.observability_queue_lag.dimensions, "Service", "") == "control-api"
+    error_message = "alarme de lag de fila deve usar LINX/Application/QueueLag no agregado por Service"
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.observability_ingest_latency.extended_statistic == "p95" && aws_cloudwatch_metric_alarm.observability_ingest_latency.namespace == "LINX/Application"
+    error_message = "alarme de latência de ingestão deve usar P95 no namespace LINX/Application"
+  }
+
+  assert {
+    condition     = strcontains(aws_cloudwatch_dashboard.observability.dashboard_body, "p95") && strcontains(aws_cloudwatch_dashboard.observability.dashboard_body, "LINX/Application")
+    error_message = "dashboard de observabilidade deve exibir P95 no namespace LINX/Application"
+  }
 }
 
 run "alb_enabled" {

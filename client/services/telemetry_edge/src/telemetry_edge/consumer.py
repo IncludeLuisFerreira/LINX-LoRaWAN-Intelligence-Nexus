@@ -20,8 +20,18 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import uuid
 from typing import Any, Awaitable, Callable
+
+from linx_shared.observability.emf import EmfEmitter, MetricSample
+from linx_shared.observability.metrics import (
+    METRIC_EDGE_CONSUMED,
+    METRIC_EDGE_CROSS_TENANT_DROPPED,
+    METRIC_EDGE_LATENCY,
+    METRIC_EDGE_REJECTED,
+    SERVICE_TELEMETRY_EDGE,
+)
 
 from telemetry_edge import models
 from telemetry_edge.auth import same_app
@@ -260,10 +270,16 @@ class TelemetryConsumer:
         loop: asyncio.AbstractEventLoop | None = None,
         amqp: Any | None = None,
         connection_factory: Callable[[str], Any] | None = None,
+        emitter: EmfEmitter | None = None,
     ) -> None:
         self._settings = settings
         self._handler = handler
         self._loop = loop
+        self._emitter = emitter or EmfEmitter(
+            SERVICE_TELEMETRY_EDGE,
+            app_id=settings.app_id,
+            tenant_id=settings.tenant_id or None,
+        )
         if amqp is None:
             from linx_shared.messaging import pika_compat as amqp
         self._amqp = amqp
@@ -303,6 +319,7 @@ class TelemetryConsumer:
             logger.warning(
                 "descartando mensagem inválida (%s): %s", routing_key, exc
             )
+            self._emitter.emit_metric(METRIC_EDGE_REJECTED, 1, "Count")
             delivery.ack()
             return
 
@@ -311,12 +328,16 @@ class TelemetryConsumer:
                 "descartando mensagem de outro tenant na fila do edge (%s)",
                 routing_key,
             )
+            self._emitter.emit_metric(
+                METRIC_EDGE_CROSS_TENANT_DROPPED, 1, "Count"
+            )
             delivery.ack()
             return
 
         if self._loop is None:
             delivery.nack(requeue=True)
             return
+        started = time.monotonic()
         try:
             future: Any = asyncio.run_coroutine_threadsafe(
                 self._handler(app_id, item),  # type: ignore[arg-type]
@@ -333,6 +354,13 @@ class TelemetryConsumer:
             )
             delivery.nack(requeue=True)
             return
+        elapsed_ms = max(0.0, (time.monotonic() - started) * 1000.0)
+        self._emitter.emit(
+            [
+                MetricSample(METRIC_EDGE_CONSUMED, 1, "Count"),
+                MetricSample(METRIC_EDGE_LATENCY, elapsed_ms, "Milliseconds"),
+            ]
+        )
         delivery.ack()
 
     def _run(self) -> None:

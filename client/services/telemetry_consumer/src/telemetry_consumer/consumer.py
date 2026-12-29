@@ -10,6 +10,17 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
+from linx_shared.observability.emf import EmfEmitter, MetricSample
+from linx_shared.observability.metrics import (
+    METRIC_INGEST_DEAD_LETTERED,
+    METRIC_INGEST_FAILED,
+    METRIC_INGEST_LATENCY,
+    METRIC_INGEST_PROCESSED,
+    METRIC_INGEST_REJECTED,
+    METRIC_INGEST_RETRIES,
+    SERVICE_TELEMETRY_CONSUMER,
+)
+
 from telemetry_consumer import pika_compat as amqp
 from telemetry_consumer.config import ConsumerSettings
 
@@ -146,11 +157,17 @@ class RabbitConsumer:
         loop: asyncio.AbstractEventLoop | None,
         handler: Callable[[dict[str, Any]], Awaitable[bool]],
         channel: Any = None,
+        emitter: EmfEmitter | None = None,
     ) -> None:
         self._settings = settings
         self._loop = loop
         self._handler = handler
         self._channel = channel
+        self._emitter = emitter or EmfEmitter(
+            SERVICE_TELEMETRY_CONSUMER,
+            app_id=settings.app_id,
+            tenant_id=settings.tenant_id or None,
+        )
         self._connection: Any = None
         self._exchange: Any = None
         self._queue: Any = None
@@ -376,19 +393,38 @@ class RabbitConsumer:
         envelope = self._parse(raw_body, routing_key)
         if envelope is None:
             logger.warning("payload inválido; enviando para a DLQ")
+            self._emitter.emit_metric(METRIC_INGEST_REJECTED, 1, "Count")
             if self._dead_letter(raw_body, "payload inválido"):
                 self._record_dead_letter("payload inválido")
+                self._emitter.emit_metric(METRIC_INGEST_FAILED, 1, "Count")
+                self._emitter.emit_metric(
+                    METRIC_INGEST_DEAD_LETTERED, 1, "Count"
+                )
                 message.ack()
             return
+        started = time.monotonic()
         try:
             self._process_with_retry(envelope)
         except Exception as exc:  # noqa: BLE001
             logger.error("processamento esgotou retries: %s", exc)
+            self._emitter.emit_metric(METRIC_INGEST_FAILED, 1, "Count")
             if self._dead_letter(raw_body, str(exc)):
                 self._record_dead_letter(str(exc))
+                self._emitter.emit_metric(
+                    METRIC_INGEST_DEAD_LETTERED, 1, "Count"
+                )
                 message.ack()
             return
+        elapsed_ms = max(0.0, (time.monotonic() - started) * 1000.0)
         self._record_processed()
+        self._emitter.emit(
+            [
+                MetricSample(METRIC_INGEST_PROCESSED, 1, "Count"),
+                MetricSample(
+                    METRIC_INGEST_LATENCY, elapsed_ms, "Milliseconds"
+                ),
+            ]
+        )
         message.ack()
 
     def _parse(
@@ -421,6 +457,9 @@ class RabbitConsumer:
                     exc,
                 )
                 if attempt < total_attempts:
+                    self._emitter.emit_metric(
+                        METRIC_INGEST_RETRIES, 1, "Count"
+                    )
                     time.sleep(
                         _retry_delay(
                             attempt,

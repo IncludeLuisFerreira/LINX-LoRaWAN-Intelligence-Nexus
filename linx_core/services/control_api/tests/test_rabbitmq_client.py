@@ -81,6 +81,32 @@ def test_delete_user_tolerates_not_found():
     client.delete_user("tenant.app-1")
 
 
+def test_list_queues_returns_rows_from_vhost():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["method"] = request.method
+        captured["url"] = str(request.url)
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "name": "linx.telemetry.app-1",
+                    "messages": 3,
+                    "messages_ready": 2,
+                    "messages_unacknowledged": 1,
+                }
+            ],
+        )
+
+    client = _client(handler)
+    rows = client.list_queues()
+
+    assert captured["method"] == "GET"
+    assert captured["url"] == "http://rabbitmq:15672/api/queues/%2F"
+    assert rows[0]["messages_ready"] == 2
+
+
 def test_manager_error_raises_external_service_error():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="boom")

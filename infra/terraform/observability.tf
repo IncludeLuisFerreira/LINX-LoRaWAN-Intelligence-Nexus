@@ -169,6 +169,143 @@ resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_hosts" {
 }
 
 ###############################################################################
+# Métricas EMF (LINX/Application) e SLO operacional (#455)
+#
+# Dimensões permitidas: Service, TenantId, AppId. Os emissores publicam também
+# o agregado somente com Service; estes alarmes usam o agregado sem TenantId
+# (um alarme com dimensão TenantId não dispararia só por Service). A visão
+# filtrável por tenant/app fica no dashboard e na API read-only do control_api.
+###############################################################################
+
+resource "aws_cloudwatch_metric_alarm" "observability_ingest_failed" {
+  alarm_name          = "${local.name_prefix}-observability-ingest-failed"
+  alarm_description   = "Falhas definitivas de ingestão de telemetria (>=5 em 5 min). Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "IngestFailed"
+  dimensions          = { Service = "telemetry-consumer" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 5
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "observability_ingest_dlq" {
+  alarm_name          = "${local.name_prefix}-observability-ingest-dlq"
+  alarm_description   = "Mensagem de telemetria enviada para DLQ (>=1 em 5 min). Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "IngestDeadLettered"
+  dimensions          = { Service = "telemetry-consumer" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "observability_ingest_latency" {
+  alarm_name          = "${local.name_prefix}-observability-ingest-latency-p95"
+  alarm_description   = "Latência P95 de ingestão acima de 1000 ms por 10 min. Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "IngestLatency"
+  dimensions          = { Service = "telemetry-consumer" }
+  extended_statistic  = "p95"
+  period              = 300
+  evaluation_periods  = 2
+  threshold           = 1000
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "observability_routing_failed" {
+  alarm_name          = "${local.name_prefix}-observability-routing-failed"
+  alarm_description   = "Falhas de publicação confirmada no roteamento MQTT->RabbitMQ (>=5 em 5 min). Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "RoutingFailed"
+  dimensions          = { Service = "routing" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 5
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "observability_webhook_failed" {
+  alarm_name          = "${local.name_prefix}-observability-webhook-failed"
+  alarm_description   = "Falhas de entrega de webhook (>=10 em 5 min). Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "WebhookFailed"
+  dimensions          = { Service = "telemetry-edge" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 10
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "observability_webhook_dlq" {
+  alarm_name          = "${local.name_prefix}-observability-webhook-dlq"
+  alarm_description   = "Entrega de webhook encerrada como dead/DLQ (>=1 em 5 min). Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "WebhookDeadLettered"
+  dimensions          = { Service = "telemetry-edge" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "observability_stream_gaps" {
+  alarm_name          = "${local.name_prefix}-observability-stream-gaps"
+  alarm_description   = "Frame de gap emitido em stream SSE (>=1 em 5 min). Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "StreamGaps"
+  dimensions          = { Service = "telemetry-edge" }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "observability_queue_lag" {
+  alarm_name          = "${local.name_prefix}-observability-queue-lag"
+  alarm_description   = "Lag de filas RabbitMQ dos tenants acima de 1000 mensagens ready. Ver dashboard ${local.name_prefix}-dashboard-observability."
+  namespace           = "LINX/Application"
+  metric_name         = "QueueLag"
+  dimensions          = { Service = "control-api" }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1000
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
+###############################################################################
 # Dashboards e consultas salvas
 ###############################################################################
 
@@ -182,6 +319,14 @@ locals {
       aws_cloudwatch_metric_alarm.master_cpu.arn,
       aws_cloudwatch_metric_alarm.master_status_check.arn,
       aws_cloudwatch_metric_alarm.log_errors.arn,
+      aws_cloudwatch_metric_alarm.observability_ingest_failed.arn,
+      aws_cloudwatch_metric_alarm.observability_ingest_dlq.arn,
+      aws_cloudwatch_metric_alarm.observability_ingest_latency.arn,
+      aws_cloudwatch_metric_alarm.observability_routing_failed.arn,
+      aws_cloudwatch_metric_alarm.observability_webhook_failed.arn,
+      aws_cloudwatch_metric_alarm.observability_webhook_dlq.arn,
+      aws_cloudwatch_metric_alarm.observability_stream_gaps.arn,
+      aws_cloudwatch_metric_alarm.observability_queue_lag.arn,
     ],
     local.worker_alarm_arns,
     var.enable_alb ? [
@@ -472,6 +617,158 @@ locals {
       },
     ]) : tolist([])
   )
+  observability_widgets = concat(
+    [
+      {
+        type   = "text"
+        x      = 0
+        y      = 0
+        width  = 24
+        height = 4
+        properties = {
+          markdown = "# LINX — Observabilidade operacional\nNamespace **LINX/Application** · dimensões fixas **Service**, **TenantId**, **AppId** (nunca device/EUI/webhook/delivery/connection/queue/URL/erro/mensagem). Os alarmes usam o agregado **Service** sem tenant; a visão filtrável read-only por tenant/app fica em `GET /api/v1/tenant/{tenant_id}/observability/{slo,metrics,queues}` (TenantId/AppId vêm do token/banco, nunca de query/body). SLO é operacional; notificação ao cliente e frontend estão fora do escopo."
+        }
+      },
+      {
+        type   = "metric"
+        x      = 0
+        y      = 4
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Ingestão — processados/falhas/DLQ"
+          view   = "timeSeries"
+          region = var.aws_region
+          stat   = "Sum"
+          period = 300
+          metrics = [
+            ["LINX/Application", "IngestProcessed", "Service", "telemetry-consumer", { label = "Processados" }],
+            ["LINX/Application", "IngestFailed", "Service", "telemetry-consumer", { label = "Falhas" }],
+            ["LINX/Application", "IngestDeadLettered", "Service", "telemetry-consumer", { label = "DLQ" }],
+            ["LINX/Application", "IngestRejected", "Service", "telemetry-consumer", { label = "Rejeitados" }],
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 12
+        y      = 4
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Ingestão — latência (ms, média e P95)"
+          view   = "timeSeries"
+          region = var.aws_region
+          stat   = "Average"
+          period = 300
+          metrics = [
+            ["LINX/Application", "IngestLatency", "Service", "telemetry-consumer", { label = "Média", stat = "Average", period = 300 }],
+            ["LINX/Application", "IngestLatency", "Service", "telemetry-consumer", { label = "P95", stat = "p95", period = 300 }],
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 0
+        y      = 10
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Roteamento e edge"
+          view   = "timeSeries"
+          region = var.aws_region
+          stat   = "Sum"
+          period = 300
+          metrics = [
+            ["LINX/Application", "RoutingPublished", "Service", "routing", { label = "Routing publicado" }],
+            ["LINX/Application", "RoutingFailed", "Service", "routing", { label = "Routing falha" }],
+            ["LINX/Application", "EdgeConsumed", "Service", "telemetry-edge", { label = "Edge consumido" }],
+            ["LINX/Application", "EdgeRejected", "Service", "telemetry-edge", { label = "Edge rejeitado" }],
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 12
+        y      = 10
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Stream e webhooks"
+          view   = "timeSeries"
+          region = var.aws_region
+          stat   = "Sum"
+          period = 300
+          metrics = [
+            ["LINX/Application", "StreamPublished", "Service", "telemetry-edge", { label = "Stream publicado" }],
+            ["LINX/Application", "StreamGaps", "Service", "telemetry-edge", { label = "SSE gaps" }],
+            ["LINX/Application", "WebhookDelivered", "Service", "telemetry-edge", { label = "Webhook entregue" }],
+            ["LINX/Application", "WebhookFailed", "Service", "telemetry-edge", { label = "Webhook falha" }],
+            ["LINX/Application", "WebhookDeadLettered", "Service", "telemetry-edge", { label = "Webhook DLQ" }],
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 0
+        y      = 16
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Filas RabbitMQ (Management API)"
+          view   = "timeSeries"
+          region = var.aws_region
+          stat   = "Maximum"
+          period = 300
+          metrics = [
+            ["LINX/Application", "QueueDepth", "Service", "control-api", { label = "Depth" }],
+            ["LINX/Application", "QueueLag", "Service", "control-api", { label = "Lag (ready)" }],
+            ["LINX/Application", "QueueUnacked", "Service", "control-api", { label = "Unacked" }],
+          ]
+        }
+      },
+      {
+        type   = "metric"
+        x      = 12
+        y      = 16
+        width  = 12
+        height = 6
+        properties = {
+          title  = "Séries por tenant/app (filtro operacional)"
+          view   = "timeSeries"
+          region = var.aws_region
+          stat   = "Sum"
+          period = 300
+          metrics = [
+            [{ expression = "SEARCH('{LINX/Application,Service,TenantId,AppId} MetricName=\"IngestProcessed\"', 'Sum', 300)", label = "IngestProcessed por tenant/app", id = "e1" }],
+            [{ expression = "SEARCH('{LINX/Application,Service,TenantId,AppId} MetricName=\"WebhookDeadLettered\"', 'Sum', 300)", label = "WebhookDeadLettered por tenant/app", id = "e2" }],
+          ]
+        }
+      },
+      {
+        type   = "alarm"
+        x      = 0
+        y      = 22
+        width  = 24
+        height = 4
+        properties = {
+          title = "Alarmes operacionais (agregado por Service)"
+          alarms = [
+            aws_cloudwatch_metric_alarm.observability_ingest_failed.arn,
+            aws_cloudwatch_metric_alarm.observability_ingest_dlq.arn,
+            aws_cloudwatch_metric_alarm.observability_ingest_latency.arn,
+            aws_cloudwatch_metric_alarm.observability_routing_failed.arn,
+            aws_cloudwatch_metric_alarm.observability_webhook_failed.arn,
+            aws_cloudwatch_metric_alarm.observability_webhook_dlq.arn,
+            aws_cloudwatch_metric_alarm.observability_stream_gaps.arn,
+            aws_cloudwatch_metric_alarm.observability_queue_lag.arn,
+          ]
+          sortBy = "stateUpdatedTimestamp"
+          states = ["ALARM", "INSUFFICIENT_DATA", "OK"]
+        }
+      },
+    ]
+  )
 }
 
 resource "aws_cloudwatch_dashboard" "overview" {
@@ -487,6 +784,11 @@ resource "aws_cloudwatch_dashboard" "application" {
 resource "aws_cloudwatch_dashboard" "infrastructure" {
   dashboard_name = "${local.name_prefix}-dashboard-infrastructure"
   dashboard_body = jsonencode({ widgets = local.infrastructure_widgets })
+}
+
+resource "aws_cloudwatch_dashboard" "observability" {
+  dashboard_name = "${local.name_prefix}-dashboard-observability"
+  dashboard_body = jsonencode({ widgets = local.observability_widgets })
 }
 
 resource "aws_cloudwatch_query_definition" "errors_last_hour" {

@@ -17,6 +17,11 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
+from linx_shared.observability.emf import EmfEmitter
+from linx_shared.observability.metrics import (
+    METRIC_WEBHOOK_RETRY_SCHEDULED,
+    SERVICE_TELEMETRY_EDGE,
+)
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -238,10 +243,12 @@ class WebhookDispatcher:
         endpoints: EndpointRepository,
         delivery: WebhookDeliveryService,
         retry_queue: RetryQueue | None = None,
+        emitter: EmfEmitter | None = None,
     ) -> None:
         self._endpoints = endpoints
         self._delivery = delivery
         self._retry_queue = retry_queue
+        self._emitter = emitter or EmfEmitter(SERVICE_TELEMETRY_EDGE)
 
     async def dispatch(
         self,
@@ -340,6 +347,9 @@ class WebhookDispatcher:
                 attempts=record.attempts,
             )
         )
+        self._emitter.with_context(
+            app_id=str(endpoint.application_id)
+        ).emit_metric(METRIC_WEBHOOK_RETRY_SCHEDULED, 1, "Count")
 
     async def _dead_letter(
         self,

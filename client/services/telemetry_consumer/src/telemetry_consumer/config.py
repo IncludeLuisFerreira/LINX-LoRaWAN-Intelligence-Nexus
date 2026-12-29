@@ -55,6 +55,8 @@ def _require_url(env_var: str, value: str | None) -> str:
 
 class ConsumerSettings(BaseSettings):
     app_id: str = "app-abc123"
+    # Contexto confiável para a dimensão TenantId (nunca vem de payload/query).
+    tenant_id: str = ""
     telemetry_service_token: str = ""
     # Chave pública RS256 usada para validar tickets de WebSocket emitidos
     # pelo identity_api. Vazio faz o WS falhar fechado (4401).

@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,14 @@ from typing import Any, Protocol
 
 import httpx
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
+from linx_shared.observability.emf import EmfEmitter, MetricSample
+from linx_shared.observability.metrics import (
+    METRIC_WEBHOOK_DEAD_LETTERED,
+    METRIC_WEBHOOK_DELIVERED,
+    METRIC_WEBHOOK_FAILED,
+    METRIC_WEBHOOK_LATENCY,
+    SERVICE_TELEMETRY_EDGE,
+)
 from linx_shared.security.egress import (
     OutboundURLError,
     validate_outbound_url,
@@ -205,6 +214,7 @@ class WebhookDeliveryService:
         backoff: tuple[int, ...] = BACKOFF_SCHEDULE,
         max_attempts: int = MAX_ATTEMPTS,
         now_factory=utcnow,
+        emitter: EmfEmitter | None = None,
     ) -> None:
         self._repository = repository
         self._client = safe_async_client(
@@ -214,6 +224,13 @@ class WebhookDeliveryService:
         self._backoff = backoff
         self._max_attempts = max_attempts
         self._now = now_factory
+        self._emitter = emitter or EmfEmitter(SERVICE_TELEMETRY_EDGE)
+
+    def _emitter_for(self, application_id: Any) -> EmfEmitter:
+        app_id = str(application_id)
+        if self._emitter.app_id == app_id:
+            return self._emitter
+        return self._emitter.with_context(app_id=app_id)
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -240,7 +257,11 @@ class WebhookDeliveryService:
             webhook_id,
             event_id,
         )
-        return await self._repository.save(record)
+        saved = await self._repository.save(record)
+        self._emitter_for(record.application_id).emit_metric(
+            METRIC_WEBHOOK_DEAD_LETTERED, 1, "Count"
+        )
+        return saved
 
     async def deliver(
         self,
@@ -316,6 +337,7 @@ class WebhookDeliveryService:
 
         status_code: int | None = None
         error: str | None = None
+        started = time.monotonic()
         try:
             validate_outbound_url(endpoint.url)
         except OutboundURLError as exc:
@@ -342,7 +364,21 @@ class WebhookDeliveryService:
                     record.last_error = None
                     record.next_attempt_at = None
                     record.completed_at = reference
-                    return await self._repository.save(record)
+                    saved = await self._repository.save(record)
+                    elapsed_ms = max(
+                        0.0, (time.monotonic() - started) * 1000.0
+                    )
+                    self._emitter_for(record.application_id).emit(
+                        [
+                            MetricSample(METRIC_WEBHOOK_DELIVERED, 1, "Count"),
+                            MetricSample(
+                                METRIC_WEBHOOK_LATENCY,
+                                elapsed_ms,
+                                "Milliseconds",
+                            ),
+                        ]
+                    )
+                    return saved
                 error = f"HTTP {status_code}"
             except Exception as exc:  # noqa: BLE001
                 error = f"{exc.__class__.__name__}: {exc}"
@@ -380,7 +416,20 @@ class WebhookDeliveryService:
             record.next_attempt_at = reference + timedelta(
                 seconds=self._backoff[index]
             )
-        return await self._repository.save(record)
+        saved = await self._repository.save(record)
+        elapsed_ms = max(0.0, (time.monotonic() - started) * 1000.0)
+        emitter = self._emitter_for(record.application_id)
+        emitter.emit(
+            [
+                MetricSample(METRIC_WEBHOOK_FAILED, 1, "Count"),
+                MetricSample(
+                    METRIC_WEBHOOK_LATENCY, elapsed_ms, "Milliseconds"
+                ),
+            ]
+        )
+        if record.status == "dead":
+            emitter.emit_metric(METRIC_WEBHOOK_DEAD_LETTERED, 1, "Count")
+        return saved
 
 
 async def deliver(

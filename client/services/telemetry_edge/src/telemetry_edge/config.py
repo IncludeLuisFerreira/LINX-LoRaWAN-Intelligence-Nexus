@@ -66,6 +66,8 @@ def _require_url(env_var: str, value: str | None) -> str:
 
 class ConsumerSettings(BaseSettings):
     app_id: str = ""
+    # Contexto confiável para a dimensão TenantId (nunca vem de payload/query).
+    tenant_id: str = ""
     rabbit_url: str = Field(default="", repr=False)
     rabbit_prefetch_count: int = 50
     consumer_handler_timeout_seconds: float = 30.0

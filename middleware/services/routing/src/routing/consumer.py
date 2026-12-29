@@ -6,6 +6,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import paho.mqtt.client as mqtt
+from linx_shared.observability.emf import EmfEmitter
+from linx_shared.observability.metrics import (
+    METRIC_ROUTING_CONSUMED,
+    METRIC_ROUTING_REJECTED,
+    SERVICE_ROUTING,
+)
 
 from routing.backoff import retry_delay
 from routing.validation import ValidUplink, validate_message
@@ -54,6 +60,7 @@ class MqttConsumer:
         connect_backoff_seconds: float = 1.0,
         connect_backoff_max_seconds: float = 30.0,
         stop_event: threading.Event | None = None,
+        emitter: EmfEmitter | None = None,
     ) -> None:
         self.broker_host = broker_host
         self.broker_port = broker_port
@@ -72,6 +79,7 @@ class MqttConsumer:
         self.stop_event = stop_event
         self.client: Any = None
         self._connection_failed = threading.Event()
+        self._emitter = emitter or EmfEmitter(SERVICE_ROUTING)
 
     def _fail_connection(self, client, detail: str) -> None:
         """Encerra o loop do cliente: sem CONNACK não há uplink consumido."""
@@ -110,6 +118,7 @@ class MqttConsumer:
                 self.max_payload_bytes,
             )
         except Exception:
+            self._emitter.emit_metric(METRIC_ROUTING_REJECTED, 1, "Count")
             logger.exception(
                 "Falha ao validar mensagem MQTT do tópico %s",
                 message.topic,
@@ -120,6 +129,7 @@ class MqttConsumer:
         if uplink is None:
             # Mensagem descartada na validação: confirma para o broker não
             # reentregá-la indefinidamente (ack manual).
+            self._emitter.emit_metric(METRIC_ROUTING_REJECTED, 1, "Count")
             self.ack(message.mid, message.qos)
             return
 
@@ -128,7 +138,13 @@ class MqttConsumer:
         )
         try:
             self.out_queue.put_nowait(pending)
+            self._emitter.with_context(app_id=uplink.app_id).emit_metric(
+                METRIC_ROUTING_CONSUMED, 1, "Count"
+            )
         except queue.Full:
+            self._emitter.with_context(app_id=uplink.app_id).emit_metric(
+                METRIC_ROUTING_REJECTED, 1, "Count"
+            )
             logger.error(
                 "Fila de uplinks cheia; descartado do tópico %s",
                 message.topic,

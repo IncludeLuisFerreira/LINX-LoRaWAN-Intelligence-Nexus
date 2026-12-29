@@ -34,6 +34,12 @@ from typing import Any, AsyncIterator, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
+from linx_shared.observability.emf import EmfEmitter
+from linx_shared.observability.metrics import (
+    METRIC_STREAM_EVENTS_SENT,
+    METRIC_STREAM_GAPS,
+    SERVICE_TELEMETRY_EDGE,
+)
 
 from telemetry_edge.auth import (
     Principal,
@@ -418,6 +424,18 @@ async def event_stream(
 ) -> AsyncIterator[str]:
     """Gera o corpo SSE até à desconexão, coopera no replay e no live."""
     settings = app_settings or default_settings
+    emitter = EmfEmitter(
+        SERVICE_TELEMETRY_EDGE,
+        app_id=app_id,
+        tenant_id=getattr(settings, "tenant_id", "") or None,
+    )
+
+    def _record_frame(frame: str) -> None:
+        if frame.startswith("event: gap"):
+            emitter.emit_metric(METRIC_STREAM_GAPS, 1, "Count")
+        elif frame.startswith(("id:", "event:")):
+            emitter.emit_metric(METRIC_STREAM_EVENTS_SENT, 1, "Count")
+
     token = parse_resume_token(last_event_id)
     page_size = max(1, min(int(settings.stream_resume_limit), 1000))
     max_pages = max(1, int(settings.stream_backfill_max_pages))
@@ -518,6 +536,7 @@ async def event_stream(
                 continue
             seen_cursors.add(cursor_str)
             last_cursor = cursor_str
+            emitter.emit_metric(METRIC_STREAM_EVENTS_SENT, 1, "Count")
             yield _format_event(None, item, app_id, cursor_str)
 
     subscription = fanout.subscribe(app_id, after_id=start_id)
@@ -701,18 +720,21 @@ async def event_stream(
 
     try:
         if initial_gap is not None:
+            emitter.emit_metric(METRIC_STREAM_GAPS, 1, "Count")
             yield initial_gap
         if lower_cursor is not None and store is not None:
             frames, stop = await reconcile(
                 lower_cursor, watermark_cursor, watermark_id
             )
             for frame in frames:
+                _record_frame(frame)
                 yield frame
             if stop:
                 return
 
         while True:
             if overflow:
+                emitter.emit_metric(METRIC_STREAM_GAPS, 1, "Count")
                 yield _format_gap(
                     "backfill_limit",
                     last_id=last_id,
@@ -727,6 +749,7 @@ async def event_stream(
                     if gap_key in reported_gaps:
                         continue
                     reported_gaps.add(gap_key)
+                    emitter.emit_metric(METRIC_STREAM_GAPS, 1, "Count")
                     yield _format_gap(
                         "trimmed",
                         last_id=update.last_id,
@@ -762,6 +785,7 @@ async def event_stream(
                                 ),
                             )
                             for frame in frames:
+                                _record_frame(frame)
                                 yield frame
                             if stop:
                                 return
@@ -783,6 +807,7 @@ async def event_stream(
                 seen_cursors.add(cursor_str)
                 last_id = event.stream_id
                 last_cursor = cursor_str
+                emitter.emit_metric(METRIC_STREAM_EVENTS_SENT, 1, "Count")
                 yield _format_event(
                     event.stream_id, event.item, app_id, cursor_str
                 )

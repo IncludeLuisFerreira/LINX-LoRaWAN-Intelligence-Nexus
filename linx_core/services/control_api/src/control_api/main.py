@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Response, status
 from linx_shared.auth_revocation import verify_redis_noeviction_policy
-from linx_shared.db.base import get_db
+from linx_shared.db.base import SessionLocal, get_db
 from linx_shared.grpc import linx_agent_pb2_grpc
 from linx_shared.logging import (
     configure_logging,
@@ -28,6 +28,7 @@ from control_api.dependencies import (
     close_canonical_publisher,
     close_chirpstack_client,
     get_chirpstack_client,
+    get_rabbitmq_client,
     get_rule_sync_service,
 )
 from control_api.downlink_worker import DownlinkRetryWorker
@@ -36,6 +37,7 @@ from control_api.notifications_client import (
     NotificationsClient,
     ensure_notifications_configured,
 )
+from control_api.observability.queues import QueueMetricsCollector
 from control_api.redis_client import get_redis
 from control_api.routes.alerts import router as alerts_router
 from control_api.routes.api_credentials import router as api_credentials_router
@@ -67,6 +69,7 @@ from control_api.routes.network_connections import (
 from control_api.routes.notification_contacts import (
     router as notification_contacts_router,
 )
+from control_api.routes.observability import router as observability_router
 from control_api.routes.rules import router as rules_router
 from control_api.routes.sensor_types import router as sensor_types_router
 from control_api.routes.tenant import router as tenant_router
@@ -89,6 +92,7 @@ async def lifespan(_app: FastAPI):
     task = None
     downlink_task = None
     monitor_task = None
+    queue_sampling_task = None
     notifier = None
 
     ensure_service_token_configured()
@@ -100,7 +104,6 @@ async def lifespan(_app: FastAPI):
             from concurrent import futures
 
             import grpc
-            from linx_shared.db.base import SessionLocal
 
             from control_api.grpc_server import (
                 ControlAgentServicer,
@@ -183,8 +186,6 @@ async def lifespan(_app: FastAPI):
             settings.tenant_health_monitor_enabled
             and settings.mosquitto_admin_host
         ):
-            from linx_shared.db.base import SessionLocal
-
             publisher = PahoContainerDownPublisher(
                 host=settings.mosquitto_admin_host,
                 port=settings.mosquitto_admin_port,
@@ -217,6 +218,24 @@ async def lifespan(_app: FastAPI):
                 settings.tenant_health_monitor_enabled,
                 bool(settings.mosquitto_admin_host),
             )
+
+        if settings.observability_queue_sampling_enabled:
+            collector = QueueMetricsCollector(
+                session_factory=SessionLocal,
+                rabbitmq=get_rabbitmq_client(),
+                interval_seconds=(
+                    settings.observability_queue_sampling_interval_seconds
+                ),
+            )
+            queue_sampling_task = asyncio.create_task(
+                collector.run_forever(stop_event)
+            )
+            logger.info(
+                "queue metrics sampling enabled interval=%s",
+                settings.observability_queue_sampling_interval_seconds,
+            )
+        else:
+            logger.info("queue metrics sampling disabled")
 
         yield
     finally:
@@ -251,6 +270,16 @@ async def lifespan(_app: FastAPI):
                     monitor_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await monitor_task
+            if queue_sampling_task is not None:
+                try:
+                    await asyncio.wait_for(
+                        queue_sampling_task,
+                        timeout=5.0,
+                    )
+                except TimeoutError:
+                    queue_sampling_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await queue_sampling_task
         finally:
             if notifier is not None:
                 notifier.close()
@@ -334,6 +363,7 @@ def create_app() -> FastAPI:
     application.include_router(webhooks_jwt_router)
     application.include_router(board_integrations_router)
     application.include_router(credential_rotations_router)
+    application.include_router(observability_router)
 
     return application
 

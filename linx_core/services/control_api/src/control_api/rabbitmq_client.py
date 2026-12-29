@@ -83,3 +83,24 @@ class RabbitMQClient:
 
     def delete_user(self, user: str) -> None:
         self._request("DELETE", f"/api/users/{user}", allow_not_found=True)
+
+    def list_queues(self) -> list[dict[str, Any]]:
+        """Lista filas do vhost via Management API (depth/lag por fila)."""
+        vhost = quote(self._vhost, safe="")
+        response = self._request("GET", f"/api/queues/{vhost}")
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise ExternalServiceError(
+                service="rabbitmq",
+                operation=f"get_api_queues_{vhost}",
+                message=f"resposta inválida da Management API: {exc}",
+                original_error=exc,
+            ) from exc
+        if not isinstance(payload, list):
+            raise ExternalServiceError(
+                service="rabbitmq",
+                operation=f"get_api_queues_{vhost}",
+                message="Management API retornou lista de filas inválida",
+            )
+        return [row for row in payload if isinstance(row, dict)]

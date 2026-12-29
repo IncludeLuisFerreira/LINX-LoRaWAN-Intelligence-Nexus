@@ -18,10 +18,21 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, AsyncIterator
 
 import redis.asyncio as redis_asyncio
+from linx_shared.observability.emf import EmfEmitter, MetricSample
+from linx_shared.observability.metrics import (
+    METRIC_EDGE_FANOUT_ERRORS,
+    METRIC_EDGE_LATENCY,
+    METRIC_STREAM_ACTIVE_CONNECTIONS,
+    METRIC_STREAM_CONNECTIONS_CLOSED,
+    METRIC_STREAM_CONNECTIONS_OPENED,
+    METRIC_STREAM_PUBLISHED,
+    SERVICE_TELEMETRY_EDGE,
+)
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from telemetry_edge.models import TelemetryItem
@@ -110,6 +121,7 @@ class Fanout:
         read_count: int = 100,
         webhook_queue: Any | None = None,
         app_id: str | None = None,
+        emitter: EmfEmitter | None = None,
     ) -> None:
         if not (redis_url or "").strip() and client is None:
             raise ValueError("EXT_REDIS_URL é obrigatório para o fan-out")
@@ -131,6 +143,14 @@ class Fanout:
         self._active_connections = 0
         self._webhook_queue = webhook_queue
         self.app_id = app_id
+        self._emitter = emitter or EmfEmitter(
+            SERVICE_TELEMETRY_EDGE, app_id=app_id
+        )
+
+    def _emitter_for(self, app_id: str) -> EmfEmitter:
+        if self._emitter.app_id == app_id:
+            return self._emitter
+        return self._emitter.with_context(app_id=app_id)
 
     @property
     def client(self) -> Any:
@@ -182,23 +202,40 @@ class Fanout:
 
         if not (app_id or "").strip():
             raise ValueError("app_id é obrigatório")
+        started = time.monotonic()
         stream_payload = _encode_stream_event(app_id, item)
         event = {"app_id": app_id, **item.to_dict()}
-        stream_id = await self.client.xadd(
-            stream_channel(app_id),
-            {"data": stream_payload},
-            maxlen=self._maxlen,
-            approximate=True,
-        )
-        if self._webhook_queue is not None:
-            await self._webhook_queue.enqueue(make_envelope(app_id, event))
-        else:
-            await self.client.rpush(
-                webhook_queue(app_id), make_envelope(app_id, event).to_json()
+        try:
+            stream_id = await self.client.xadd(
+                stream_channel(app_id),
+                {"data": stream_payload},
+                maxlen=self._maxlen,
+                approximate=True,
             )
+            if self._webhook_queue is not None:
+                await self._webhook_queue.enqueue(make_envelope(app_id, event))
+            else:
+                await self.client.rpush(
+                    webhook_queue(app_id),
+                    make_envelope(app_id, event).to_json(),
+                )
+        except Exception:
+            self._emitter_for(app_id).emit_metric(
+                METRIC_EDGE_FANOUT_ERRORS, 1, "Count"
+            )
+            raise
+        elapsed_ms = max(0.0, (time.monotonic() - started) * 1000.0)
+        self._emitter_for(app_id).emit(
+            [
+                MetricSample(METRIC_STREAM_PUBLISHED, 1, "Count"),
+                MetricSample(METRIC_EDGE_LATENCY, elapsed_ms, "Milliseconds"),
+            ]
+        )
         return str(stream_id)
 
-    async def enqueue_webhook(self, app_id: str, event: dict[str, Any]) -> None:
+    async def enqueue_webhook(
+        self, app_id: str, event: dict[str, Any]
+    ) -> None:
         from telemetry_edge.webhook_queue import make_envelope
 
         if not (app_id or "").strip():
@@ -361,6 +398,16 @@ class Fanout:
             stream_id_key(after_id)
         await self._semaphore.acquire()
         self._active_connections += 1
+        self._emitter_for(app_id).emit(
+            [
+                MetricSample(METRIC_STREAM_CONNECTIONS_OPENED, 1, "Count"),
+                MetricSample(
+                    METRIC_STREAM_ACTIVE_CONNECTIONS,
+                    self._active_connections,
+                    "Count",
+                ),
+            ]
+        )
         reader: Any = None
         owns_reader = False
         try:
@@ -409,6 +456,16 @@ class Fanout:
                     logger.debug("falha ao fechar leitor Redis do stream")
             self._active_connections -= 1
             self._semaphore.release()
+            self._emitter_for(app_id).emit(
+                [
+                    MetricSample(METRIC_STREAM_CONNECTIONS_CLOSED, 1, "Count"),
+                    MetricSample(
+                        METRIC_STREAM_ACTIVE_CONNECTIONS,
+                        self._active_connections,
+                        "Count",
+                    ),
+                ]
+            )
 
     async def dequeue_webhook(self, app_id: str) -> dict[str, Any] | None:
         from telemetry_edge.webhook_queue import QueueEnvelope

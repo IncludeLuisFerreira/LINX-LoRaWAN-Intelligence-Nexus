@@ -64,6 +64,8 @@ class ControleSettings(Settings):
     rabbitmq_admin_user: str = "linx"
     rabbitmq_admin_password: str = Field(default="", repr=False)
     rabbitmq_vhost: str = "/"
+    aws_region: str = "us-east-2"
+    cloudwatch_endpoint_url: str = ""
     rabbitmq_tenant_secret: str = Field(default="", repr=False)
     rabbitmq_tenant_secrets: str = Field(default="", repr=False)
     rabbitmq_amqp_host: str = "rabbitmq:5672"
@@ -95,6 +97,8 @@ class ControleSettings(Settings):
     tenant_health_monitor_timeout_seconds: float = 5.0
     tenant_health_monitor_down_threshold_seconds: float = 60.0
     tenant_health_monitor_host: str = "127.0.0.1"
+    observability_queue_sampling_enabled: bool = True
+    observability_queue_sampling_interval_seconds: float = 60.0
     grpc_enabled: bool = True
     grpc_host: str = "0.0.0.0"
     grpc_port: int = 50051
@@ -368,6 +372,7 @@ class ControleSettings(Settings):
         "tenant_health_monitor_interval_seconds",
         "tenant_health_monitor_timeout_seconds",
         "tenant_health_monitor_down_threshold_seconds",
+        "observability_queue_sampling_interval_seconds",
         "notifications_timeout_seconds",
         "mosquitto_admin_timeout_seconds",
         "credential_rotation_grace_seconds",

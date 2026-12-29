@@ -9,6 +9,10 @@ from linx_shared.messaging.publisher import CanonicalEventPublisher
 from control_api.chirpstack import ChirpStackClient
 from control_api.config import settings
 from control_api.mqtt_admin import MqttAdminClient
+from control_api.observability.cloudwatch import (
+    CloudWatchMetricsReader,
+    MetricsReader,
+)
 from control_api.rabbitmq_client import RabbitMQClient
 from control_api.sync import RuleSyncService
 
@@ -79,6 +83,18 @@ def _build_rabbitmq_client() -> RabbitMQClient:
 
 def get_rabbitmq_client() -> RabbitMQClient:
     return _build_rabbitmq_client()
+
+
+@lru_cache
+def _build_cloudwatch_reader() -> CloudWatchMetricsReader:
+    return CloudWatchMetricsReader(
+        region=settings.aws_region,
+        endpoint_url=settings.cloudwatch_endpoint_url,
+    )
+
+
+def get_cloudwatch_reader() -> MetricsReader:
+    return _build_cloudwatch_reader()
 
 
 @lru_cache

@@ -4,6 +4,13 @@ import time
 from typing import Any
 
 from linx_shared.messaging import pika_compat as amqp
+from linx_shared.observability.emf import EmfEmitter, MetricSample
+from linx_shared.observability.metrics import (
+    METRIC_ROUTING_FAILED,
+    METRIC_ROUTING_LATENCY,
+    METRIC_ROUTING_PUBLISHED,
+    SERVICE_ROUTING,
+)
 
 from routing.backoff import retry_delay
 
@@ -27,6 +34,7 @@ class RabbitPublisher:
         backoff_seconds: float = 1.0,
         backoff_max_seconds: float = 30.0,
         audit_queue: str | None = None,
+        emitter: EmfEmitter | None = None,
     ) -> None:
         self._url = url
         self._exchange_prefix = exchange_prefix
@@ -38,6 +46,7 @@ class RabbitPublisher:
         self._channel: Any = None
         self._audit_queue: Any = None
         self._exchanges: dict[str, Any] = {}
+        self._emitter = emitter or EmfEmitter(SERVICE_ROUTING)
 
     def _exchange_name(self, app_id: str) -> str:
         return f"{self._exchange_prefix}.{app_id}"
@@ -127,7 +136,9 @@ class RabbitPublisher:
 
     def publish(self, routing_key: str, body: dict[str, Any]) -> bool:
         app_id = self._app_id_from_routing_key(routing_key)
+        emitter = self._emitter.with_context(app_id=app_id)
         payload = json.dumps(body).encode()
+        started = time.monotonic()
         for attempt in range(1, self._connect_max_attempts + 1):
             try:
                 if not self._is_connected():
@@ -143,6 +154,19 @@ class RabbitPublisher:
                     },
                 )
                 if message.publish(exchange, routing_key):
+                    elapsed_ms = max(
+                        0.0, (time.monotonic() - started) * 1000.0
+                    )
+                    emitter.emit(
+                        [
+                            MetricSample(METRIC_ROUTING_PUBLISHED, 1, "Count"),
+                            MetricSample(
+                                METRIC_ROUTING_LATENCY,
+                                elapsed_ms,
+                                "Milliseconds",
+                            ),
+                        ]
+                    )
                     return True
                 logger.error(
                     "broker não confirmou a publicação na rota %r",
@@ -166,6 +190,15 @@ class RabbitPublisher:
                     )
                 )
 
+        elapsed_ms = max(0.0, (time.monotonic() - started) * 1000.0)
+        emitter.emit(
+            [
+                MetricSample(METRIC_ROUTING_FAILED, 1, "Count"),
+                MetricSample(
+                    METRIC_ROUTING_LATENCY, elapsed_ms, "Milliseconds"
+                ),
+            ]
+        )
         logger.error(
             "não foi possível publicar na rota %r após %d tentativas; "
             "mensagem descartada",
