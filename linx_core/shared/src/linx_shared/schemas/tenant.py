@@ -1,8 +1,9 @@
 from datetime import datetime
-
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
 
 from linx_shared.core.uuid4 import UUID4
+from linx_shared.plan_catalog import normalize_plan
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class TenantBase(BaseModel):
@@ -13,15 +14,26 @@ class TenantBase(BaseModel):
 
 
 class TenantCreate(TenantBase):
-    pass
+    modality: Literal["saas", "infra"] = "saas"
+    plan: Literal["free", "standard", "pro"] = "free"
 
 
 class TenantUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     description: str | None = Field(default=None, min_length=1, max_length=100)
-    # Plano opcional de retenção em tags["plan"] (whitelist validada na
-    # resolução; não é auditoria). Demais tags são preservadas pelo caller.
+    modality: Literal["saas", "infra"] | None = None
+    plan: Literal["free", "standard", "pro"] | None = None
+    # Plano opcional de retenção em tags["plan"] (whitelist fechada).
+    # Demais tags são preservadas pelo caller.
     tags: dict[str, str] | None = None
+
+    @field_validator("tags")
+    @classmethod
+    def _validate_plan_tag(cls, value: dict[str, str] | None):
+        if value is not None and "plan" in value:
+            if normalize_plan(value["plan"], fallback=None) is None:
+                raise ValueError("tags.plan must be free, standard or pro")
+        return value
 
 
 class TenantProvision(BaseModel):
@@ -30,6 +42,8 @@ class TenantProvision(BaseModel):
     user_id: UUID4
     name: str = Field(min_length=1, max_length=100)
     description: str = Field(default="", max_length=100)
+    modality: Literal["saas", "infra"] = "saas"
+    plan: Literal["free", "standard", "pro"] = "free"
 
 
 class TenantResponse(TenantBase):
@@ -39,3 +53,5 @@ class TenantResponse(TenantBase):
     created_at: datetime
     updated_at: datetime
     tags: dict[str, str] = Field(default_factory=dict)
+    modality: Literal["saas", "infra"] = "saas"
+    plan: Literal["free", "standard", "pro"] = "free"

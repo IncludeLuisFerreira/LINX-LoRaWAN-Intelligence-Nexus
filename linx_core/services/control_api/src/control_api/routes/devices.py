@@ -4,6 +4,8 @@ from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
+from linx_shared.models.tenant import Tenant
+from linx_shared.plan_catalog import FEATURE_DASHBOARD
 from linx_shared.schemas.device import (
     DeviceCreate,
     DeviceResponse,
@@ -23,6 +25,7 @@ from control_api.services.audit_service import (
 )
 from control_api.services.device_lookup import resolve_device_for_principal
 from control_api.services.device_service import DeviceService
+from control_api.services.features import require_tenant_feature
 from control_api.services.quota import TENANT_QUOTA_RESPONSES
 
 router = APIRouter(prefix="/api/v1", tags=["Device"])
@@ -201,6 +204,9 @@ def get_telemetry_history(
     consumer nunca sai do control_api.
     """
     device, application = resolve_device_for_principal(db, dev_eui, principal)
+    require_tenant_feature(
+        db.get(Tenant, application.tenant_id), FEATURE_DASHBOARD
+    )
 
     base_url = (settings.telemetry_consumer_url or "").strip().rstrip("/")
     service_token = (settings.telemetry_service_token or "").strip()

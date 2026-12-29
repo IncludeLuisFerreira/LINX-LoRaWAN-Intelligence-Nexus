@@ -92,7 +92,7 @@ class ApiCredentialService:
         self._session_factory = session_factory
         self._now = now or (lambda: datetime.now(timezone.utc))
 
-    def create(
+    def create_in_session(
         self,
         session: Session,
         application_id: uuid.UUID,
@@ -101,6 +101,7 @@ class ApiCredentialService:
         expires_at: datetime | None,
         created_by: uuid.UUID | None,
     ) -> tuple[ApiCredential, str]:
+        """Valida e adiciona a credencial sem commit (onboarding atómico)."""
         scopes = list(scopes or [])
         try:
             validate_scopes(scopes)
@@ -112,6 +113,26 @@ class ApiCredentialService:
             raise ExpirationInPastError("expires_at must be in the future")
 
         credential, full_key = self._build_credential(
+            session,
+            application_id=application_id,
+            name=name,
+            scopes=scopes,
+            expires_at=expires_at,
+            created_by=created_by,
+        )
+        session.flush()
+        return credential, full_key
+
+    def create(
+        self,
+        session: Session,
+        application_id: uuid.UUID,
+        name: str,
+        scopes: List[str],
+        expires_at: datetime | None,
+        created_by: uuid.UUID | None,
+    ) -> tuple[ApiCredential, str]:
+        credential, full_key = self.create_in_session(
             session,
             application_id=application_id,
             name=name,

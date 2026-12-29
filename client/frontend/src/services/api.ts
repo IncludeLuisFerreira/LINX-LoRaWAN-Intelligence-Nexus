@@ -561,7 +561,21 @@ export function getErrorMessage(
 ): string {
   if (axios.isAxiosError(error)) {
     const data = error.response?.data as
-      { detail?: unknown; message?: unknown } | undefined;
+      | {
+          detail?: unknown;
+          message?: unknown;
+          code?: unknown;
+          feature?: unknown;
+          modality?: unknown;
+        }
+      | undefined;
+    if (data?.code === 'feature_disabled') {
+      const feature =
+        typeof data.feature === 'string' ? data.feature : 'recurso';
+      const modality =
+        typeof data.modality === 'string' ? data.modality : 'atual';
+      return `Recurso "${feature}" indisponível no modo ${modality}.`;
+    }
     if (typeof data?.detail === 'string' && data.detail) return data.detail;
     if (Array.isArray(data?.detail)) {
       const messages = data.detail

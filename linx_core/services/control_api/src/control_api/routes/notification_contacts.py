@@ -1,13 +1,6 @@
 import re
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from linx_shared.db.base import get_db
-from linx_shared.models.application import Application
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-
 from control_api.auth import get_current_principal
 from control_api.authorization import ensure_tenant_access
 from control_api.models import NotificationContact
@@ -20,6 +13,16 @@ from control_api.services.audit_service import (
     actor_from_principal,
     record_audit,
 )
+from control_api.services.features import require_tenant_feature
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from linx_shared.db.base import get_db
+from linx_shared.models.application import Application
+from linx_shared.models.tenant import Tenant
+from linx_shared.plan_catalog import FEATURE_NOTIFICATION_CONTACTS
 
 router = APIRouter(prefix="/api/v1", tags=["NotificationContact"])
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -53,6 +56,10 @@ def list_notification_contacts(
 ):
     application = _get_application(db, app_id)
     ensure_tenant_access(principal, application.tenant_id)
+    require_tenant_feature(
+        db.get(Tenant, application.tenant_id),
+        FEATURE_NOTIFICATION_CONTACTS,
+    )
     return db.scalars(
         select(NotificationContact)
         .where(NotificationContact.application_id == app_id)
@@ -73,6 +80,10 @@ def create_notification_contact(
 ):
     application = _get_application(db, app_id)
     ensure_tenant_access(principal, application.tenant_id, write=True)
+    require_tenant_feature(
+        db.get(Tenant, application.tenant_id),
+        FEATURE_NOTIFICATION_CONTACTS,
+    )
     contact = NotificationContact(
         tenant_id=application.tenant_id,
         application_id=application.id,
@@ -115,6 +126,10 @@ def update_notification_contact(
 ):
     application = _get_application(db, app_id)
     ensure_tenant_access(principal, application.tenant_id, write=True)
+    require_tenant_feature(
+        db.get(Tenant, application.tenant_id),
+        FEATURE_NOTIFICATION_CONTACTS,
+    )
     contact = db.get(NotificationContact, contact_id)
     if contact is None or contact.application_id != application.id:
         raise HTTPException(
@@ -159,6 +174,10 @@ def delete_notification_contact(
 ) -> None:
     application = _get_application(db, app_id)
     ensure_tenant_access(principal, application.tenant_id, write=True)
+    require_tenant_feature(
+        db.get(Tenant, application.tenant_id),
+        FEATURE_NOTIFICATION_CONTACTS,
+    )
     contact = db.get(NotificationContact, contact_id)
     if contact is None or contact.application_id != application.id:
         raise HTTPException(

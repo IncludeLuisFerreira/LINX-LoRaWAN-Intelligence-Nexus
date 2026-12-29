@@ -11,6 +11,13 @@ O documento é **público** (não exige API key), mas o gateway aplica rate limi
 por IP. Ele pode ser consumido por geradores de client, importadores de
 Postman/Insomnia e validadores de contrato.
 
+> **Onboarding:** `POST /api/v1/onboarding/infra` é rota de gestão do
+> `control_api` (JWT owner ou `X-Service-Token` ops + `Idempotency-Key`;
+> cria tenant/aplicação ou reutiliza `tenant_id`), não uma rota da API externa;
+> por isso não aparece neste
+> OpenAPI público `/api/v1/ext/v1/openapi.json`. O contrato e exemplos estão no
+> [Guia de integração](integration-guide.md#11-onboarding-self-service-saas-e-infraheadless).
+>
 > **Divergência conhecida entre `control_api` e `integration_edge`:** o gateway
 > encaminha `/api/v1/ext/` para o `integration_edge`, e o OpenAPI público é o
 > documento do edge. O `control_api` também implementa rotas externas sob

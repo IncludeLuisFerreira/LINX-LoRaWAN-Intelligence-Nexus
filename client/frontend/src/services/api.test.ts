@@ -93,6 +93,18 @@ describe('getErrorMessage', () => {
     );
   });
 
+  it('maps feature_disabled responses to a readable message', () => {
+    const error = axiosErrorWithData({
+      code: 'feature_disabled',
+      feature: 'dashboard',
+      modality: 'infra',
+    });
+
+    expect(getErrorMessage(error)).toBe(
+      'Recurso "dashboard" indisponível no modo infra.',
+    );
+  });
+
   it('returns the fallback for unknown values', () => {
     expect(getErrorMessage('nope')).toBe('Ocorreu um erro inesperado.');
 

@@ -3,18 +3,6 @@ import contextlib
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Response, status
-from linx_shared.auth_revocation import verify_redis_noeviction_policy
-from linx_shared.db.base import SessionLocal, get_db
-from linx_shared.grpc import linx_agent_pb2_grpc
-from linx_shared.logging import (
-    configure_logging,
-    install_request_id_middleware,
-)
-from sqlalchemy import func, select, text
-from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
-
 from control_api.auth import (
     ensure_service_token_configured,
     require_access_token,
@@ -70,14 +58,31 @@ from control_api.routes.notification_contacts import (
     router as notification_contacts_router,
 )
 from control_api.routes.observability import router as observability_router
+from control_api.routes.onboarding import router as onboarding_router
 from control_api.routes.rules import router as rules_router
 from control_api.routes.sensor_types import router as sensor_types_router
 from control_api.routes.tenant import router as tenant_router
 from control_api.routes.webhooks import router as webhooks_router
 from control_api.routes.webhooks_jwt import router as webhooks_jwt_router
+from control_api.services.features import (
+    FeatureDisabledError,
+    feature_disabled_exception_handler,
+)
 from control_api.services.quota import (
     QuotaError,
     quota_exception_handler,
+)
+from fastapi import Depends, FastAPI, Response, status
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from linx_shared.auth_revocation import verify_redis_noeviction_policy
+from linx_shared.db.base import SessionLocal, get_db
+from linx_shared.grpc import linx_agent_pb2_grpc
+from linx_shared.logging import (
+    configure_logging,
+    install_request_id_middleware,
 )
 
 logger = logging.getLogger(__name__)
@@ -104,7 +109,6 @@ async def lifespan(_app: FastAPI):
             from concurrent import futures
 
             import grpc
-
             from control_api.grpc_server import (
                 ControlAgentServicer,
                 _build_server_credentials,
@@ -302,6 +306,10 @@ def create_app() -> FastAPI:
         QuotaError,
         quota_exception_handler,  # type: ignore[arg-type]
     )
+    application.add_exception_handler(
+        FeatureDisabledError,
+        feature_disabled_exception_handler,  # type: ignore[arg-type]
+    )
 
     @application.get("/health")
     def health(response: Response, db: Session = Depends(get_db)) -> dict:
@@ -363,6 +371,7 @@ def create_app() -> FastAPI:
     application.include_router(webhooks_jwt_router)
     application.include_router(board_integrations_router)
     application.include_router(credential_rotations_router)
+    application.include_router(onboarding_router)
     application.include_router(observability_router)
 
     return application

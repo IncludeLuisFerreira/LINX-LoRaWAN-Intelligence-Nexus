@@ -18,6 +18,7 @@ from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.board_integration import BoardIntegration
 from linx_shared.models.tenant import Tenant
+from linx_shared.plan_catalog import FEATURE_BOARD_INTEGRATIONS
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +30,7 @@ from control_api.services.audit_service import (
     actor_from_principal,
     record_audit,
 )
+from control_api.services.features import require_tenant_feature
 from control_api.telemetry_read_credentials import (
     ENDPOINT_PATH,
     decrypt_credentials,
@@ -81,8 +83,10 @@ def _not_found(detail: str) -> HTTPException:
 
 
 def _require_tenant(db: Session, tenant_id: uuid.UUID) -> None:
-    if db.get(Tenant, tenant_id) is None:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
         raise _not_found("Tenant not found!")
+    require_tenant_feature(tenant, FEATURE_BOARD_INTEGRATIONS)
 
 
 def _require_application(

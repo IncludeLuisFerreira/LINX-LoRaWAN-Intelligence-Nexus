@@ -500,3 +500,56 @@ class CredentialRotationState(Base):
             "status",
         ),
     )
+
+
+class OnboardingIdempotency(Base):
+    """Registro de idempotência do onboarding self-service (#458).
+
+    A chave é escopada por ``(tenant_id, endpoint, idempotency_key)``.
+    ``request_hash`` detecta corpo divergente na reutilização da chave e
+    ``response_body`` guarda a resposta sanitizada (sem tokens/segredos).
+    """
+
+    __tablename__ = "onboarding_idempotency"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        autoincrement=True,
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenant.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    scope_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    endpoint: Mapped[str] = mapped_column(String(128), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    response_status: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_body: Mapped[dict] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default="{}",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "scope_key",
+            "endpoint",
+            "idempotency_key",
+            name="uq_onboarding_idempotency_scope",
+        ),
+        Index(
+            "ix_onboarding_idempotency_tenant_created",
+            "tenant_id",
+            "created_at",
+        ),
+    )

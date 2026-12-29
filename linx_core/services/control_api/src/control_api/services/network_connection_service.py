@@ -7,6 +7,17 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from control_api.config import settings
+from control_api.providers.base import (
+    ProviderError,
+    ProviderUnsupportedOperation,
+    connection_config,
+)
+from control_api.providers.factory import get_adapter
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.network_connection import NetworkConnection
@@ -20,17 +31,6 @@ from linx_shared.security.secrets import (
     hash_ingest_token,
     load_secret_encryption_key,
 )
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
-
-from control_api.config import settings
-from control_api.providers.base import (
-    ProviderError,
-    ProviderUnsupportedOperation,
-    connection_config,
-)
-from control_api.providers.factory import get_adapter
 
 AdapterFactory = Callable[[NetworkConnection], Any]
 
@@ -133,6 +133,7 @@ class NetworkConnectionService:
         tenant_id: uuid.UUID,
         app_id: uuid.UUID,
         payload: NetworkConnectionCreate,
+        commit: bool = True,
     ) -> tuple[NetworkConnection, str]:
         try:
             config = validate_provider_config(
@@ -172,14 +173,18 @@ class NetworkConnectionService:
 
         db.add(connection)
         try:
-            db.commit()
+            if commit:
+                db.commit()
+            else:
+                db.flush()
         except IntegrityError as exc:
             db.rollback()
             raise DuplicateNetworkConnectionError(
                 "A network connection with this name already exists for "
                 "the application"
             ) from exc
-        db.refresh(connection)
+        if commit:
+            db.refresh(connection)
         return connection, token
 
     def list(self, db: Session, app_id: uuid.UUID) -> list[NetworkConnection]:

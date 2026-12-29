@@ -24,6 +24,12 @@ escopos. Credenciais e conexões são gerenciadas **somente** pelo console/JWT,
 nunca pela própria API externa: uma API key não cria, lista nem rotaciona
 chaves ou conexões.
 
+> Para provisionar um cliente novo sem console (modalidade, plano, aplicação,
+> credencial e conexão southbound opcional), use o
+> [onboarding self-service](#11-onboarding-self-service-saas-e-infraheadless)
+> com JWT de owner ou `X-Service-Token` ops. Não existe chave bootstrap
+> pública.
+
 A chave completa tem o formato:
 
 ```text
@@ -914,7 +920,133 @@ TimescaleDB local, consulta histórica (§3), stream SSE (§4) e webhooks (§5).
 Para o contrato externo de conexões (ainda não exposto no edge), veja
 [Modos de operação](../arquitetura/modos-operacao.md).
 
-## 11. Leitura de telemetria pelo ThingsBoard
+## 11. Onboarding self-service (SaaS e Infra/headless)
+
+O onboarding cria o tenant (quando `tenant` é enviado), a aplicação, o job de
+provisionamento e as credenciais de API (com escopos da allowlist) em um único
+fluxo, sem depender do console. Também registra a modalidade (`saas` | `infra`)
+e o plano (`free` | `standard` | `pro`), aplica o catálogo único de
+limites/quotas e pode criar opcionalmente uma conexão southbound com token de
+ingestão.
+
+- **Rota:** `POST /api/v1/onboarding/infra` (no `control_api`, atrás do
+  gateway/console; não faz parte do OpenAPI externo `/ext/v1`).
+- **Payload:** envia `tenant` (`{name, description}`) para criar um tenant novo
+  no ChirpStack e no banco, **ou** `tenant_id` para reutilizar um tenant
+  existente. Os dois campos são mutuamente exclusivos e um deles é obrigatório.
+  Também aceita `modality`, `plan`, `application`, credencial (`credential` ou
+  `credentials`) e `network_connection` opcional.
+- **Autenticação:** JWT de owner/admin do tenant **ou** `X-Service-Token` ops.
+  Ao criar tenant novo, o JWT autenticado vira owner/admin (quando o usuário
+  existe); com `tenant_id`, exige permissão owner/admin nesse tenant. Não há
+  chave bootstrap pública; chaves de API externa (`linx_live_...`) não criam
+  recursos de onboarding.
+- **Idempotência obrigatória:** header `Idempotency-Key`, escopado por
+  `(scope, endpoint, chave)`, onde `scope` é o `tenant_id` (tenant existente)
+  ou o principal autenticado (criação de tenant). Replay com o mesmo corpo
+  devolve o mesmo resultado **sem** `api_key`/`ingest_token`; corpo divergente
+  com a mesma chave responde `409`. Ausência do header responde `400`.
+- **Atomicidade:** falha parcial em ChirpStack (tenant/aplicação),
+  RabbitMQ (incluindo `put_user`/`set_permissions` parciais) ou Mosquitto é
+  compensada; nenhum registro de idempotência é gravado em falha. Erros de
+  ChirpStack/RabbitMQ/MQTT respondem `502` (nunca `500`).
+- **Segredos:** `api_key` (`linx_live_...`) e `ingest_token` (`linx_ingest_...`)
+  aparecem **somente na primeira resposta** (`Cache-Control` recomendado no
+  cliente/cofre). Auditoria e replay nunca devolvem nem registram esses valores.
+- **Features por modalidade:** em `infra`, dashboard/regras/alertas/contatos
+  SaaS respondem `403 {"code":"feature_disabled","feature":"rules","modality":"infra"}`;
+  isso cobre `POST /rules`, `GET /rules` (com ou sem `application_id`),
+  `PATCH`/`DELETE /rules/{id}` e o histórico do dashboard
+  (`GET /api/v1/telemetry`, feature `dashboard`). API externa, webhooks, SSE e
+  ingestão continuam habilitados. O frontend traduz esse corpo para uma
+  mensagem legível. Limites por plano estão em
+  [Modos de operação](../arquitetura/modos-operacao.md#modalidade-plano-limites-e-features-catálogo-unico).
+
+### 11.1 Criar um app Infra/headless via `curl` (ops)
+
+```bash
+export LINX_CONTROL_API="https://api.seudominio.com"
+export OPS_SERVICE_TOKEN="<X-Service-Token ops>"   # ou use JWT do owner
+export ONBOARDING_KEY="$(uuidgen)"
+
+curl -sS -X POST "$LINX_CONTROL_API/api/v1/onboarding/infra" \
+  -H "X-Service-Token: $OPS_SERVICE_TOKEN" \
+  -H "Idempotency-Key: $ONBOARDING_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenant": {"name": "Fazenda Norte", "description": "Cliente headless"},
+    "modality": "infra",
+    "plan": "standard",
+    "application": {"name": "Fazenda Norte", "description": "Sensores de solo"},
+    "credential": {
+      "name": "Integração headless",
+      "scopes": ["apps:read", "telemetry:read", "webhooks:write"]
+    },
+    "network_connection": {
+      "name": "Ingestão própria",
+      "provider_type": "generic_ingest",
+      "config": {},
+      "is_default": true
+    }
+  }'
+```
+
+Resposta `201` (segredos só aqui; guarde-os em cofre):
+
+```json
+{
+  "tenant_id": "00000000-0000-0000-0000-000000000000",
+  "tenant": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "name": "Fazenda Norte",
+    "modality": "infra",
+    "plan": "standard"
+  },
+  "modality": "infra",
+  "plan": "standard",
+  "application": {"id": "11111111-1111-4111-8111-111111111111", "name": "Fazenda Norte"},
+  "job_id": "22222222-2222-4222-8222-222222222222",
+  "job_status": "pending",
+  "credential": {
+    "id": "33333333-3333-4333-8333-333333333333",
+    "name": "Integração headless",
+    "key_prefix": "linx_live_AbCdEfGh",
+    "scopes": ["apps:read", "telemetry:read", "webhooks:write"],
+    "api_key": "linx_live_..."
+  },
+  "credentials": [{"id": "33333333-3333-4333-8333-333333333333", "api_key": "linx_live_..."}],
+  "network_connection": {
+    "id": "44444444-4444-4444-8444-444444444444",
+    "provider_type": "generic_ingest",
+    "ingest_token": "linx_ingest_..."
+  },
+  "endpoints": {
+    "api_base_url": "/api/v1/ext/v1",
+    "app_url": "/api/v1/ext/v1/apps/11111111-1111-4111-8111-111111111111",
+    "telemetry_url": "/api/v1/ext/v1/apps/11111111-1111-4111-8111-111111111111/telemetry",
+    "stream_url": "/api/v1/ext/v1/apps/11111111-1111-4111-8111-111111111111/stream",
+    "webhooks_url": "/api/v1/ext/v1/apps/11111111-1111-4111-8111-111111111111/webhooks",
+    "ingest_url": "/api/v1/ingest/v1/generic_ingest/44444444-4444-4444-8444-444444444444"
+  }
+}
+```
+
+Repetir a chamada com a mesma `Idempotency-Key` e o mesmo corpo devolve o mesmo
+`tenant_id`/`application.id`/`job_id` sem `api_key`/`ingest_token`; mudar o
+corpo com a mesma chave responde `409`. Para reutilizar um tenant já existente
+(por exemplo criado pelo signup do console), envie `"tenant_id": "<uuid>"` no
+lugar de `"tenant"`. Para consumir no cliente Infra, use a API key
+criada nos endpoints `apps`, `devices`, `telemetry` e `stream` (§2–§4),
+configure webhooks com escopo `webhooks:write` (§5) e, se houver conexão
+southbound, envie uplinks com o `ingest_token` para `ingest_url` (§10.3).
+
+> **Limitação de contrato:** `network_connections` continua disponível por
+> JWT/console e opcionalmente no onboarding (acima), mas as rotas externas
+> `/api/v1/ext/v1/apps/{app_id}/network-connections` ainda **não** são
+> roteadas pelo `integration_edge` nem publicadas no OpenAPI público. Expor
+> essas rotas no edge é follow-up separado.
+
+## 12. Leitura de telemetria pelo ThingsBoard
 
 O ThingsBoard consome a telemetria por um endpoint de leitura dedicado de cada
 tenant: `GET https://<FRONTEND_DOMAIN>/ext/telemetry`, autenticado com

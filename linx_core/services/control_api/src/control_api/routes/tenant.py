@@ -15,9 +15,13 @@ from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4, ensure_uuid_v4
 from linx_shared.db.base import get_db
 from linx_shared.models.tenant import Tenant
-from linx_shared.retention_plan import resolve_tags_plan
 from linx_shared.models.tenant_user import TenantUser
 from linx_shared.models.user import User
+from linx_shared.plan_catalog import (
+    normalize_modality,
+    normalize_plan,
+)
+from linx_shared.retention_plan import resolve_tags_plan
 from linx_shared.schemas.tenant import (
     TenantCreate,
     TenantProvision,
@@ -112,6 +116,9 @@ def _persist_tenant(
     name: str,
     description: str,
     owner_user_id: UUID | None = None,
+    *,
+    modality: str = "saas",
+    plan: str = "free",
 ) -> Tenant:
     try:
         tenant_uuid = ensure_uuid_v4(chirpstack_tenant_id)
@@ -128,6 +135,9 @@ def _persist_tenant(
         id=tenant_uuid,
         name=name,
         description=description,
+        modality=modality,
+        plan=plan,
+        tags={"plan": plan} if plan else {},
     )
     db.add(new_tenant)
     if owner_user_id is not None:
@@ -157,6 +167,9 @@ def _create_tenant_record(
     name: str,
     description: str,
     owner_user_id: UUID | None = None,
+    *,
+    modality: str = "saas",
+    plan: str = "free",
 ) -> Tenant:
     chirpstack_tenant_id = _create_chirpstack_tenant(
         chirpstack, name, description
@@ -168,6 +181,8 @@ def _create_tenant_record(
         name,
         description,
         owner_user_id,
+        modality=modality,
+        plan=plan,
     )
 
 
@@ -177,6 +192,9 @@ def _provision_tenant_record(
     user_id: UUID,
     name: str,
     description: str,
+    *,
+    modality: str = "saas",
+    plan: str = "free",
 ) -> tuple[Tenant, bool]:
     """Cria tenant + membership admin de forma idempotente.
 
@@ -216,6 +234,8 @@ def _provision_tenant_record(
         name,
         description,
         user_id,
+        modality=modality,
+        plan=plan,
     )
     return tenant, False
 
@@ -258,6 +278,8 @@ def create_tenant(
         payload.name,
         payload.description,
         owner_user_id,
+        modality=payload.modality,
+        plan=payload.plan,
     )
 
     record_audit(
@@ -269,6 +291,8 @@ def create_tenant(
         delta={
             "name": new_tenant.name,
             "description": new_tenant.description,
+            "modality": new_tenant.modality,
+            "plan": new_tenant.plan,
         },
     )
     response.headers["Location"] = str(
@@ -307,6 +331,8 @@ def provision_tenant(
         user.id,
         payload.name,
         payload.description,
+        modality=payload.modality,
+        plan=payload.plan,
     )
     if already_existed:
         response.status_code = status.HTTP_200_OK
@@ -369,6 +395,43 @@ def update_tenant(
     name = update_data.get("name", tenant.name)
     description = update_data.get("description", tenant.description)
     previous_plan = resolve_tags_plan(tenant.tags)
+    if update_data.get("modality") is not None:
+        normalized_modality = normalize_modality(update_data["modality"])
+        if normalized_modality is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="modality must be saas or infra",
+            )
+        update_data["modality"] = normalized_modality
+    normalized_plan: str | None = None
+    if update_data.get("plan") is not None:
+        normalized_plan = normalize_plan(update_data["plan"])
+        if normalized_plan is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="plan must be free, standard or pro",
+            )
+        update_data["plan"] = normalized_plan
+
+    tags_update = update_data.get("tags")
+    if normalized_plan is not None or tags_update is not None:
+        merged_tags = dict(tenant.tags or {})
+        if tags_update is not None:
+            merged_tags.update(tags_update)
+            if "plan" in tags_update:
+                tag_plan = normalize_plan(tags_update["plan"], fallback=None)
+                if tag_plan is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                        detail="tags.plan must be free, standard or pro",
+                    )
+                if normalized_plan is None:
+                    normalized_plan = tag_plan
+                    update_data["plan"] = tag_plan
+                merged_tags["plan"] = tag_plan
+        if normalized_plan is not None:
+            merged_tags["plan"] = normalized_plan
+        update_data["tags"] = merged_tags
 
     for key, value in update_data.items():
         setattr(tenant, key, value)
@@ -401,6 +464,7 @@ def update_tenant(
         resource_type="tenant",
         resource_id=tenant.id,
         delta=update_data,
+        allowed_delta_fields=("name", "description", "modality", "plan"),
     )
     return tenant
 

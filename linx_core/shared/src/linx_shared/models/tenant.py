@@ -2,11 +2,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, DateTime, String
+from linx_shared.db.base_class import Base
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-
-from linx_shared.db.base_class import Base
 
 if TYPE_CHECKING:
     from linx_shared.models.application import Application
@@ -79,6 +78,20 @@ class Tenant(Base):
         nullable=False,
     )
 
+    modality: Mapped[str] = mapped_column(
+        String(16),
+        default="saas",
+        server_default="saas",
+        nullable=False,
+    )
+
+    plan: Mapped[str] = mapped_column(
+        String(16),
+        default="free",
+        server_default="free",
+        nullable=False,
+    )
+
     tags: Mapped[dict[str, str]] = mapped_column(
         JSONB,
         default=dict,
@@ -98,4 +111,15 @@ class Tenant(Base):
     quotas: Mapped[list["TenantQuota"]] = relationship(
         back_populates="tenant",
         cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "modality IN ('saas', 'infra')",
+            name="ck_tenant_modality",
+        ),
+        CheckConstraint(
+            "plan IN ('free', 'standard', 'pro')",
+            name="ck_tenant_plan",
+        ),
     )

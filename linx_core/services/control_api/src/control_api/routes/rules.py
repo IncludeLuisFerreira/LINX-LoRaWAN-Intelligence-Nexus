@@ -5,7 +5,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
+from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_user import TenantUser
+from linx_shared.plan_catalog import (
+    FEATURE_RULES,
+    feature_enabled,
+    resolve_modality,
+)
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -22,6 +28,10 @@ from control_api.schemas import RuleCreate, RuleResponse, RuleUpdate
 from control_api.services.audit_service import (
     actor_from_principal,
     record_audit,
+)
+from control_api.services.features import (
+    FeatureDisabledError,
+    require_tenant_feature,
 )
 from control_api.sync import RuleSyncService
 
@@ -88,6 +98,12 @@ def list_rules(
 
     if application_id is not None:
         query = query.where(Rule.application_id == application_id)
+        if principal is not None:
+            app = db.get(Application, application_id)
+            if app is not None:
+                require_tenant_feature(
+                    db.get(Tenant, app.tenant_id), FEATURE_RULES
+                )
 
     if principal is not None and principal.get("is_admin") is not True:
         user_id = _subject_id(principal)
@@ -99,7 +115,17 @@ def list_rules(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tenant access denied",
             )
-        query = query.where(Rule.tenant_id.in_(tenant_ids))
+        tenants = db.scalars(
+            select(Tenant).where(Tenant.id.in_(tenant_ids))
+        ).all()
+        saas_ids = [
+            tenant.id
+            for tenant in tenants
+            if feature_enabled(resolve_modality(tenant), FEATURE_RULES)
+        ]
+        if tenants and not saas_ids:
+            raise FeatureDisabledError(FEATURE_RULES, "infra")
+        query = query.where(Rule.tenant_id.in_(saas_ids))
 
     return list(db.scalars(query.offset(skip).limit(limit)).all())
 
@@ -123,6 +149,9 @@ def create_rule(
         )
 
     ensure_tenant_access(principal, application.tenant_id, write=True)
+    require_tenant_feature(
+        db.get(Tenant, application.tenant_id), FEATURE_RULES
+    )
 
     if (
         payload.tenant_id is not None
@@ -227,6 +256,7 @@ def update_rule(
             detail="Rule not found!",
         )
     _ensure_rule_access(db, principal, rule)
+    require_tenant_feature(db.get(Tenant, rule.tenant_id), FEATURE_RULES)
 
     for field, value in payload.model_dump(exclude_unset=True).items():
         if field == "notification_contact_ids" or value is None:
@@ -309,6 +339,7 @@ def delete_rule(
             detail="Rule not found!",
         )
     _ensure_rule_access(db, principal, rule)
+    require_tenant_feature(db.get(Tenant, rule.tenant_id), FEATURE_RULES)
 
     tenant_id = rule.tenant_id
     application_id = rule.application_id

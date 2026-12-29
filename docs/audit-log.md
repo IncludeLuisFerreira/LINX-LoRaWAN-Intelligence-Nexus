@@ -16,6 +16,11 @@ um evento com:
   `cookie`, `credential`; inclui `client_secret`, `set-cookie`,
   `x-service-token`). Nunca guarda payloads brutos nem segredos.
 
+O onboarding self-service registra `action=onboard`, `resource_type=tenant`
+com `delta` contendo apenas modalidade, plano, `application_id`, `job_id`,
+`api_ids`, `scopes`, `network_connection_id` e `network_provider_type` — nunca
+`api_key`, token de ingestão, segredo de webhook ou configuração de provedor.
+
 A escrita é best-effort numa sessão própria, após o commit da mutação. Falhas
 de auditoria são registadas como críticas (`audit.write_failed`) e não
 revertem a operação.

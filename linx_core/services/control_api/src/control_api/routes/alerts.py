@@ -2,15 +2,18 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from linx_shared.db.base import get_db
-from linx_shared.models.tenant_user import TenantUser
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from control_api.auth import AUTH_HEADERS, get_current_principal
 from control_api.models import Alert, Rule
 from control_api.schemas import AlertResponse
+from control_api.services.features import FeatureDisabledError
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from linx_shared.db.base import get_db
+from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_user import TenantUser
+from linx_shared.plan_catalog import FEATURE_ALERTS
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["Alert"])
 
@@ -82,7 +85,17 @@ def list_alerts(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Tenant access denied",
             )
-        query = query.where(Rule.tenant_id.in_(tenant_ids))
+        tenants = db.scalars(
+            select(Tenant).where(Tenant.id.in_(tenant_ids))
+        ).all()
+        saas_ids = [
+            tenant.id
+            for tenant in tenants
+            if (tenant.modality or "saas") != "infra"
+        ]
+        if tenants and not saas_ids:
+            raise FeatureDisabledError(FEATURE_ALERTS, "infra")
+        query = query.where(Rule.tenant_id.in_(saas_ids))
 
     if since is not None:
         query = query.where(Alert.triggered_at >= since)

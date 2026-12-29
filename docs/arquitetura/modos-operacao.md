@@ -14,6 +14,66 @@ de cada aplicação.
 | Consumo | Dashboard, regras, alertas e downlink no console | API externa, webhooks e SSE no sistema do cliente ou de terceiros |
 | Onboarding | Cliente instala sensores e usa o plano de controle | Cliente integra via credenciais de aplicação e consome os dados no próprio sistema |
 
+
+## Modalidade, plano, limites e features (catálogo único)
+
+O tenant registra `modality` (`saas` | `infra`, fallback `saas`) e `plan`
+(`free` | `standard` | `pro`, fallback `free`). Escritas fora da whitelist são
+rejeitadas (`422`). O catálogo compartilhado vive em
+`linx_core/shared/src/linx_shared/plan_catalog.py` e é consumido por onboarding,
+quotas e feature gates.
+
+| Limite por plano | `free` | `standard` | `pro` |
+| --- | ---: | ---: | ---: |
+| Aplicações | 1 | 5 | 25 |
+| Dispositivos | 50 | 1.000 | 25.000 |
+| Gateways | não incluído | 5 | 50 |
+| Containers (apps) | 1 | 5 | 25 |
+| Downlinks/dia | 1.000 | 50.000 | 1.000.000 |
+| Uplinks/dia | 10.000 | 1.000.000 | 50.000.000 |
+| Armazenamento | 1 GiB | 50 GiB | 1 TiB |
+
+O onboarding semeia em `tenant_quota` somente os limites positivos do plano,
+preservando overrides existentes. Ausência de linha mantém o legado/ilimitado;
+`limit = 0` explícito continua bloqueando com `403 feature_disabled`, e limite
+numérico excedido responde `429 quota_exceeded`.
+
+| Feature | `saas` | `infra` |
+| --- | --- | --- |
+| Dashboard (inclui `GET /api/v1/telemetry`), regras (list/create/update/delete), alertas, contatos de notificação, board integrations | habilitado | `403 feature_disabled` |
+| API externa, webhooks, SSE, leitura de telemetria, devices, downlink, ingestão southbound | habilitado | habilitado |
+
+O modo `infra` **não** desabilita API/webhooks/SSE nem semeia `0` em todos os
+recursos: apenas features exclusivas do console SaaS são bloqueadas pelo
+feature gate de modalidade.
+
+## Onboarding self-service
+
+`POST /api/v1/onboarding/infra` exige owner/admin JWT do tenant ou
+`X-Service-Token` ops (não existe chave bootstrap pública) e o header
+`Idempotency-Key`, escopado pelo tenant existente ou pelo principal que cria um
+tenant novo + endpoint + chave:
+
+- o payload envia `tenant` (`{name, description}`) para criar o tenant no
+  ChirpStack e no banco, ou `tenant_id` para reutilizar um tenant existente;
+- replay com mesmo corpo devolve o mesmo resultado sem
+  `api_key`/`ingest_token`;
+- corpo divergente com a mesma chave responde `409`;
+- o provisionamento é atómico na persistência e compensa recursos externos
+  parciais (ChirpStack tenant/app, RabbitMQ/Mosquitto) em falha, incluindo
+  utilizadores RabbitMQ parcialmente criados;
+- falha de ChirpStack/RabbitMQ/MQTT responde `502` e o job de provisionamento é
+  idempotente; a auditoria registra o evento `onboard` sem tokens/segredos.
+
+O payload aceita além de `tenant`/`tenant_id`: `modality`, `plan`,
+`application`, credencial (`credential` ou `credentials`, com escopos da
+allowlist) e opcionalmente `network_connection`. Quando a conexão é criada no
+onboarding, o `ingest_token` (`linx_ingest_...`) é exibido **uma única vez**.
+A gestão de `network_connections` pelo edge público continua sendo follow-up
+separado.
+Detalhes e exemplos `curl` estão no
+[Guia de integração](../api-externa/integration-guide.md#11-onboarding-self-service-saas-e-infraheadless).
+
 ## Responsabilidades
 
 | LINX | Cliente |
