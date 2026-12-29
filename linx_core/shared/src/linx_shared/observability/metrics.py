@@ -49,6 +49,16 @@ METRIC_WEBHOOK_LATENCY = "WebhookLatency"
 METRIC_WEBHOOK_QUEUE_ENQUEUED = "WebhookQueueEnqueued"
 METRIC_WEBHOOK_QUEUE_TRIMMED = "WebhookQueueTrimmed"
 
+METRIC_USAGE_DEVICES = "UsageDevices"
+METRIC_USAGE_UPLINKS = "UsageUplinks"
+METRIC_USAGE_DOWNLINKS = "UsageDownlinks"
+METRIC_USAGE_BYTES_UPLINK = "UsageBytesUplink"
+METRIC_USAGE_BYTES_DOWNLINK = "UsageBytesDownlink"
+METRIC_USAGE_STORAGE_BYTES = "UsageStorageBytes"
+METRIC_USAGE_API_REQUESTS = "UsageApiRequests"
+METRIC_USAGE_WEBHOOK_DELIVERIES = "UsageWebhookDeliveries"
+METRIC_USAGE_WRITE_FAILED = "UsageWriteFailed"
+
 METRIC_QUEUE_DEPTH = "QueueDepth"
 METRIC_QUEUE_READY = "QueueReady"
 METRIC_QUEUE_UNACKED = "QueueUnacked"
@@ -278,6 +288,61 @@ METRIC_CATALOG: dict[str, MetricSpec] = {
         "Lag de fila (mensagens ready aguardando consumo).",
         (SERVICE_CONTROL_API,),
         "Maximum",
+    ),
+    METRIC_USAGE_DEVICES: MetricSpec(
+        METRIC_USAGE_DEVICES,
+        "Count",
+        "Dispositivos provisionados (evento contado por delta).",
+        (SERVICE_CONTROL_API,),
+    ),
+    METRIC_USAGE_UPLINKS: MetricSpec(
+        METRIC_USAGE_UPLINKS,
+        "Count",
+        "Uplinks aceitos na ingestão HTTP.",
+        (SERVICE_CONTROL_API,),
+    ),
+    METRIC_USAGE_DOWNLINKS: MetricSpec(
+        METRIC_USAGE_DOWNLINKS,
+        "Count",
+        "Downlinks aceitos para envio.",
+        (SERVICE_CONTROL_API,),
+    ),
+    METRIC_USAGE_BYTES_UPLINK: MetricSpec(
+        METRIC_USAGE_BYTES_UPLINK,
+        "Bytes",
+        "Bytes de payload de uplinks aceitos.",
+        (SERVICE_CONTROL_API,),
+    ),
+    METRIC_USAGE_BYTES_DOWNLINK: MetricSpec(
+        METRIC_USAGE_BYTES_DOWNLINK,
+        "Bytes",
+        "Bytes de payload de downlinks aceitos.",
+        (SERVICE_CONTROL_API,),
+    ),
+    METRIC_USAGE_STORAGE_BYTES: MetricSpec(
+        METRIC_USAGE_STORAGE_BYTES,
+        "Bytes",
+        "Gauge diário de storage por tenant/app.",
+        (SERVICE_CONTROL_API,),
+        "Maximum",
+    ),
+    METRIC_USAGE_API_REQUESTS: MetricSpec(
+        METRIC_USAGE_API_REQUESTS,
+        "Count",
+        "Requisições bem-sucedidas na API externa.",
+        (SERVICE_CONTROL_API,),
+    ),
+    METRIC_USAGE_WEBHOOK_DELIVERIES: MetricSpec(
+        METRIC_USAGE_WEBHOOK_DELIVERIES,
+        "Count",
+        "Entregas de webhook criadas (não cada retry).",
+        (SERVICE_CONTROL_API,),
+    ),
+    METRIC_USAGE_WRITE_FAILED: MetricSpec(
+        METRIC_USAGE_WRITE_FAILED,
+        "Count",
+        "Falhas best-effort de escrita de uso.",
+        (SERVICE_CONTROL_API,),
     ),
 }
 

@@ -3,7 +3,13 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from linx_shared.db.base_class import Base
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, String
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    String,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 

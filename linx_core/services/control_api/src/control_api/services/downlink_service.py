@@ -12,6 +12,11 @@ from fastapi import HTTPException, status
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
+from linx_shared.models.tenant_quota import QUOTA_DOWNLINKS_PER_DAY
+from linx_shared.models.usage import (
+    USAGE_BYTES_DOWNLINK,
+    USAGE_DOWNLINKS,
+)
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -25,6 +30,7 @@ from control_api.providers.base import (
 )
 from control_api.providers.factory import get_adapter
 from control_api.schemas import DownlinkResponse
+from control_api.services import metering
 from control_api.services.audit_service import (
     Actor,
     record_audit,
@@ -33,6 +39,7 @@ from control_api.services.audit_service import (
 from control_api.services.network_connection_service import (
     resolve_device_connection,
 )
+from control_api.services.plan_limits import check_plan_limit
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +117,13 @@ class DownlinkService:
                 detail="Application not found!",
             )
         connection = resolve_device_connection(db, device, application)
+        check_plan_limit(
+            db,
+            application.tenant_id,
+            QUOTA_DOWNLINKS_PER_DAY,
+            delta=1,
+            app_id=application.id,
+        )
 
         try:
             adapter = get_adapter(connection, chirpstack_client=chirpstack)
@@ -220,8 +234,39 @@ class DownlinkService:
                     "status": row_status,
                 },
             )
+            if row_status == "pending":
+                event_key = f"downlink:queue:{row.id}"
+                metering.record_usage(
+                    tenant_id=application.tenant_id,
+                    app_id=application.id,
+                    metric=USAGE_DOWNLINKS,
+                    delta=1,
+                    event_id=event_key,
+                )
+                metering.record_usage(
+                    tenant_id=application.tenant_id,
+                    app_id=application.id,
+                    metric=USAGE_BYTES_DOWNLINK,
+                    delta=max(1, len(data)),
+                    event_id=event_key,
+                )
             return DownlinkResponse(status="queued")
 
+        event_key = f"downlink:req:{uuid.uuid4()}"
+        metering.record_usage(
+            tenant_id=application.tenant_id,
+            app_id=application.id,
+            metric=USAGE_DOWNLINKS,
+            delta=1,
+            event_id=event_key,
+        )
+        metering.record_usage(
+            tenant_id=application.tenant_id,
+            app_id=application.id,
+            metric=USAGE_BYTES_DOWNLINK,
+            delta=max(1, len(data)),
+            event_id=event_key,
+        )
         record_audit(
             tenant_id=application.tenant_id,
             actor=audit_actor or system_actor("downlink"),

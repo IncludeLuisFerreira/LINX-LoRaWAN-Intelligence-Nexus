@@ -215,6 +215,7 @@ class WebhookDeliveryService:
         max_attempts: int = MAX_ATTEMPTS,
         now_factory=utcnow,
         emitter: EmfEmitter | None = None,
+        usage_reporter: Any | None = None,
     ) -> None:
         self._repository = repository
         self._client = safe_async_client(
@@ -225,6 +226,26 @@ class WebhookDeliveryService:
         self._max_attempts = max_attempts
         self._now = now_factory
         self._emitter = emitter or EmfEmitter(SERVICE_TELEMETRY_EDGE)
+        self._usage_reporter = usage_reporter
+
+    async def _report_delivery_created(self, record: DeliveryRecord) -> None:
+        reporter = self._usage_reporter
+        if reporter is None:
+            return
+        try:
+            await reporter.report_delivery_created(
+                application_id=record.application_id,
+                webhook_id=record.webhook_id,
+                event_id=record.event_id,
+            )
+        except Exception as exc:  # noqa: BLE001 - callback best-effort
+            logger.warning(
+                "falha ao reportar uso de webhook application_id=%s "
+                "webhook_id=%s error=%s",
+                record.application_id,
+                record.webhook_id,
+                type(exc).__name__,
+            )
 
     def _emitter_for(self, application_id: Any) -> EmfEmitter:
         app_id = str(application_id)
@@ -305,6 +326,9 @@ class WebhookDeliveryService:
                 payload=payload,
             )
             record = await self._repository.save(record)
+            # Conta apenas a entrega criada; retries atualizam a mesma linha
+            # e não passam por este ramo.
+            await self._report_delivery_created(record)
 
         attempt_number = record.attempts + 1
         body = encode_payload(payload)

@@ -13,7 +13,15 @@ import uuid
 from datetime import datetime
 
 from chirpstack_api import api
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Query,
+    Response,
+    status,
+)
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.crypto import encrypt_app_key
@@ -23,6 +31,11 @@ from linx_shared.models.application import Application
 from linx_shared.models.board_integration import BoardIntegration
 from linx_shared.models.device import Device
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_quota import (
+    QUOTA_DEVICES,
+    QUOTA_DOWNLINKS_PER_DAY,
+)
+from linx_shared.models.usage import USAGE_DEVICES
 from linx_shared.retention_plan import resolve_tags_plan
 from linx_shared.schemas.application import ApplicationResponse
 from linx_shared.schemas.device import (
@@ -50,6 +63,7 @@ from control_api.require_scope import (
     require_scope,
 )
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
+from control_api.services import metering
 from control_api.services.audit_service import (
     actor_from_edge,
     record_audit,
@@ -60,6 +74,12 @@ from control_api.services.device_service import (
     integrity_constraint_name,
 )
 from control_api.services.downlink_service import DownlinkService
+from control_api.services.plan_limits import (
+    PLAN_LIMIT_RESPONSES,
+    apply_usage_warning_header,
+    check_plan_limit,
+    plan_usage_warning,
+)
 from control_api.telemetry_read_credentials import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -290,10 +310,12 @@ def list_app_devices(
     "/apps/{app_id}/devices",
     status_code=status.HTTP_201_CREATED,
     response_model=DeviceResponse,
+    responses=PLAN_LIMIT_RESPONSES,
 )
 def create_app_device(
     app_id: UUID4,
     payload: ExternalDeviceCreate,
+    response: Response = None,  # type: ignore[assignment]
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
     credential: ApiCredential = Depends(require_scope("devices:write")),
@@ -304,6 +326,13 @@ def create_app_device(
     # O app_id do corpo, se enviado, é ignorado: o path/credencial manda.
     device_payload = DeviceCreate(
         **{**payload.model_dump(exclude={"app_id"}), "app_id": app_id}
+    )
+    check_plan_limit(
+        db,
+        application.tenant_id,
+        QUOTA_DEVICES,
+        delta=1,
+        app_id=app_id,
     )
 
     try:
@@ -412,6 +441,13 @@ def create_app_device(
             detail="Device already exists!",
         ) from None
     db.refresh(new_device)
+    metering.record_usage(
+        tenant_id=application.tenant_id,
+        app_id=new_device.app_id,
+        metric=USAGE_DEVICES,
+        delta=1,
+        event_id=f"device:{new_device.id}",
+    )
     record_audit(
         tenant_id=application.tenant_id,
         actor=actor_from_edge(
@@ -426,6 +462,12 @@ def create_app_device(
             "nickname": new_device.nickname,
             "sensor_type": new_device.sensor_type,
         },
+    )
+    apply_usage_warning_header(
+        response,
+        plan_usage_warning(
+            db, application.tenant_id, QUOTA_DEVICES, app_id=app_id
+        ),
     )
     return new_device
 
@@ -497,6 +539,7 @@ def list_app_alerts(
     "/apps/{app_id}/devices/{dev_eui}/downlinks",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=DownlinkResponse,
+    responses=PLAN_LIMIT_RESPONSES,
 )
 def enqueue_app_downlink(
     app_id: UUID4,
@@ -505,6 +548,7 @@ def enqueue_app_downlink(
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
     credential: ApiCredential = Depends(require_scope("downlinks:write")),
+    response: Response = None,  # type: ignore[assignment]
 ) -> DownlinkResponse:
     _ensure_app(credential, app_id)
     normalized = dev_eui.lower()
@@ -519,7 +563,7 @@ def enqueue_app_downlink(
             detail="Device not found!",
         )
 
-    return DownlinkService().enqueue(
+    result = DownlinkService().enqueue(
         db,
         chirpstack,
         app_id,
@@ -531,3 +575,15 @@ def enqueue_app_downlink(
             credential, app_id=app_id, dev_eui=device.dev_eui
         ),
     )
+    application = db.get(Application, app_id)
+    if application is not None:
+        apply_usage_warning_header(
+            response,
+            plan_usage_warning(
+                db,
+                application.tenant_id,
+                QUOTA_DOWNLINKS_PER_DAY,
+                app_id=app_id,
+            ),
+        )
+    return result

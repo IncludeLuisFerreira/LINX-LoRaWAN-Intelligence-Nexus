@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
 from linx_shared.models.device import Device
+from linx_shared.models.tenant_quota import QUOTA_DEVICES
 from linx_shared.schemas.device import DeviceCreate, DeviceResponse
 from sqlalchemy.orm import Session
 
@@ -20,6 +21,11 @@ from control_api.services.audit_service import (
     record_audit,
 )
 from control_api.services.device_service import DeviceService
+from control_api.services.plan_limits import (
+    PLAN_LIMIT_RESPONSES,
+    apply_usage_warning_header,
+    plan_usage_warning,
+)
 
 router = APIRouter(tags=["External"])
 
@@ -53,10 +59,12 @@ def list_app_devices(
     "/apps/{app_id}/devices",
     status_code=status.HTTP_201_CREATED,
     response_model=DeviceResponse,
+    responses=PLAN_LIMIT_RESPONSES,
 )
 def create_app_device(
     app_id: UUID4,
     payload: ExternalDeviceCreate,
+    response: Response = None,  # type: ignore[assignment]
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
     credential: ApiCredential = Depends(
@@ -84,6 +92,12 @@ def create_app_device(
             "nickname": device.nickname,
             "sensor_type": device.sensor_type,
         },
+    )
+    apply_usage_warning_header(
+        response,
+        plan_usage_warning(
+            db, application.tenant_id, QUOTA_DEVICES, app_id=app_id
+        ),
     )
     return device
 

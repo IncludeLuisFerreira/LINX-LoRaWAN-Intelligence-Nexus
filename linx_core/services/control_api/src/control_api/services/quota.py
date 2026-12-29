@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -39,7 +40,7 @@ from linx_shared.models.tenant_quota import (
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-TENANT_QUOTA_RESPONSES = {
+TENANT_QUOTA_RESPONSES: dict[int | str, dict[str, Any]] = {
     403: {
         "description": (
             "Recurso desabilitado para o tenant/plano "

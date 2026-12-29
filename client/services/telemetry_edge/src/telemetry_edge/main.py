@@ -31,6 +31,7 @@ from telemetry_edge.retention import RetentionPlanSync, RetentionWorker
 from telemetry_edge.schema import ensure_webhook_schema
 from telemetry_edge.store import TelemetryStore
 from telemetry_edge.stream import router as stream_router
+from telemetry_edge.usage import HttpUsageReporter
 from telemetry_edge.webhook_admin import (
     SqlAlchemyWebhookAdminRepository,
 )
@@ -105,9 +106,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # O edge do tenant apenas difunde o evento ao vivo.
         await fanout.publish(app_id, item)
 
+    usage_reporter = HttpUsageReporter(app_settings)
     delivery_service = WebhookDeliveryService(
         webhook_repository,
         timeout=app_settings.webhook_http_timeout_seconds,
+        usage_reporter=usage_reporter,
     )
     retry_queue = None
     if redis_client is not None:
@@ -224,6 +227,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             return_exceptions=True,
         )
         await delivery_service.close()
+        await usage_reporter.close()
         await webhook_repository.close()
         await webhook_admin_repository.close()
         await fanout.close()

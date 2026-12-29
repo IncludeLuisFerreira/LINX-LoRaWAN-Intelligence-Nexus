@@ -12,6 +12,7 @@ from linx_shared.models.telemetry_field import TelemetryField
 from linx_shared.models.tenant import Tenant
 from linx_shared.models.tenant_quota import TenantQuota
 from linx_shared.models.tenant_user import TenantUser
+from linx_shared.models.usage import UsageDaily, UsageEvent
 from linx_shared.models.user import User
 from linx_shared.models.webhook_delivery import WebhookDelivery
 from linx_shared.models.webhook_endpoint import WebhookEndpoint
@@ -23,6 +24,8 @@ __all__ = [
     "Application",
     "ApplicationInstance",
     "User",
+    "UsageDaily",
+    "UsageEvent",
     "TenantUser",
     "Device",
     "Job",

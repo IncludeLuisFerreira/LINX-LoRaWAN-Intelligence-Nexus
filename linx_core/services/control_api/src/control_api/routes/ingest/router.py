@@ -7,15 +7,24 @@ canônico em ``tenant.{app_id}.canonical``.
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.network_connection import NetworkConnection
+from linx_shared.models.tenant_quota import (
+    QUOTA_STORAGE_BYTES,
+    QUOTA_UPLINKS_PER_DAY,
+)
+from linx_shared.models.usage import (
+    USAGE_BYTES_UPLINK,
+    USAGE_UPLINKS,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,6 +32,13 @@ from control_api.auth import get_ingest_connection
 from control_api.dependencies import get_canonical_publisher
 from control_api.ingest.errors import NormalizationError
 from control_api.ingest.normalizer import normalize
+from control_api.services import metering
+from control_api.services.plan_limits import (
+    PLAN_LIMIT_RESPONSES,
+    apply_usage_warning_header,
+    check_plan_limit,
+    merge_usage_warning,
+)
 
 router = APIRouter(prefix="/api/v1/ingest", tags=["Ingest"])
 
@@ -54,10 +70,12 @@ def _not_found() -> HTTPException:
 @router.post(
     "/v1/{provider_type}/{connection_id}",
     status_code=status.HTTP_202_ACCEPTED,
+    responses=PLAN_LIMIT_RESPONSES,
 )
 def ingest_uplink(
     provider_type: str,
     connection_id: UUID4,
+    response: Response,
     payload: dict[str, Any] = Body(...),
     connection: NetworkConnection = Depends(get_ingest_connection),
     db: Session = Depends(get_db),
@@ -106,5 +124,42 @@ def ingest_uplink(
             detail="Canonical event publisher is not configured",
         )
 
+    # Bloqueio antes de aceitar/enfileirar: evento rejeitado não soma uso.
+    warning = check_plan_limit(
+        db,
+        application.tenant_id,
+        QUOTA_UPLINKS_PER_DAY,
+        delta=1,
+        app_id=application.id,
+    )
+    storage_warning = check_plan_limit(
+        db,
+        application.tenant_id,
+        QUOTA_STORAGE_BYTES,
+        delta=1,
+        app_id=application.id,
+    )
+    warning = merge_usage_warning(warning, storage_warning)
+
     publisher.publish(event)
+
+    event_key = f"uplink:{event.event_id}"
+    metering.record_usage(
+        tenant_id=application.tenant_id,
+        app_id=application.id,
+        metric=USAGE_UPLINKS,
+        delta=1,
+        event_id=event_key,
+    )
+    payload_bytes = len(
+        json.dumps(payload, separators=(",", ":"), default=str).encode("utf-8")
+    )
+    metering.record_usage(
+        tenant_id=application.tenant_id,
+        app_id=application.id,
+        metric=USAGE_BYTES_UPLINK,
+        delta=max(1, payload_bytes),
+        event_id=event_key,
+    )
+    apply_usage_warning_header(response, warning)
     return {"accepted": True, "event_id": str(event.event_id)}

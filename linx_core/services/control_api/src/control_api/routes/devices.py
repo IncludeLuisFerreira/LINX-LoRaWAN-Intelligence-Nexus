@@ -1,10 +1,11 @@
 import httpx2
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.tenant import Tenant
+from linx_shared.models.tenant_quota import QUOTA_DEVICES
 from linx_shared.plan_catalog import FEATURE_DASHBOARD
 from linx_shared.schemas.device import (
     DeviceCreate,
@@ -26,6 +27,11 @@ from control_api.services.audit_service import (
 from control_api.services.device_lookup import resolve_device_for_principal
 from control_api.services.device_service import DeviceService
 from control_api.services.features import require_tenant_feature
+from control_api.services.plan_limits import (
+    PLAN_LIMIT_RESPONSES,
+    apply_usage_warning_header,
+    plan_usage_warning,
+)
 from control_api.services.quota import TENANT_QUOTA_RESPONSES
 
 router = APIRouter(prefix="/api/v1", tags=["Device"])
@@ -65,10 +71,11 @@ def list_devices(
     "/devices",
     status_code=status.HTTP_201_CREATED,
     response_model=DeviceResponse,
-    responses=TENANT_QUOTA_RESPONSES,
+    responses={**TENANT_QUOTA_RESPONSES, **PLAN_LIMIT_RESPONSES},
 )
 def create_device(
     payload: DeviceCreate,
+    response: Response = None,  # type: ignore[assignment]
     db: Session = Depends(get_db),
     chirpstack: ChirpStackClient = Depends(get_chirpstack_client),
     principal: dict | None = Depends(get_current_principal),
@@ -100,6 +107,12 @@ def create_device(
             "nickname": device.nickname,
             "sensor_type": device.sensor_type,
         },
+    )
+    apply_usage_warning_header(
+        response,
+        plan_usage_warning(
+            db, application.tenant_id, QUOTA_DEVICES, app_id=device.app_id
+        ),
     )
     return device
 

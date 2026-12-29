@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 from linx_shared.core.uuid4 import UUID4
 from linx_shared.db.base import get_db
 from linx_shared.models.api_credential import ApiCredential
+from linx_shared.models.application import Application
+from linx_shared.models.tenant_quota import QUOTA_DOWNLINKS_PER_DAY
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from sqlalchemy.orm import Session
 
@@ -17,6 +19,11 @@ from control_api.routes.external.audit import audit_external_request
 from control_api.schemas import DownlinkResponse, _decode_downlink_payload
 from control_api.services.audit_service import actor_from_credential
 from control_api.services.downlink_service import DownlinkService
+from control_api.services.plan_limits import (
+    PLAN_LIMIT_RESPONSES,
+    apply_usage_warning_header,
+    plan_usage_warning,
+)
 
 router = APIRouter(tags=["External"])
 
@@ -43,6 +50,7 @@ class ExternalDownlinkCreate(BaseModel):
     "/apps/{app_id}/devices/{dev_eui}/downlinks",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=DownlinkResponse,
+    responses=PLAN_LIMIT_RESPONSES,
 )
 def enqueue_app_downlink(
     app_id: UUID4,
@@ -54,9 +62,10 @@ def enqueue_app_downlink(
         require_external_scope("downlinks:write")
     ),
     _audit: None = Depends(audit_external_request),
+    response: Response = None,  # type: ignore[assignment]
 ) -> DownlinkResponse:
     ensure_app(credential, app_id)
-    return DownlinkService().enqueue(
+    result = DownlinkService().enqueue(
         db,
         chirpstack,
         app_id,
@@ -66,3 +75,15 @@ def enqueue_app_downlink(
         payload.confirmed,
         audit_actor=actor_from_credential(credential),
     )
+    application = db.get(Application, app_id)
+    if application is not None:
+        apply_usage_warning_header(
+            response,
+            plan_usage_warning(
+                db,
+                application.tenant_id,
+                QUOTA_DOWNLINKS_PER_DAY,
+                app_id=app_id,
+            ),
+        )
+    return result

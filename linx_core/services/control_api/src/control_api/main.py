@@ -62,11 +62,17 @@ from control_api.routes.onboarding import router as onboarding_router
 from control_api.routes.rules import router as rules_router
 from control_api.routes.sensor_types import router as sensor_types_router
 from control_api.routes.tenant import router as tenant_router
+from control_api.routes.usage import internal_router as usage_internal_router
+from control_api.routes.usage import router as usage_router
 from control_api.routes.webhooks import router as webhooks_router
 from control_api.routes.webhooks_jwt import router as webhooks_jwt_router
 from control_api.services.features import (
     FeatureDisabledError,
     feature_disabled_exception_handler,
+)
+from control_api.services.plan_limits import (
+    PlanLimitError,
+    plan_limit_exception_handler,
 )
 from control_api.services.quota import (
     QuotaError,
@@ -310,6 +316,10 @@ def create_app() -> FastAPI:
         FeatureDisabledError,
         feature_disabled_exception_handler,  # type: ignore[arg-type]
     )
+    application.add_exception_handler(
+        PlanLimitError,
+        plan_limit_exception_handler,  # type: ignore[arg-type]
+    )
 
     @application.get("/health")
     def health(response: Response, db: Session = Depends(get_db)) -> dict:
@@ -373,6 +383,8 @@ def create_app() -> FastAPI:
     application.include_router(credential_rotations_router)
     application.include_router(onboarding_router)
     application.include_router(observability_router)
+    application.include_router(usage_router)
+    application.include_router(usage_internal_router)
 
     return application
 

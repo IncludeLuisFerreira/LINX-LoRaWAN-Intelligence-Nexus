@@ -14,6 +14,7 @@ from linx_shared.models.application import Application
 from linx_shared.models.device import Device
 from linx_shared.models.telemetry_field import TelemetryField
 from linx_shared.models.tenant_quota import QUOTA_DEVICES
+from linx_shared.models.usage import USAGE_DEVICES
 from linx_shared.schemas.device import DeviceCreate
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -28,10 +29,12 @@ from control_api.providers.base import (
 )
 from control_api.providers.factory import get_adapter
 from control_api.sensor_types import resolve_sensor_type
+from control_api.services import metering
 from control_api.services.network_connection_service import (
     resolve_default_connection,
     resolve_device_connection,
 )
+from control_api.services.plan_limits import check_plan_limit
 from control_api.services.quota import enforce_tenant_quota
 
 logger = logging.getLogger(__name__)
@@ -145,6 +148,13 @@ class DeviceService:
         # Cota na mesma transação que insere o Device, sob lock do tenant e
         # antes de provisionar no provedor.
         enforce_tenant_quota(db, application.tenant_id, QUOTA_DEVICES)
+        check_plan_limit(
+            db,
+            application.tenant_id,
+            QUOTA_DEVICES,
+            delta=1,
+            app_id=application.id,
+        )
 
         provider_created = False
         try:
@@ -252,6 +262,13 @@ class DeviceService:
                 )
             raise
         db.refresh(new_device)
+        metering.record_usage(
+            tenant_id=application.tenant_id,
+            app_id=new_device.app_id,
+            metric=USAGE_DEVICES,
+            delta=1,
+            event_id=f"device:{new_device.id}",
+        )
         return new_device
 
     def remove_by_dev_eui(

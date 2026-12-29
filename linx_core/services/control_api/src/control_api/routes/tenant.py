@@ -435,6 +435,10 @@ def update_tenant(
 
     for key, value in update_data.items():
         setattr(tenant, key, value)
+    if "tags" in update_data:
+        synced_plan = resolve_tags_plan(tenant.tags)
+        if synced_plan is not None:
+            tenant.plan = synced_plan
     db.commit()
     db.refresh(tenant)
 
