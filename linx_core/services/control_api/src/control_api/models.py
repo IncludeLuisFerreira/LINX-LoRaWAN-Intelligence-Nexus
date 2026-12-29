@@ -19,6 +19,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -412,4 +413,90 @@ class AuditLog(Base):
         ),
         Index("ix_audit_log_request_id", "request_id"),
         Index("ix_audit_log_created_at_id", "created_at", "id"),
+    )
+
+
+class CredentialRotationState(Base):
+    """Estado de rotação gradual de uma credencial derivada por aplicação.
+
+    Guarda apenas números de versão e timestamps — nunca segredos. O índice
+    único parcial garante no máximo uma rotação não terminal por
+    ``(app_id, credential_type)``, bloqueando ``start`` concorrente durante
+    ``active``/``grace``/``rolled_back``. ``retired`` é terminal e só é
+    alcançado via ``purge``.
+    """
+
+    __tablename__ = "credential_rotation_states"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+    app_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("application.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    credential_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    previous_version: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    grace_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    purged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "credential_type IN ('rabbitmq', 'mqtt', 'app_service_token')",
+            name="ck_credential_rotation_type",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'grace', 'rolled_back', 'retired')",
+            name="ck_credential_rotation_status",
+        ),
+        CheckConstraint(
+            "current_version >= 1",
+            name="ck_credential_rotation_current_version",
+        ),
+        CheckConstraint(
+            "previous_version IS NULL OR previous_version >= 1",
+            name="ck_credential_rotation_previous_version",
+        ),
+        Index(
+            "uq_credential_rotation_non_terminal",
+            "app_id",
+            "credential_type",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('active', 'grace', 'rolled_back')"
+            ),
+            sqlite_where=text("status IN ('active', 'grace', 'rolled_back')"),
+        ),
+        Index(
+            "ix_credential_rotation_app_type_status",
+            "app_id",
+            "credential_type",
+            "status",
+        ),
     )

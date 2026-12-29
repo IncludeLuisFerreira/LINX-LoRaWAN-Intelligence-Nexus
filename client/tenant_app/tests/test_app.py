@@ -77,3 +77,29 @@ def test_info_returns_503_when_service_token_is_not_configured(
     response = client.get("/info", headers={"X-Service-Token": TOKEN})
 
     assert response.status_code == 503
+
+
+def test_info_accepts_previous_token_during_grace(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    client = _client(monkeypatch, service_token=TOKEN)
+    monkeypatch.setenv("APP_SERVICE_TOKEN_PREVIOUS", "old-token")
+    monkeypatch.setenv(
+        "APP_SERVICE_TOKEN_GRACE_UNTIL",
+        (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+    )
+    response = client.get("/info", headers={"X-Service-Token": "old-token"})
+    assert response.status_code == 200
+
+
+def test_info_rejects_previous_token_after_grace(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    client = _client(monkeypatch, service_token=TOKEN)
+    monkeypatch.setenv("APP_SERVICE_TOKEN_PREVIOUS", "old-token")
+    monkeypatch.setenv(
+        "APP_SERVICE_TOKEN_GRACE_UNTIL",
+        (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
+    )
+    response = client.get("/info", headers={"X-Service-Token": "old-token"})
+    assert response.status_code == 401

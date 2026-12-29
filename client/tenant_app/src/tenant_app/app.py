@@ -1,5 +1,6 @@
 import os
 import secrets
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, Header, HTTPException, status
 from pydantic import BaseModel
@@ -51,7 +52,26 @@ def create_app() -> FastAPI:
             )
 
         provided = x_service_token or ""
-        if not secrets.compare_digest(provided, expected):
+        valid = secrets.compare_digest(provided, expected)
+        previous = os.getenv("APP_SERVICE_TOKEN_PREVIOUS", "")
+        if not valid and previous:
+            grace_raw = os.getenv("APP_SERVICE_TOKEN_GRACE_UNTIL", "")
+            grace_valid = False
+            if grace_raw:
+                try:
+                    grace_until = datetime.fromisoformat(
+                        grace_raw.replace("Z", "+00:00")
+                    )
+                    if grace_until.tzinfo is None:
+                        grace_until = grace_until.replace(
+                            tzinfo=timezone.utc
+                        )
+                    grace_valid = datetime.now(timezone.utc) < grace_until
+                except ValueError:
+                    grace_valid = False
+            if grace_valid:
+                valid = secrets.compare_digest(provided, previous)
+        if not valid:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid application token",

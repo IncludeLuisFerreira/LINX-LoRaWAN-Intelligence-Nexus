@@ -22,7 +22,7 @@ from linx_shared.clients.docker_provisioner import (
     ProvisionerClientError,
 )
 from linx_shared.core.exceptions import ExternalServiceError
-from linx_shared.core.rabbitmq import tenant_user
+from linx_shared.core.rabbitmq import tenant_user, tenant_user_version
 from linx_shared.db.base_class import Base
 from linx_shared.logging import get_request_id
 from linx_shared.models.application import Application
@@ -35,6 +35,7 @@ from control_api import redis_client
 from control_api.authorization import ensure_tenant_access
 from control_api.chirpstack import ChirpStackClient
 from control_api.jobs import get_active_provisioning_job
+from control_api.models import CredentialRotationState
 from control_api.mqtt_admin import MqttAdminClient
 from control_api.rabbitmq_client import RabbitMQClient
 from control_api.revocation import (
@@ -237,23 +238,43 @@ def _deprovision_application(
                 error_type=type(exc).__name__,
             )
 
-    try:
-        rabbitmq.delete_user(tenant_user(app_key))
-    except ExternalServiceError as exc:
-        _abort(
-            db,
-            tenant_id=tenant_id,
-            actor_sub=actor_sub,
-            app_ids=app_ids,
-            dependency="rabbitmq",
-            detail=(
-                f"Failed to delete RabbitMQ user for application {app_id}: "
-                f"{exc.message}"
-            ),
-            failed_app_id=app_id,
-            error=exc.message,
-            error_type=type(exc).__name__,
-        )
+    states = list(
+        db.scalars(
+            select(CredentialRotationState).where(
+                CredentialRotationState.app_id == app_id
+            )
+        ).all()
+    )
+    versions: set[int] = {1}
+    for state in states:
+        if state.current_version:
+            versions.add(int(state.current_version))
+        if state.previous_version:
+            versions.add(int(state.previous_version))
+
+    for version in sorted(versions):
+        try:
+            user = (
+                tenant_user(app_key)
+                if version == 1
+                else tenant_user_version(app_key, version)
+            )
+            rabbitmq.delete_user(user)
+        except ExternalServiceError as exc:
+            _abort(
+                db,
+                tenant_id=tenant_id,
+                actor_sub=actor_sub,
+                app_ids=app_ids,
+                dependency="rabbitmq",
+                detail=(
+                    "Failed to delete RabbitMQ user for application "
+                    f"{app_id}: {exc.message}"
+                ),
+                failed_app_id=app_id,
+                error=exc.message,
+                error_type=type(exc).__name__,
+            )
 
     if mqtt_admin is None:
         logger.warning(
@@ -263,7 +284,13 @@ def _deprovision_application(
         )
         return
     try:
-        mqtt_admin.delete_tenant(app_key)
+        if len(versions) == 1 and 1 in versions:
+            mqtt_admin.delete_tenant(app_key)
+        elif hasattr(mqtt_admin, "delete_tenant_all"):
+            mqtt_admin.delete_tenant_all(app_key, sorted(versions))
+        else:
+            for version in sorted(versions):
+                mqtt_admin.delete_tenant_version(app_key, version)
     except ExternalServiceError as exc:
         _abort(
             db,

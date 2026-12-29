@@ -4,12 +4,14 @@ from uuid import UUID
 import grpc
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
 from linx_shared.models.application_instance import ApplicationInstance
-from linx_shared.security.secrets import derive_app_service_token
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
 from control_api.models import Rule
+from control_api.services.app_token_verification import (
+    derive_effective_app_service_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,15 +63,41 @@ class RuleSyncClient:
             else settings.tenant_agent_grpc_allow_insecure
         )
 
-    def _metadata(self, application_id: UUID) -> list[tuple[str, str]]:
-        pepper = (self._app_service_token_pepper or "").strip()
-        if not pepper:
-            raise RuleSyncError("APP_SERVICE_TOKEN_PEPPER is not configured")
-        token = derive_app_service_token(str(application_id), pepper)
+    def _metadata(
+        self, application_id: UUID, db: Session | None = None
+    ) -> list[tuple[str, str]]:
+        if self._app_service_token_pepper:
+            # Compatibilidade: pepper explícito injetado (testes/legado).
+            if (
+                db is None
+                and self._app_service_token_pepper
+                == (settings.app_service_token_pepper or "").strip()
+            ):
+                try:
+                    token = derive_effective_app_service_token(
+                        str(application_id), db
+                    )
+                except ValueError as exc:
+                    raise RuleSyncError(
+                        "APP_SERVICE_TOKEN_PEPPER is not configured"
+                    ) from exc
+                return [("authorization", f"Bearer {token}")]
+            from linx_shared.security.secrets import derive_app_service_token
+
+            token = derive_app_service_token(
+                str(application_id), self._app_service_token_pepper
+            )
+            return [("authorization", f"Bearer {token}")]
+        try:
+            token = derive_effective_app_service_token(str(application_id), db)
+        except ValueError as exc:
+            raise RuleSyncError(
+                "APP_SERVICE_TOKEN_PEPPER is not configured"
+            ) from exc
         return [("authorization", f"Bearer {token}")]
 
     def sync(self, rule: Rule, db: Session | None) -> None:
-        metadata = self._metadata(rule.application_id)
+        metadata = self._metadata(rule.application_id, db)
         if not self._allow_insecure:
             raise RuleSyncError(
                 "refusing to send tenant service token over insecure gRPC; "
@@ -112,7 +140,7 @@ class RuleSyncClient:
         db: Session | None,
     ) -> None:
         """Replica a exclusão da regra ao agente do tenant (#418)."""
-        metadata = self._metadata(application_id)
+        metadata = self._metadata(application_id, db)
         if not self._allow_insecure:
             raise RuleSyncError(
                 "refusing to send tenant service token over insecure gRPC; "

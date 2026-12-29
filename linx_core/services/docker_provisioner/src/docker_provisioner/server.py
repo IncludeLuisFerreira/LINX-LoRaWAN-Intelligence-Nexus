@@ -157,6 +157,21 @@ class DockerProvisionerServicer(
                     network_prefix=settings.provision_network_prefix,
                     container_port=settings.provision_container_port,
                     app_service_token_pepper=settings.app_service_token_pepper,
+                    credential_version=getattr(
+                        request, "credential_version", 0
+                    ),
+                    app_service_token=getattr(
+                        request, "app_service_token", ""
+                    ),
+                    rabbit_url=getattr(request, "rabbit_url", ""),
+                    mqtt_username=getattr(request, "mqtt_username", ""),
+                    mqtt_password=getattr(request, "mqtt_password", ""),
+                    previous_app_service_token=getattr(
+                        request, "previous_app_service_token", ""
+                    ),
+                    app_service_token_grace_until=getattr(
+                        request, "app_service_token_grace_until", ""
+                    ),
                     mem_limit=settings.provision_mem_limit,
                     cpu_limit=settings.provision_cpu_limit,
                     pids_limit=settings.provision_pids_limit,
@@ -193,6 +208,8 @@ class DockerProvisionerServicer(
             status=result.status,
             created=result.created,
             mqtt_topic=result.mqtt_topic,
+            applied_credential_version=result.applied_credential_version,
+            applied_token_fingerprint=result.applied_token_fingerprint,
         )
 
     def DeprovisionApplication(self, request, context):

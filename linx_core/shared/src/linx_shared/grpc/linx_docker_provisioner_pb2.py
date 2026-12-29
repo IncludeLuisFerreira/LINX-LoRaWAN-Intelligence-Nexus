@@ -24,21 +24,21 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dlinx_docker_provisioner.proto\x12\x04linx\"B\n\x1bProvisionApplicationRequest\x12\x0e\n\x06\x61pp_id\x18\x01 \x01(\t\x12\x13\n\x0btenant_plan\x18\x02 \x01(\t\"\x97\x01\n\x1cProvisionApplicationResponse\x12\x14\n\x0c\x63ontainer_id\x18\x01 \x01(\t\x12\x0c\n\x04port\x18\x02 \x01(\r\x12\x0f\n\x07network\x18\x03 \x01(\t\x12\r\n\x05image\x18\x04 \x01(\t\x12\x0e\n\x06status\x18\x05 \x01(\t\x12\x0f\n\x07\x63reated\x18\x06 \x01(\x08\x12\x12\n\nmqtt_topic\x18\x07 \x01(\t\"/\n\x1d\x44\x65provisionApplicationRequest\x12\x0e\n\x06\x61pp_id\x18\x01 \x01(\t\"^\n\x1e\x44\x65provisionApplicationResponse\x12\x0f\n\x07network\x18\x01 \x01(\t\x12\x0f\n\x07removed\x18\x02 \x01(\x08\x12\x1a\n\x12\x63ontainers_removed\x18\x03 \x01(\r2\xd7\x01\n\x11\x44ockerProvisioner\x12]\n\x14ProvisionApplication\x12!.linx.ProvisionApplicationRequest\x1a\".linx.ProvisionApplicationResponse\x12\x63\n\x16\x44\x65provisionApplication\x12#.linx.DeprovisionApplicationRequest\x1a$.linx.DeprovisionApplicationResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1dlinx_docker_provisioner.proto\x12\x04linx\"\x86\x02\n\x1bProvisionApplicationRequest\x12\x0e\n\x06\x61pp_id\x18\x01 \x01(\t\x12\x13\n\x0btenant_plan\x18\x02 \x01(\t\x12\x1a\n\x12\x63redential_version\x18\x03 \x01(\r\x12\x19\n\x11\x61pp_service_token\x18\x04 \x01(\t\x12\x12\n\nrabbit_url\x18\x05 \x01(\t\x12\x15\n\rmqtt_username\x18\x06 \x01(\t\x12\x15\n\rmqtt_password\x18\x07 \x01(\t\x12\"\n\x1aprevious_app_service_token\x18\x08 \x01(\t\x12%\n\x1d\x61pp_service_token_grace_until\x18\t \x01(\t\"\xde\x01\n\x1cProvisionApplicationResponse\x12\x14\n\x0c\x63ontainer_id\x18\x01 \x01(\t\x12\x0c\n\x04port\x18\x02 \x01(\r\x12\x0f\n\x07network\x18\x03 \x01(\t\x12\r\n\x05image\x18\x04 \x01(\t\x12\x0e\n\x06status\x18\x05 \x01(\t\x12\x0f\n\x07\x63reated\x18\x06 \x01(\x08\x12\x12\n\nmqtt_topic\x18\x07 \x01(\t\x12\"\n\x1a\x61pplied_credential_version\x18\x08 \x01(\r\x12!\n\x19\x61pplied_token_fingerprint\x18\t \x01(\t\"/\n\x1d\x44\x65provisionApplicationRequest\x12\x0e\n\x06\x61pp_id\x18\x01 \x01(\t\"^\n\x1e\x44\x65provisionApplicationResponse\x12\x0f\n\x07network\x18\x01 \x01(\t\x12\x0f\n\x07removed\x18\x02 \x01(\x08\x12\x1a\n\x12\x63ontainers_removed\x18\x03 \x01(\r2\xd7\x01\n\x11\x44ockerProvisioner\x12]\n\x14ProvisionApplication\x12!.linx.ProvisionApplicationRequest\x1a\".linx.ProvisionApplicationResponse\x12\x63\n\x16\x44\x65provisionApplication\x12#.linx.DeprovisionApplicationRequest\x1a$.linx.DeprovisionApplicationResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'linx_docker_provisioner_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_PROVISIONAPPLICATIONREQUEST']._serialized_start=39
-  _globals['_PROVISIONAPPLICATIONREQUEST']._serialized_end=105
-  _globals['_PROVISIONAPPLICATIONRESPONSE']._serialized_start=108
-  _globals['_PROVISIONAPPLICATIONRESPONSE']._serialized_end=259
-  _globals['_DEPROVISIONAPPLICATIONREQUEST']._serialized_start=261
-  _globals['_DEPROVISIONAPPLICATIONREQUEST']._serialized_end=308
-  _globals['_DEPROVISIONAPPLICATIONRESPONSE']._serialized_start=310
-  _globals['_DEPROVISIONAPPLICATIONRESPONSE']._serialized_end=404
-  _globals['_DOCKERPROVISIONER']._serialized_start=407
-  _globals['_DOCKERPROVISIONER']._serialized_end=622
+  _globals['_PROVISIONAPPLICATIONREQUEST']._serialized_start=40
+  _globals['_PROVISIONAPPLICATIONREQUEST']._serialized_end=302
+  _globals['_PROVISIONAPPLICATIONRESPONSE']._serialized_start=305
+  _globals['_PROVISIONAPPLICATIONRESPONSE']._serialized_end=527
+  _globals['_DEPROVISIONAPPLICATIONREQUEST']._serialized_start=529
+  _globals['_DEPROVISIONAPPLICATIONREQUEST']._serialized_end=576
+  _globals['_DEPROVISIONAPPLICATIONRESPONSE']._serialized_start=578
+  _globals['_DEPROVISIONAPPLICATIONRESPONSE']._serialized_end=672
+  _globals['_DOCKERPROVISIONER']._serialized_start=675
+  _globals['_DOCKERPROVISIONER']._serialized_end=890
 # @@protoc_insertion_point(module_scope)

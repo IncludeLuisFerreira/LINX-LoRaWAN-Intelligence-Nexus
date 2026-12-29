@@ -17,7 +17,20 @@ from linx_shared.crypto import (
     load_app_key_encryption_key,
 )
 from linx_shared.models.application_instance import ApplicationInstance
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from linx_shared.security.credential_rotation import (
+    CREDENTIAL_APP_SERVICE_TOKEN,
+    CREDENTIAL_MQTT,
+    CREDENTIAL_RABBITMQ,
+    parse_secret_keyring,
+    resolve_keyring_secret,
+)
+from pydantic import (
+    AliasChoices,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -32,6 +45,16 @@ class ControleSettings(Settings):
     tenant_agent_grpc_timeout_seconds: float = 5.0
     tenant_agent_grpc_allow_insecure: bool = False
     app_service_token_pepper: str = Field(default="", repr=False)
+    app_service_token_secrets: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices(
+            "APP_SERVICE_TOKEN_SECRETS",
+            "APP_SERVICE_TOKEN_PEPPERS",
+            "app_service_token_secrets",
+        ),
+    )
+    credential_rotation_grace_seconds: float = 3600.0
     chirpstack_host: str = "localhost:8080"
     chirpstack_api_token: str = Field(default="", repr=False)
     chirpstack_use_tls: bool = True
@@ -42,6 +65,7 @@ class ControleSettings(Settings):
     rabbitmq_admin_password: str = Field(default="", repr=False)
     rabbitmq_vhost: str = "/"
     rabbitmq_tenant_secret: str = Field(default="", repr=False)
+    rabbitmq_tenant_secrets: str = Field(default="", repr=False)
     rabbitmq_amqp_host: str = "rabbitmq:5672"
     rabbitmq_amqp_url: str = Field(default="", repr=False)
     job_max_attempts: int = 3
@@ -92,6 +116,15 @@ class ControleSettings(Settings):
     mosquitto_admin_ca_cert: str | None = None
     mosquitto_admin_timeout_seconds: float = 5.0
     mosquitto_tenant_secret: str = Field(default="", repr=False)
+    mosquitto_tenant_secrets: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices(
+            "MOSQUITTO_TENANT_SECRETS",
+            "MQTT_TENANT_SECRETS",
+            "mosquitto_tenant_secrets",
+        ),
+    )
     linx_key_pepper: str = Field(repr=False)
     linx_encryption_key: str = Field(repr=False)
     edge_service_token: str = Field(repr=False)
@@ -222,6 +255,18 @@ class ControleSettings(Settings):
     def _validate_rabbitmq_tenant_secret(cls, value: str) -> str:
         return require_secret("RABBITMQ_TENANT_SECRET", value)
 
+    @field_validator(
+        "rabbitmq_tenant_secrets",
+        "mosquitto_tenant_secrets",
+        "app_service_token_secrets",
+    )
+    @classmethod
+    def _validate_secret_keyrings(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if cleaned:
+            parse_secret_keyring(cleaned)
+        return cleaned
+
     @field_validator("job_max_attempts")
     @classmethod
     def _validate_job_max_attempts(cls, value: int) -> int:
@@ -325,6 +370,7 @@ class ControleSettings(Settings):
         "tenant_health_monitor_down_threshold_seconds",
         "notifications_timeout_seconds",
         "mosquitto_admin_timeout_seconds",
+        "credential_rotation_grace_seconds",
     )
     @classmethod
     def _validate_positive_float(cls, value: float) -> float:
@@ -359,6 +405,34 @@ class ControleSettings(Settings):
     @classmethod
     def _normalize_telemetry_edge_url_template(cls, value: str) -> str:
         return (value or "").strip().rstrip("/")
+
+    def credential_secret_for(self, credential_type: str, version: int) -> str:
+        """Resolve segredo/pepper da versão para o tipo de credencial."""
+        if credential_type == CREDENTIAL_RABBITMQ:
+            entries = parse_secret_keyring(self.rabbitmq_tenant_secrets)
+            return resolve_keyring_secret(
+                entries,
+                version,
+                fallback_secret=self.rabbitmq_tenant_secret,
+                env_name="RABBITMQ_TENANT_SECRETS",
+            )
+        if credential_type == CREDENTIAL_MQTT:
+            entries = parse_secret_keyring(self.mosquitto_tenant_secrets)
+            return resolve_keyring_secret(
+                entries,
+                version,
+                fallback_secret=self.mosquitto_tenant_secret,
+                env_name="MOSQUITTO_TENANT_SECRETS",
+            )
+        if credential_type == CREDENTIAL_APP_SERVICE_TOKEN:
+            entries = parse_secret_keyring(self.app_service_token_secrets)
+            return resolve_keyring_secret(
+                entries,
+                version,
+                fallback_secret=self.app_service_token_pepper,
+                env_name="APP_SERVICE_TOKEN_SECRETS",
+            )
+        raise ValueError(f"unsupported credential type: {credential_type}")
 
     def telemetry_edge_url_for_app(self, app_id: uuid.UUID) -> str:
         """Deriva a URL do edge do tenant a partir do template configurado."""

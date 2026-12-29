@@ -54,6 +54,8 @@ class ProvisionedApplication:
     status: str
     created: bool
     mqtt_topic: str
+    applied_credential_version: int = 0
+    applied_token_fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -159,7 +161,17 @@ class DockerProvisionerClient:
         return self._stub
 
     def provision(
-        self, app_id: str, *, tenant_plan: str = ""
+        self,
+        app_id: str,
+        *,
+        tenant_plan: str = "",
+        credential_version: int = 0,
+        app_service_token: str = "",
+        rabbit_url: str = "",
+        mqtt_username: str = "",
+        mqtt_password: str = "",
+        previous_app_service_token: str = "",
+        app_service_token_grace_until: str = "",
     ) -> ProvisionedApplication:
         """Chama o provisioner e converte a resposta para o domínio local."""
         if not self._provisioner_service_token:
@@ -172,7 +184,33 @@ class DockerProvisionerClient:
             linx_docker_provisioner_pb2,
             "ProvisionApplicationRequest",
         )
-        request = request_cls(app_id=app_id, tenant_plan=tenant_plan or "")
+        request_kwargs = {
+            "app_id": app_id,
+            "tenant_plan": tenant_plan or "",
+        }
+        # Compatibilidade com stubs/provisioners antigos: campos novos só
+        # são preenchidos quando suportados pelo contrato carregado.
+        fields = getattr(request_cls, "DESCRIPTOR", None)
+        field_names = (
+            {field.name for field in fields.fields}
+            if fields is not None
+            else set()
+        )
+        optional = {
+            "credential_version": int(credential_version or 0),
+            "app_service_token": app_service_token or "",
+            "rabbit_url": rabbit_url or "",
+            "mqtt_username": mqtt_username or "",
+            "mqtt_password": mqtt_password or "",
+            "previous_app_service_token": previous_app_service_token or "",
+            "app_service_token_grace_until": (
+                app_service_token_grace_until or ""
+            ),
+        }
+        for name, value in optional.items():
+            if not field_names or name in field_names:
+                request_kwargs[name] = value
+        request = request_cls(**request_kwargs)
         metadata = (
             ("authorization", f"Bearer {self._provisioner_service_token}"),
         )
@@ -203,6 +241,12 @@ class DockerProvisionerClient:
             status=response.status,
             created=response.created,
             mqtt_topic=response.mqtt_topic,
+            applied_credential_version=int(
+                getattr(response, "applied_credential_version", 0) or 0
+            ),
+            applied_token_fingerprint=str(
+                getattr(response, "applied_token_fingerprint", "") or ""
+            ),
         )
 
     def deprovision(self, app_id: str) -> DeprovisionedApplication:

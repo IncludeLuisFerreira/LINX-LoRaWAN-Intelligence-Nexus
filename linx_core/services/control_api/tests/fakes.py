@@ -3,15 +3,61 @@ from uuid import uuid4
 from chirpstack_api import api
 from linx_shared.clients.docker_provisioner import (
     DeprovisionedApplication,
+    ProvisionedApplication,
     ProvisionerClientError,
 )
 from linx_shared.core.exceptions import ExternalServiceError
+from linx_shared.security.credential_rotation import token_fingerprint
 
 
 class FakeProvisionerClient:
     def __init__(self) -> None:
         self.deprovisioned: list[str] = []
+        self.provisioned: list[dict] = []
+        self.env: dict[str, dict] = {}
         self.error: ProvisionerClientError | None = None
+        self.provision_error: ProvisionerClientError | None = None
+        self.applied_version_override: int | None = None
+        self.fingerprint_override: str | None = None
+
+    def provision(self, app_id: str, **kwargs) -> ProvisionedApplication:
+        if self.provision_error is not None:
+            raise self.provision_error
+        self.provisioned.append({"app_id": app_id, **kwargs})
+        version = int(kwargs.get("credential_version", 0) or 0)
+        if version <= 0:
+            version = 1
+        if self.applied_version_override is not None:
+            applied = self.applied_version_override
+        else:
+            applied = version
+        token = kwargs.get("app_service_token", "")
+        fingerprint = (
+            self.fingerprint_override
+            if self.fingerprint_override is not None
+            else token_fingerprint(token)
+        )
+        self.env[app_id] = {
+            "APP_SERVICE_TOKEN": token,
+            "RABBIT_URL": kwargs.get("rabbit_url", ""),
+            "MQTT_USERNAME": kwargs.get("mqtt_username", ""),
+            "MQTT_PASSWORD": kwargs.get("mqtt_password", ""),
+            "APP_SERVICE_TOKEN_PREVIOUS": kwargs.get(
+                "previous_app_service_token", ""
+            ),
+            "credential_version": version,
+        }
+        return ProvisionedApplication(
+            container_id="container-1",
+            port=8200,
+            network=f"linx-app-{app_id}",
+            image="linx-tenant-app:latest",
+            status="running",
+            created=True,
+            mqtt_topic=f"application/{app_id}/device/+/event/up",
+            applied_credential_version=applied,
+            applied_token_fingerprint=fingerprint,
+        )
 
     def deprovision(self, app_id: str) -> DeprovisionedApplication:
         if self.error is not None:
@@ -45,23 +91,59 @@ class FakeRabbitMQClient:
         if self.error is not None:
             raise self.error
         self.deleted_users.append(user)
+        self.users.pop(user, None)
+        self.permissions.pop(user, None)
 
 
 class FakeMqttAdminClient:
     def __init__(self) -> None:
         self.provisioned: list[tuple[str, str]] = []
+        self.provisioned_versions: list[tuple[str, int, str]] = []
         self.deleted: list[str] = []
+        self.deleted_versions: list[tuple[str, int]] = []
+        self.purged_versions: list[tuple[str, list[int]]] = []
+        self.clients: dict[tuple[str, int], str] = {}
         self.error: ExternalServiceError | None = None
 
     def provision_tenant(self, app_id: str, password: str) -> None:
+        self.provision_tenant_version(app_id, 1, password)
+
+    def provision_tenant_version(
+        self, app_id: str, version: int, password: str
+    ) -> None:
         if self.error is not None:
             raise self.error
         self.provisioned.append((app_id, password))
+        self.provisioned_versions.append((app_id, version, password))
+        self.clients[(app_id, version)] = password
 
     def delete_tenant(self, app_id: str) -> None:
+        self.delete_tenant_version(app_id, 1)
+
+    def delete_tenant_version(self, app_id: str, version: int) -> None:
         if self.error is not None:
             raise self.error
-        self.deleted.append(app_id)
+        self.deleted_versions.append((app_id, version))
+        self.clients.pop((app_id, version), None)
+        if app_id not in self.deleted:
+            self.deleted.append(app_id)
+
+    def delete_tenant_all(self, app_id: str, versions: list[int]) -> None:
+        if self.error is not None:
+            raise self.error
+        for version in versions:
+            self.deleted_versions.append((app_id, version))
+            self.clients.pop((app_id, version), None)
+        if app_id not in self.deleted:
+            self.deleted.append(app_id)
+
+    def purge_versions(self, app_id: str, versions: list[int]) -> None:
+        if self.error is not None:
+            raise self.error
+        self.purged_versions.append((app_id, list(versions)))
+        for version in versions:
+            self.deleted_versions.append((app_id, version))
+            self.clients.pop((app_id, version), None)
 
 
 class FakeChirpStackClient:

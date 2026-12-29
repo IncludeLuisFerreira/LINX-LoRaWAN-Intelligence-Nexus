@@ -14,7 +14,6 @@ from concurrent import futures
 from uuid import UUID
 
 import grpc
-from linx_shared.app_service_token import app_service_token_matches
 from linx_shared.core.config import require_secret
 from linx_shared.grpc import linx_agent_pb2, linx_agent_pb2_grpc
 from sqlalchemy import select
@@ -23,6 +22,9 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from control_api.config import ControleSettings, settings
 from control_api.models import Alert, Rule
 from control_api.notifications_client import ApplicationNotifier
+from control_api.services.app_token_verification import (
+    verify_app_service_token as verify_rotating_app_service_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +63,7 @@ def validate_app_service_token(app_id: str, provided_token: str) -> bool:
     tempo constante. Uma credencial da aplicação A nunca valida a aplicação
     B, pois o ``app_id`` entra na mensagem do HMAC.
     """
-    pepper = (settings.app_service_token_pepper or "").strip()
-    return app_service_token_matches(provided_token, app_id, pepper)
+    return verify_rotating_app_service_token(app_id, provided_token)
 
 
 def ensure_agent_report_token(app_settings: ControleSettings) -> None:

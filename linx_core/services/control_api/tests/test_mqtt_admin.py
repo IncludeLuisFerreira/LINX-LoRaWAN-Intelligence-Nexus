@@ -403,3 +403,60 @@ def test_get_mqtt_admin_client_builds_with_host(monkeypatch):
 
     assert isinstance(client, MqttAdminClient)
     assert client._ca_cert is None
+
+
+def test_provision_tenant_version_creates_specific_version_without_deleting_others():
+    captured, executor = _commands(lambda commands: [{} for _ in commands])
+
+    _client(executor).provision_tenant_version("app-1", 2, "pass-v2")
+
+    commands = captured[0]
+    assert commands[0] == {
+        "command": "deleteClient",
+        "username": "linx_tenant.app-1.v2",
+    }
+    assert commands[1] == {
+        "command": "deleteRole",
+        "rolename": "tenant-app-1.v2",
+    }
+    assert commands[-1] == {
+        "command": "createClient",
+        "username": "linx_tenant.app-1.v2",
+        "password": "pass-v2",
+        "roles": [{"rolename": "tenant-app-1.v2"}],
+    }
+    assert not any(
+        command.get("username") == "linx_tenant.app-1" for command in commands
+    )
+
+
+def test_delete_tenant_version_and_all_and_purge_versions():
+    captured, executor = _commands(lambda commands: [{} for _ in commands])
+
+    client = _client(executor)
+    client.delete_tenant_version("app-1", 2)
+    assert captured[-1] == [
+        {"command": "deleteClient", "username": "linx_tenant.app-1.v2"},
+        {"command": "deleteRole", "rolename": "tenant-app-1.v2"},
+    ]
+
+    client.purge_versions("app-1", [1, 3])
+    commands = captured[-1]
+    assert {
+        "command": "deleteClient",
+        "username": "linx_tenant.app-1",
+    } in commands
+    assert {
+        "command": "deleteClient",
+        "username": "linx_tenant.app-1.v3",
+    } in commands
+    assert len(commands) == 4
+
+    client.delete_tenant_all("app-1", [3, 2])
+    commands = captured[-1]
+    users = [c["username"] for c in commands if c["command"] == "deleteClient"]
+    assert users == [
+        "linx_tenant.app-1",
+        "linx_tenant.app-1.v2",
+        "linx_tenant.app-1.v3",
+    ]

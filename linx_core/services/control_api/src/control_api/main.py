@@ -47,6 +47,9 @@ from control_api.routes.audit import router as audit_router
 from control_api.routes.board_integrations import (
     router as board_integrations_router,
 )
+from control_api.routes.credential_rotations import (
+    router as credential_rotations_router,
+)
 from control_api.routes.device_profile import router as device_profile_router
 from control_api.routes.devices import router as devices_router
 from control_api.routes.downlinks import router as downlinks_router
@@ -330,6 +333,7 @@ def create_app() -> FastAPI:
     application.include_router(webhooks_router)
     application.include_router(webhooks_jwt_router)
     application.include_router(board_integrations_router)
+    application.include_router(credential_rotations_router)
 
     return application
 

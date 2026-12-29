@@ -1,5 +1,10 @@
 from linx_shared.core.config import Settings
-from pydantic import Field, field_validator, model_validator
+from linx_shared.security.credential_rotation import (
+    derive_credential,
+    parse_secret_keyring,
+    resolve_keyring_secret,
+)
+from pydantic import AliasChoices, Field, field_validator, model_validator
 
 
 class DockerProvisionerSettings(Settings):
@@ -27,6 +32,15 @@ class DockerProvisionerSettings(Settings):
     # (somente fora de produção, e apenas com GRPC_ALLOW_INSECURE=true).
     grpc_insecure_port: int = 0
     app_service_token_pepper: str = Field(default="", repr=False)
+    app_service_token_secrets: str = Field(
+        default="",
+        repr=False,
+        validation_alias=AliasChoices(
+            "APP_SERVICE_TOKEN_SECRETS",
+            "APP_SERVICE_TOKEN_PEPPERS",
+            "app_service_token_secrets",
+        ),
+    )
 
     provision_image: str = "linx-tenant-app:latest"
     provision_port_min: int = 8100
@@ -46,6 +60,27 @@ class DockerProvisionerSettings(Settings):
     provision_pids_limit: int = 128
     provision_read_only_rootfs: bool = True
     provision_tmpfs_size: str = "16m"
+
+    @field_validator("app_service_token_secrets")
+    @classmethod
+    def _validate_app_service_token_secrets(cls, value: str) -> str:
+        cleaned = (value or "").strip()
+        if cleaned:
+            parse_secret_keyring(cleaned)
+        return cleaned
+
+    def app_service_token_for(self, app_id: str, version: int = 1) -> str:
+        """Fallback legado: deriva token do pepper da versão informada."""
+        entries = parse_secret_keyring(self.app_service_token_secrets)
+        secret = resolve_keyring_secret(
+            entries,
+            version,
+            fallback_secret=self.app_service_token_pepper,
+            env_name="APP_SERVICE_TOKEN_SECRETS",
+        )
+        return derive_credential(
+            "app_service_token", app_id, secret, version=version
+        )
 
     @field_validator("environment")
     @classmethod

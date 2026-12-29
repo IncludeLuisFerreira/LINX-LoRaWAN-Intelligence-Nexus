@@ -10,12 +10,13 @@ from typing import Any
 
 import docker
 import grpc
-from linx_shared.app_service_token import derive_app_service_token
+from linx_shared.security.credential_rotation import token_fingerprint
 
 logger = logging.getLogger(__name__)
 
 MANAGED_LABEL = "linx.managed-by"
 APP_LABEL = "linx.application.id"
+CREDENTIAL_VERSION_LABEL = "linx.credential_version"
 MANAGED_BY = "linx-core"
 
 PORT_COLLISION_FRAGMENTS = (
@@ -78,6 +79,8 @@ class ProvisionResult:
     status: str
     created: bool
     mqtt_topic: str
+    applied_credential_version: int = 1
+    applied_token_fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -378,6 +381,38 @@ def _container_labels(container: Any) -> dict[str, str]:
     return (attrs.get("Config") or {}).get("Labels") or {}
 
 
+def _container_environment(container: Any) -> dict[str, str]:
+    """Lê o env do container (docker attrs Config.Env ou fake.environment)."""
+    attrs = getattr(container, "attrs", {}) or {}
+    config = attrs.get("Config") or {}
+    raw_env = config.get("Env")
+    if isinstance(raw_env, dict):
+        return {str(k): str(v) for k, v in raw_env.items()}
+    if isinstance(raw_env, list):
+        parsed: dict[str, str] = {}
+        for entry in raw_env:
+            key, sep, value = str(entry).partition("=")
+            if sep:
+                parsed[key] = value
+        return parsed
+    fake_env = getattr(container, "environment", None)
+    if isinstance(fake_env, dict):
+        return {str(k): str(v) for k, v in fake_env.items()}
+    return {}
+
+
+def _container_image(container: Any, fallback: str) -> str:
+    attrs = getattr(container, "attrs", {}) or {}
+    config = attrs.get("Config") or {}
+    return str(
+        config.get("Image") or getattr(container, "image", "") or fallback
+    )
+
+
+def _credential_version_label(version: int) -> str:
+    return str(max(int(version or 0), 1))
+
+
 def _container_name(container: Any) -> str:
     name = getattr(container, "name", None)
     if name:
@@ -565,6 +600,8 @@ def _result_from_existing(
     network: str,
     image: str,
     app_id: str,
+    applied_credential_version: int = 1,
+    applied_token_fingerprint: str = "",
 ) -> ProvisionResult:
     if container.status != "running":
         try:
@@ -589,6 +626,8 @@ def _result_from_existing(
         status=container.status,
         created=False,
         mqtt_topic=mqtt_topic_for(app_id),
+        applied_credential_version=applied_credential_version,
+        applied_token_fingerprint=applied_token_fingerprint,
     )
 
 
@@ -619,6 +658,13 @@ def provision_application(
     network_prefix: str,
     container_port: int,
     app_service_token_pepper: str,
+    credential_version: int = 0,
+    app_service_token: str = "",
+    rabbit_url: str = "",
+    mqtt_username: str = "",
+    mqtt_password: str = "",
+    previous_app_service_token: str = "",
+    app_service_token_grace_until: str = "",
     mem_limit: str = DEFAULT_MEM_LIMIT,
     cpu_limit: float = DEFAULT_CPU_LIMIT,
     pids_limit: int = DEFAULT_PIDS_LIMIT,
@@ -629,13 +675,12 @@ def provision_application(
     egress_network: str = "",
     tenant_plan: str = "",
 ) -> ProvisionResult:
-    """Provisiona (ou reaproveita) o container Docker de uma aplicação.
+    """Provisiona (ou reaproveita/recria) o container Docker da aplicação.
 
-    A operação é serializada por `app_id` e idempotente por label: se já
-    existir container, ele é iniciado (se necessário) e os mesmos dados são
-    retornados. O `DB_PASSWORD` é gerado aqui e nunca entra no resultado
-    público. O `APP_SERVICE_TOKEN` é derivado do `app_id` com o pepper, de
-    modo que cada aplicação recebe uma credencial distinta.
+    A operação é serializada por ``app_id``. Se já existir container com
+    versão de credencial/env divergente, ele é recriado preservando porta,
+    rede, ``DB_PASSWORD`` e ``TENANT_PLAN``. O provisionamento inicial sem
+    ``credential_version`` mantém o fallback legado derivado do pepper.
     """
     with _app_lock(app_id):
         return _provision_application_locked(
@@ -648,6 +693,13 @@ def provision_application(
             network_prefix=network_prefix,
             container_port=container_port,
             app_service_token_pepper=app_service_token_pepper,
+            credential_version=credential_version,
+            app_service_token=app_service_token,
+            rabbit_url=rabbit_url,
+            mqtt_username=mqtt_username,
+            mqtt_password=mqtt_password,
+            previous_app_service_token=previous_app_service_token,
+            app_service_token_grace_until=app_service_token_grace_until,
             mem_limit=mem_limit,
             cpu_limit=cpu_limit,
             pids_limit=pids_limit,
@@ -658,6 +710,156 @@ def provision_application(
             egress_network=egress_network,
             tenant_plan=tenant_plan,
         )
+
+
+def _resolve_app_token(
+    app_id: str,
+    *,
+    credential_version: int,
+    app_service_token: str,
+    app_service_token_pepper: str,
+) -> tuple[str, int]:
+    requested = int(credential_version or 0)
+    effective_version = requested if requested > 0 else 1
+    token = (app_service_token or "").strip()
+    if token:
+        return token, effective_version
+    if requested <= 1:
+        # Fallback legado (v0/v1): deriva do pepper global.
+        from linx_shared.app_service_token import derive_app_service_token
+
+        return (
+            derive_app_service_token(app_id, app_service_token_pepper),
+            effective_version,
+        )
+    from docker_provisioner.config import settings as provisioner_settings
+
+    return (
+        provisioner_settings.app_service_token_for(app_id, effective_version),
+        effective_version,
+    )
+
+
+def _desired_container_env(
+    app_id: str,
+    *,
+    existing_env: dict[str, str],
+    app_token: str,
+    rabbit_url: str,
+    mqtt_username: str,
+    mqtt_password: str,
+    previous_app_service_token: str,
+    app_service_token_grace_until: str,
+    tenant_plan: str,
+) -> dict[str, str]:
+    environment = {
+        "APP_ID": app_id,
+        "APP_SERVICE_TOKEN": app_token,
+        "DB_PASSWORD": existing_env.get("DB_PASSWORD")
+        or secrets.token_urlsafe(16),
+        "MQTT_TOPIC": mqtt_topic_for(app_id),
+        "TENANT_PLAN": (
+            existing_env.get("TENANT_PLAN", "")
+            if not (tenant_plan or "").strip()
+            else (tenant_plan or "").strip()
+        ),
+    }
+    # Preserva RABBIT_URL existente se a chamada não pediu nova URL.
+    effective_rabbit = (rabbit_url or "").strip() or existing_env.get(
+        "RABBIT_URL", ""
+    )
+    if effective_rabbit:
+        environment["RABBIT_URL"] = effective_rabbit
+    effective_mqtt_user = (mqtt_username or "").strip() or existing_env.get(
+        "MQTT_USERNAME", ""
+    )
+    effective_mqtt_pass = (mqtt_password or "").strip() or existing_env.get(
+        "MQTT_PASSWORD", ""
+    )
+    if effective_mqtt_user:
+        environment["MQTT_USERNAME"] = effective_mqtt_user
+        environment["MQTT_CLIENT_ID"] = effective_mqtt_user
+    if effective_mqtt_pass:
+        environment["MQTT_PASSWORD"] = effective_mqtt_pass
+    if previous_app_service_token:
+        environment["APP_SERVICE_TOKEN_PREVIOUS"] = previous_app_service_token
+        if app_service_token_grace_until:
+            environment["APP_SERVICE_TOKEN_GRACE_UNTIL"] = (
+                app_service_token_grace_until
+            )
+    return environment
+
+
+def _container_matches_desired(
+    container: Any,
+    *,
+    desired_env: dict[str, str],
+    desired_version: int,
+) -> bool:
+    existing_env = _container_environment(container)
+    tracked_keys = {
+        "APP_ID",
+        "APP_SERVICE_TOKEN",
+        "RABBIT_URL",
+        "MQTT_USERNAME",
+        "MQTT_PASSWORD",
+        "MQTT_CLIENT_ID",
+        "APP_SERVICE_TOKEN_PREVIOUS",
+        "APP_SERVICE_TOKEN_GRACE_UNTIL",
+    }
+    for key in tracked_keys:
+        existing_value = existing_env.get(key, "")
+        if key == "MQTT_CLIENT_ID" and not existing_value:
+            existing_value = existing_env.get("MQTT_USERNAME", "")
+        if existing_value != desired_env.get(key, ""):
+            return False
+    labels = _container_labels(container)
+    existing_version = labels.get(CREDENTIAL_VERSION_LABEL)
+    if desired_version > 1:
+        if existing_version != str(desired_version):
+            return False
+    elif existing_version not in (None, "", "1"):
+        return False
+    return True
+
+
+def _run_container(
+    client: docker.DockerClient,
+    *,
+    app_id: str,
+    image: str,
+    container_port: int,
+    bind_host: str,
+    port: int,
+    network_name: str,
+    environment: dict[str, str],
+    labels: dict[str, str],
+    mem_limit: str,
+    cpu_limit: float,
+    pids_limit: int,
+    read_only_rootfs: bool,
+    tmpfs_size: str,
+    user: str,
+) -> Any:
+    return client.containers.run(
+        image,
+        detach=True,
+        name=network_name,
+        ports={f"{container_port}/tcp": (bind_host, port)},
+        environment=environment,
+        network=network_name,
+        labels=labels,
+        restart_policy={"Name": "unless-stopped"},
+        privileged=False,
+        user=user,
+        security_opt=["no-new-privileges:true"],
+        cap_drop=["ALL"],
+        read_only=read_only_rootfs,
+        mem_limit=mem_limit,
+        nano_cpus=int(cpu_limit * 1_000_000_000),
+        pids_limit=pids_limit,
+        tmpfs={"/tmp": (f"size={tmpfs_size},noexec,nosuid,nodev")},
+    )
 
 
 def _provision_application_locked(
@@ -671,6 +873,13 @@ def _provision_application_locked(
     network_prefix: str,
     container_port: int,
     app_service_token_pepper: str,
+    credential_version: int = 0,
+    app_service_token: str = "",
+    rabbit_url: str = "",
+    mqtt_username: str = "",
+    mqtt_password: str = "",
+    previous_app_service_token: str = "",
+    app_service_token_grace_until: str = "",
     mem_limit: str = DEFAULT_MEM_LIMIT,
     cpu_limit: float = DEFAULT_CPU_LIMIT,
     pids_limit: int = DEFAULT_PIDS_LIMIT,
@@ -681,6 +890,14 @@ def _provision_application_locked(
     egress_network: str = "",
     tenant_plan: str = "",
 ) -> ProvisionResult:
+    requested_version = int(credential_version or 0)
+    app_token, applied_version = _resolve_app_token(
+        app_id,
+        credential_version=requested_version,
+        app_service_token=app_service_token,
+        app_service_token_pepper=app_service_token_pepper,
+    )
+    fingerprint = token_fingerprint(app_token)
     existing = _find_containers(client, app_id)
     if len(existing) > 1:
         raise ProvisioningError(
@@ -688,20 +905,153 @@ def _provision_application_locked(
             status=grpc.StatusCode.ABORTED,
         )
     expected_network = _network_name(network_prefix, app_id)
+    rotation_mode = bool(
+        requested_version > 0
+        or app_service_token
+        or rabbit_url
+        or mqtt_username
+        or mqtt_password
+        or previous_app_service_token
+    )
     if existing:
+        container = existing[0]
         _reject_legacy_managed_container(
             client,
-            existing[0],
+            container,
             app_id,
             expected_network=expected_network,
             egress_network=egress_network,
         )
-        return _result_from_existing(
-            existing[0],
-            container_port=container_port,
-            network=expected_network,
-            image=image,
-            app_id=app_id,
+        if not rotation_mode:
+            # Provisionamento inicial legado (v0/v1 sem contrato explícito):
+            # mantém o comportamento idempotente de reutilizar o container.
+            return _result_from_existing(
+                container,
+                container_port=container_port,
+                network=expected_network,
+                image=image,
+                app_id=app_id,
+                applied_credential_version=applied_version,
+                applied_token_fingerprint=fingerprint,
+            )
+        existing_env = _container_environment(container)
+        desired_env = _desired_container_env(
+            app_id,
+            existing_env=existing_env,
+            app_token=app_token,
+            rabbit_url=rabbit_url,
+            mqtt_username=mqtt_username,
+            mqtt_password=mqtt_password,
+            previous_app_service_token=previous_app_service_token,
+            app_service_token_grace_until=app_service_token_grace_until,
+            tenant_plan=tenant_plan,
+        )
+        if _container_matches_desired(
+            container,
+            desired_env=desired_env,
+            desired_version=applied_version,
+        ):
+            return _result_from_existing(
+                container,
+                container_port=container_port,
+                network=expected_network,
+                image=image,
+                app_id=app_id,
+                applied_credential_version=applied_version,
+                applied_token_fingerprint=fingerprint,
+            )
+
+        # Rotação/rollback/purge: recria preservando porta, rede,
+        # DB_PASSWORD e TENANT_PLAN, aplicando novo env/versão.
+        old_port = _published_port(container, container_port)
+        old_image = _container_image(container, image)
+        network = ensure_network(
+            client,
+            app_id,
+            network_prefix,
+            internal=network_internal,
+        )
+        labels = {
+            **{
+                key: value
+                for key, value in _container_labels(container).items()
+                if key not in {CREDENTIAL_VERSION_LABEL}
+            },
+            MANAGED_LABEL: MANAGED_BY,
+            APP_LABEL: app_id,
+        }
+        if requested_version > 0:
+            labels[CREDENTIAL_VERSION_LABEL] = _credential_version_label(
+                requested_version
+            )
+        try:
+            container.remove(force=True)
+        except docker.errors.NotFound:
+            pass
+        except docker.errors.DockerException as exc:
+            raise ProvisioningError(
+                f"Falha ao remover container antigo da aplicação {app_id}: "
+                f"{exc}",
+                status=grpc.StatusCode.INTERNAL,
+            ) from exc
+        try:
+            new_container = _run_container(
+                client,
+                app_id=app_id,
+                image=old_image,
+                container_port=container_port,
+                bind_host=bind_host,
+                port=old_port,
+                network_name=network.name,
+                environment=desired_env,
+                labels=labels,
+                mem_limit=mem_limit,
+                cpu_limit=cpu_limit,
+                pids_limit=pids_limit,
+                read_only_rootfs=read_only_rootfs,
+                tmpfs_size=tmpfs_size,
+                user=user,
+            )
+        except docker.errors.ImageNotFound as exc:
+            raise ProvisioningError(
+                f"Imagem {old_image} não encontrada: {exc}",
+                status=grpc.StatusCode.FAILED_PRECONDITION,
+            ) from exc
+        except docker.errors.APIError as exc:
+            raise ProvisioningError(
+                f"Falha ao recriar container da aplicação {app_id}: {exc}",
+                status=grpc.StatusCode.INTERNAL,
+            ) from exc
+        except docker.errors.DockerException as exc:
+            raise ProvisioningError(
+                f"Docker daemon indisponível: {exc}",
+                status=grpc.StatusCode.UNAVAILABLE,
+            ) from exc
+        if egress_network:
+            try:
+                egress = client.networks.get(egress_network)
+                egress.connect(new_container)
+            except docker.errors.DockerException as exc:
+                try:
+                    new_container.remove(force=True)
+                except docker.errors.DockerException:
+                    pass
+                raise ProvisioningError(
+                    f"Falha ao conectar container à rede de egress "
+                    f"{egress_network}: {exc}",
+                    status=grpc.StatusCode.FAILED_PRECONDITION,
+                ) from exc
+        new_container.reload()
+        return ProvisionResult(
+            container_id=new_container.id,
+            port=old_port,
+            network=network.name,
+            image=old_image,
+            status=new_container.status,
+            created=True,
+            mqtt_topic=mqtt_topic_for(app_id),
+            applied_credential_version=applied_version,
+            applied_token_fingerprint=fingerprint,
         )
 
     # Não há container gerenciado, mas pode existir um container criado à mão
@@ -714,20 +1064,25 @@ def _provision_application_locked(
         network_prefix,
         internal=network_internal,
     )
-    environment = {
-        "APP_ID": app_id,
-        "APP_SERVICE_TOKEN": derive_app_service_token(
-            app_id, app_service_token_pepper
-        ),
-        "DB_PASSWORD": secrets.token_urlsafe(16),
-        "MQTT_TOPIC": mqtt_topic_for(app_id),
-        # Seed do plano de retenção; o edge também sincroniza mudanças depois.
-        "TENANT_PLAN": (tenant_plan or "").strip(),
-    }
+    environment = _desired_container_env(
+        app_id,
+        existing_env={},
+        app_token=app_token,
+        rabbit_url=rabbit_url,
+        mqtt_username=mqtt_username,
+        mqtt_password=mqtt_password,
+        previous_app_service_token=previous_app_service_token,
+        app_service_token_grace_until=app_service_token_grace_until,
+        tenant_plan=tenant_plan,
+    )
     labels = {
         MANAGED_LABEL: MANAGED_BY,
         APP_LABEL: app_id,
     }
+    if requested_version > 0:
+        labels[CREDENTIAL_VERSION_LABEL] = _credential_version_label(
+            requested_version
+        )
 
     tried_ports: set[int] = set()
     for _ in range(MAX_PORT_ATTEMPTS):
@@ -741,24 +1096,22 @@ def _provision_application_locked(
         tried_ports.add(port)
 
         try:
-            container = client.containers.run(
-                image,
-                detach=True,
-                name=f"{network_prefix}-{app_id}",
-                ports={f"{container_port}/tcp": (bind_host, port)},
+            container = _run_container(
+                client,
+                app_id=app_id,
+                image=image,
+                container_port=container_port,
+                bind_host=bind_host,
+                port=port,
+                network_name=network.name,
                 environment=environment,
-                network=network.name,
                 labels=labels,
-                restart_policy={"Name": "unless-stopped"},
-                privileged=False,
-                user=user,
-                security_opt=["no-new-privileges:true"],
-                cap_drop=["ALL"],
-                read_only=read_only_rootfs,
                 mem_limit=mem_limit,
-                nano_cpus=int(cpu_limit * 1_000_000_000),
+                cpu_limit=cpu_limit,
                 pids_limit=pids_limit,
-                tmpfs={"/tmp": (f"size={tmpfs_size},noexec,nosuid,nodev")},
+                read_only_rootfs=read_only_rootfs,
+                tmpfs_size=tmpfs_size,
+                user=user,
             )
         except docker.errors.ImageNotFound as exc:
             raise ProvisioningError(
@@ -766,13 +1119,8 @@ def _provision_application_locked(
                 status=grpc.StatusCode.FAILED_PRECONDITION,
             ) from exc
         except docker.errors.APIError as exc:
-            # Outro processo pode ter ocupado a porta entre o bind check e o
-            # run; nesse caso vale tentar a próxima porta.
             if _is_port_collision(exc):
                 continue
-            # O nome do container é derivado do app; se já existir um
-            # container com esse nome que não é o nosso, é falha de
-            # pré-condição, não bug.
             if _is_name_conflict(exc):
                 raise ProvisioningError(
                     "Já existe um container com o nome "
@@ -805,10 +1153,7 @@ def _provision_application_locked(
                     status=grpc.StatusCode.FAILED_PRECONDITION,
                 ) from exc
 
-        # `run(detach=True)` retorna assim que o container é iniciado; um
-        # reload garante que o status devolvido reflita o estado real.
         container.reload()
-
         return ProvisionResult(
             container_id=container.id,
             port=port,
@@ -817,6 +1162,8 @@ def _provision_application_locked(
             status=container.status,
             created=True,
             mqtt_topic=mqtt_topic_for(app_id),
+            applied_credential_version=applied_version,
+            applied_token_fingerprint=fingerprint,
         )
 
     raise ProvisioningError(

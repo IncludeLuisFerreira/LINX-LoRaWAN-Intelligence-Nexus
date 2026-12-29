@@ -12,6 +12,7 @@ import binascii
 import hashlib
 import hmac
 import secrets
+from datetime import datetime, timezone
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -87,22 +88,35 @@ def validate_scopes(scopes: list[str]) -> None:
         raise ValueError(f"unknown scope(s): {', '.join(unknown)}")
 
 
-def derive_app_service_token(app_id: str, pepper: str) -> str:
+APP_SERVICE_TOKEN_CREDENTIAL_TYPE = "app_service_token"
+
+
+def derive_app_service_token(
+    app_id: str, pepper: str, version: int = 1
+) -> str:
     """Deriva o token interno da aplicação a partir do ``app_id``.
 
     ``pepper`` é o segredo compartilhado (``APP_SERVICE_TOKEN_PEPPER``) e
     ``app_id`` é a mensagem. O resultado é base64url sem padding, adequado
-    para variável de ambiente.
+    para variável de ambiente. A versão 1 é o vetor legado imutável; versões
+    >= 2 usam ``v{N}:app_service_token:{app_id}``.
     """
     cleaned_app_id = (app_id or "").strip()
     if not cleaned_app_id:
         raise ValueError("app_id is required to derive the app token")
     if not pepper:
         raise ValueError("APP_SERVICE_TOKEN_PEPPER is required")
+    if version < 0:
+        raise ValueError("credential version must be non-negative")
+    message = (
+        cleaned_app_id
+        if version <= 1
+        else f"v{version}:{APP_SERVICE_TOKEN_CREDENTIAL_TYPE}:{cleaned_app_id}"
+    )
 
     digest = hmac.new(
         pepper.encode("utf-8"),
-        cleaned_app_id.encode("utf-8"),
+        message.encode("utf-8"),
         hashlib.sha256,
     ).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
@@ -112,17 +126,61 @@ def app_service_token_matches(
     provided_token: str,
     app_id: str,
     pepper: str,
+    version: int = 1,
 ) -> bool:
     """Compara em tempo constante ``provided_token`` com o derivado do app."""
     if not provided_token or not pepper:
         return False
     try:
-        expected = derive_app_service_token(app_id, pepper)
+        expected = derive_app_service_token(app_id, pepper, version=version)
     except ValueError:
         return False
     return hmac.compare_digest(
         provided_token.encode("utf-8"), expected.encode("utf-8")
     )
+
+
+def app_service_token_matches_grace(
+    provided_token: str,
+    app_id: str,
+    current_pepper: str,
+    *,
+    current_version: int = 1,
+    previous_pepper: str | None = None,
+    previous_version: int | None = None,
+    grace_until: datetime | None = None,
+    now: datetime | None = None,
+) -> bool:
+    """Valida token atual e, dentro da janela de grace, o anterior.
+
+    A comparação é sempre em tempo constante. O token anterior é rejeitado
+    após ``grace_until`` (inclusive quando o relógio não está disponível).
+    """
+    if not provided_token or not current_pepper:
+        return False
+    matched = app_service_token_matches(
+        provided_token, app_id, current_pepper, version=current_version
+    )
+    if matched:
+        return True
+    if not previous_pepper:
+        return False
+    if grace_until is None:
+        return False
+    reference = now or datetime.now(timezone.utc)
+    if grace_until.tzinfo is None:
+        grace_until = grace_until.replace(tzinfo=timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    if reference >= grace_until:
+        return False
+    previous = app_service_token_matches(
+        provided_token,
+        app_id,
+        previous_pepper,
+        version=previous_version or 1,
+    )
+    return previous
 
 
 class SecretEncryptionError(ValueError):

@@ -22,10 +22,12 @@ from linx_shared.security.internal_signature import (
     EDGE_TIMESTAMP_HEADER,
     verify_internal_signature,
 )
-from linx_shared.security.secrets import app_service_token_matches
 from sqlalchemy.orm import Session
 
 from control_api.config import settings
+from control_api.services.app_token_verification import (
+    verify_app_service_token as verify_rotating_app_service_token,
+)
 
 EDGE_SERVICE_TOKEN_HEADER = "X-Edge-Service-Token"
 CREDENTIAL_ID_HEADER = "X-Linx-Credential-Id"
@@ -61,6 +63,7 @@ async def require_edge_token(
     x_edge_signature: str | None = Header(
         default=None, alias=EDGE_SIGNATURE_HEADER
     ),
+    db: Session = Depends(get_db),
 ) -> None:
     """Aceita apenas token derivado por aplicação ou assinatura HMAC."""
     if x_linx_app_id is not None:
@@ -68,11 +71,8 @@ async def require_edge_token(
             raise _unauthorized()
         provided = x_edge_service_token.strip()
         app_id = x_linx_app_id.strip()
-        pepper = (settings.app_service_token_pepper or "").strip()
-        if (
-            not app_id
-            or not pepper
-            or not app_service_token_matches(provided, app_id, pepper)
+        if not app_id or not verify_rotating_app_service_token(
+            app_id, provided, db=db
         ):
             raise _unauthorized()
         return

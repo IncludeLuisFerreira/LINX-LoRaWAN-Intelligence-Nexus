@@ -2,11 +2,8 @@ syntax = "proto3";
 
 package linx;
 
-// DockerProvisioner é o contrato interno entre o identity_api e o serviço
-// que cria e mantém containers Docker por aplicação.
-//
-// O identity_api valida tenant/application no Postgres e envia apenas o
-// app_id; o provisioner concentra a política de imagem, porta, rede e envs.
+// DockerProvisioner é o contrato interno entre o control_api/jobs_worker e o
+// serviço que cria e mantém containers Docker por aplicação.
 service DockerProvisioner {
   rpc ProvisionApplication(ProvisionApplicationRequest)
       returns (ProvisionApplicationResponse);
@@ -18,10 +15,21 @@ service DockerProvisioner {
 }
 
 message ProvisionApplicationRequest {
-  // UUID da application já validada pelo identity_api.
+  // UUID da application já validada pelo control_api/identity_api.
   string app_id = 1;
   // Plano de retenção resolvido pelo control_api (opcional; vazio = fallback).
   string tenant_plan = 2;
+  // Revisão de credencial pedida (0/1 = provisionamento legado sem versão).
+  uint32 credential_version = 3;
+  // Credenciais derivadas pelo control_api (#451). Vazias = fallback legado
+  // do provisioner (apenas provisionamento inicial v0/v1).
+  string app_service_token = 4;
+  string rabbit_url = 5;
+  string mqtt_username = 6;
+  string mqtt_password = 7;
+  // Janela de grace do token anterior (opcional).
+  string previous_app_service_token = 8;
+  string app_service_token_grace_until = 9;
 }
 
 message ProvisionApplicationResponse {
@@ -32,10 +40,13 @@ message ProvisionApplicationResponse {
   string status = 5;
   bool created = 6;
   string mqtt_topic = 7;
+  // Confirmação explícita da versão aplicada no container (#451).
+  uint32 applied_credential_version = 8;
+  string applied_token_fingerprint = 9;
 }
 
 message DeprovisionApplicationRequest {
-  // UUID da application já validada pelo identity_api.
+  // UUID da application já validada pelo control_api.
   string app_id = 1;
 }
 

@@ -1,5 +1,21 @@
 """Segredos compartilhados da plataforma (#375/#376)."""
 
+from linx_shared.security.credential_rotation import (
+    CREDENTIAL_APP_SERVICE_TOKEN,
+    CREDENTIAL_MQTT,
+    CREDENTIAL_RABBITMQ,
+    CREDENTIAL_TYPES,
+    CredentialKeyringError,
+    credential_role_name,
+    credential_username,
+    derive_credential,
+    parse_dynsec_response,
+    parse_rabbitmq_url,
+    parse_secret_keyring,
+    resolve_keyring_secret,
+    token_fingerprint,
+    verify_app_service_token_rotation,
+)
 from linx_shared.security.secrets import (
     APP_SERVICE_TOKEN_PEPPER_ENV,
     HASH_VERSION,
@@ -30,6 +46,20 @@ from linx_shared.security.secrets import (
 
 __all__ = [
     "APP_SERVICE_TOKEN_PEPPER_ENV",
+    "CREDENTIAL_APP_SERVICE_TOKEN",
+    "CREDENTIAL_MQTT",
+    "CREDENTIAL_RABBITMQ",
+    "CREDENTIAL_TYPES",
+    "CredentialKeyringError",
+    "credential_role_name",
+    "credential_username",
+    "derive_credential",
+    "parse_dynsec_response",
+    "parse_rabbitmq_url",
+    "parse_secret_keyring",
+    "resolve_keyring_secret",
+    "token_fingerprint",
+    "verify_app_service_token_rotation",
     "HASH_VERSION",
     "INGEST_TOKEN_PREFIX",
     "KEY_PREFIX",

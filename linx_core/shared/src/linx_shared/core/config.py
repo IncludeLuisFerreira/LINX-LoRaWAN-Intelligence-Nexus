@@ -99,7 +99,11 @@ class Settings(BaseSettings):
     # containers dos tenants.
     provisioner_service_token: str = ""
 
-    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=_ENV_FILE,
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
 
 settings = Settings()

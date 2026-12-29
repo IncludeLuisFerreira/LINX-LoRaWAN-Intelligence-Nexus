@@ -12,6 +12,7 @@ from linx_shared.core.rabbitmq import (
     derive_tenant_password,
     tenant_namespace_regex,
     tenant_user,
+    tenant_user_version,
 )
 from linx_shared.core.uuid4 import UUID4, ensure_uuid_v4
 from linx_shared.db.base import get_db
@@ -46,6 +47,7 @@ from control_api.jobs import (
     create_provisioning_job,
     get_active_provisioning_job,
 )
+from control_api.models import CredentialRotationState
 from control_api.mqtt_admin import MqttAdminClient
 from control_api.rabbitmq_client import RabbitMQClient
 from control_api.rate_limit import tenant_rate_limit
@@ -99,23 +101,56 @@ def _provision_mqtt_tenant(
     mqtt_admin.provision_tenant(app_id, password)
 
 
+def _credential_versions(db: Session | None, app_id: str) -> set[int]:
+    versions: set[int] = {1}
+    if db is None:
+        return versions
+    try:
+        from uuid import UUID
+
+        app_uuid = UUID(str(app_id))
+    except (ValueError, TypeError):
+        return versions
+    states = db.scalars(
+        select(CredentialRotationState).where(
+            CredentialRotationState.app_id == app_uuid
+        )
+    ).all()
+    for state in states:
+        if state.current_version:
+            versions.add(int(state.current_version))
+        if state.previous_version:
+            versions.add(int(state.previous_version))
+    return versions
+
+
 def _delete_tenant_user_best_effort(
     rabbitmq: RabbitMQClient,
     mqtt_admin: MqttAdminClient | None,
     app_id: str,
+    *,
+    db: Session | None = None,
 ) -> None:
-    try:
-        rabbitmq.delete_user(tenant_user(app_id))
-    except ExternalServiceError:
-        logger.warning(
-            "Failed to delete RabbitMQ user for application %s; continuing",
-            app_id,
-        )
+    versions = _credential_versions(db, app_id)
+    for version in sorted(versions):
+        try:
+            rabbitmq.delete_user(tenant_user_version(app_id, version))
+        except ExternalServiceError:
+            logger.warning(
+                "Failed to delete RabbitMQ user v%s for application %s; "
+                "continuing",
+                version,
+                app_id,
+            )
 
     if mqtt_admin is None:
         return
     try:
-        mqtt_admin.delete_tenant(app_id)
+        if hasattr(mqtt_admin, "delete_tenant_all"):
+            mqtt_admin.delete_tenant_all(app_id, sorted(versions))
+        else:
+            for version in sorted(versions):
+                mqtt_admin.delete_tenant_version(app_id, version)
     except ExternalServiceError:
         logger.warning(
             "Failed to delete Mosquitto user for application %s; continuing",
@@ -507,9 +542,42 @@ def delete_application(
                 ),
             ) from exc
 
+    versions = _credential_versions(db, str(application_id))
     db.delete(application)
     db.commit()
-    _delete_tenant_user_best_effort(rabbitmq, mqtt_admin, str(application_id))
+    for version in sorted(versions):
+        try:
+            rabbitmq.delete_user(
+                tenant_user(str(application_id))
+                if version == 1
+                else tenant_user_version(str(application_id), version)
+            )
+        except ExternalServiceError:
+            logger.warning(
+                "Failed to delete RabbitMQ user v%s for application %s; "
+                "continuing",
+                version,
+                application_id,
+            )
+    if mqtt_admin is not None:
+        try:
+            if len(versions) == 1 and 1 in versions:
+                mqtt_admin.delete_tenant(str(application_id))
+            elif hasattr(mqtt_admin, "delete_tenant_all"):
+                mqtt_admin.delete_tenant_all(
+                    str(application_id), sorted(versions)
+                )
+            else:
+                for version in sorted(versions):
+                    mqtt_admin.delete_tenant_version(
+                        str(application_id), version
+                    )
+        except ExternalServiceError:
+            logger.warning(
+                "Failed to delete Mosquitto user for application %s; "
+                "continuing",
+                application_id,
+            )
     record_audit(
         tenant_id=tenant_id,
         actor=actor_from_principal(principal),

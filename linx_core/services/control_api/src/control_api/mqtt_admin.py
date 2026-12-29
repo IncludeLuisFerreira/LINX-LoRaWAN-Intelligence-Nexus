@@ -21,9 +21,9 @@ from typing import Any
 from linx_shared.core.exceptions import ExternalServiceError
 from linx_shared.core.mqtt import (
     mqtt_tenant_publish_topic,
-    mqtt_tenant_role,
+    mqtt_tenant_role_version,
     mqtt_tenant_subscribe_topic,
-    mqtt_tenant_user,
+    mqtt_tenant_user_version,
 )
 
 CONTROL_TOPIC = "$CONTROL/dynamic-security/v1"
@@ -66,16 +66,13 @@ class MqttAdminClient:
         self._timeout = timeout
         self._executor = executor
 
-    def provision_tenant(self, app_id: str, password: str) -> None:
-        """Cria (ou atualiza) role e client do tenant, com ACLs restritas.
-
-        Convergente/idempotente: remove client e role antes de recriá-los, de
-        modo que rotação de senha e reexecução (inclusive após duplicar ACLs)
-        terminem no mesmo estado desejado.
-        """
-        role = mqtt_tenant_role(app_id)
-        user = mqtt_tenant_user(app_id)
-        commands: list[dict[str, Any]] = [
+    @staticmethod
+    def _provision_commands(
+        app_id: str, version: int, password: str
+    ) -> list[dict[str, Any]]:
+        role = mqtt_tenant_role_version(app_id, version)
+        user = mqtt_tenant_user_version(app_id, version)
+        return [
             {"command": "deleteClient", "username": user},
             {"command": "deleteRole", "rolename": role},
             {"command": "createRole", "rolename": role},
@@ -110,18 +107,65 @@ class MqttAdminClient:
                 "roles": [{"rolename": role}],
             },
         ]
+
+    @staticmethod
+    def _delete_commands(app_id: str, version: int) -> list[dict[str, Any]]:
+        return [
+            {
+                "command": "deleteClient",
+                "username": mqtt_tenant_user_version(app_id, version),
+            },
+            {
+                "command": "deleteRole",
+                "rolename": mqtt_tenant_role_version(app_id, version),
+            },
+        ]
+
+    def provision_tenant(self, app_id: str, password: str) -> None:
+        """Cria (ou atualiza) role e client legados do tenant (versão 1)."""
+        self.provision_tenant_version(app_id, 1, password)
+
+    def provision_tenant_version(
+        self, app_id: str, version: int, password: str
+    ) -> None:
+        """Cria/atualiza apenas a versão pedida, sem tocar nas demais.
+
+        Convergente/idempotente para a mesma versão; versões diferentes ficam
+        ativas em paralelo durante o dual (rotação sem downtime).
+        """
+        commands = self._provision_commands(app_id, version, password)
         self._execute(commands, operation="provision_tenant")
 
     def delete_tenant(self, app_id: str) -> None:
-        """Remove client e role do tenant; ausência de qualquer um é ok."""
-        commands: list[dict[str, Any]] = [
-            {
-                "command": "deleteClient",
-                "username": mqtt_tenant_user(app_id),
-            },
-            {"command": "deleteRole", "rolename": mqtt_tenant_role(app_id)},
-        ]
+        """Remove client e role legados do tenant; ausência é ok."""
+        self.delete_tenant_version(app_id, 1)
+
+    def delete_tenant_version(self, app_id: str, version: int) -> None:
+        """Remove client e role de uma versão específica."""
+        commands = self._delete_commands(app_id, version)
         self._execute(commands, operation="delete_tenant")
+
+    def delete_tenant_all(
+        self, app_id: str, versions: list[int] | set[int] | tuple[int, ...]
+    ) -> None:
+        """Remove todas as versões registadas (incluindo legado v1)."""
+        ordered = sorted({int(version) for version in versions} | {1})
+        commands: list[dict[str, Any]] = []
+        for version in ordered:
+            commands.extend(self._delete_commands(app_id, version))
+        self._execute(commands, operation="delete_tenant")
+
+    def purge_versions(
+        self, app_id: str, versions: list[int] | set[int] | tuple[int, ...]
+    ) -> None:
+        """Remove versões expiradas/anteriores informadas."""
+        ordered = sorted({int(version) for version in versions})
+        if not ordered:
+            return
+        commands: list[dict[str, Any]] = []
+        for version in ordered:
+            commands.extend(self._delete_commands(app_id, version))
+        self._execute(commands, operation="purge_tenant_versions")
 
     def _execute(
         self, commands: list[dict[str, Any]], *, operation: str

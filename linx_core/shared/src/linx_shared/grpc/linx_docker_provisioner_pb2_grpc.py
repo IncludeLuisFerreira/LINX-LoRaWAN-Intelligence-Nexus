@@ -26,11 +26,8 @@ if _version_not_supported:
 
 
 class DockerProvisionerStub:
-    """DockerProvisioner é o contrato interno entre o identity_api e o serviço
-    que cria e mantém containers Docker por aplicação.
-
-    O identity_api valida tenant/application no Postgres e envia apenas o
-    app_id; o provisioner concentra a política de imagem, porta, rede e envs.
+    """DockerProvisioner é o contrato interno entre o control_api/jobs_worker e o
+    serviço que cria e mantém containers Docker por aplicação.
     """
 
     def __init__(self, channel):
@@ -52,11 +49,8 @@ class DockerProvisionerStub:
 
 
 class DockerProvisionerServicer:
-    """DockerProvisioner é o contrato interno entre o identity_api e o serviço
-    que cria e mantém containers Docker por aplicação.
-
-    O identity_api valida tenant/application no Postgres e envia apenas o
-    app_id; o provisioner concentra a política de imagem, porta, rede e envs.
+    """DockerProvisioner é o contrato interno entre o control_api/jobs_worker e o
+    serviço que cria e mantém containers Docker por aplicação.
     """
 
     def ProvisionApplication(self, request, context):
@@ -95,11 +89,8 @@ def add_DockerProvisionerServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class DockerProvisioner:
-    """DockerProvisioner é o contrato interno entre o identity_api e o serviço
-    que cria e mantém containers Docker por aplicação.
-
-    O identity_api valida tenant/application no Postgres e envia apenas o
-    app_id; o provisioner concentra a política de imagem, porta, rede e envs.
+    """DockerProvisioner é o contrato interno entre o control_api/jobs_worker e o
+    serviço que cria e mantém containers Docker por aplicação.
     """
 
     @staticmethod
