@@ -21,6 +21,7 @@ markdown_extensions:
 nav:
   - Início: index.md
   - Arquitetura (PRD): PRD_PLATAFORMA_IOT.md
+  - Modos de operação (SaaS e Infra/headless): arquitetura/modos-operacao.md
   - Comunicação entre Serviços: comunicacao_entre_servicos.md
   - Entrega 4 (Tolerância a Falhas e Segurança): entrega-4.md
   - API Externa:

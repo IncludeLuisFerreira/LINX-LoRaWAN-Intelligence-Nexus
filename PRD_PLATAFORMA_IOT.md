@@ -33,6 +33,30 @@ A plataforma oferece:
 - **Isolamento por Aplicação (Tenant-Isolation):** Regras de negócio e persistência de dados de cada aplicação rodam em contêineres dedicados na nuvem, garantindo segurança, privacidade e performance previsível.
 - **Zero Manutenção de Servidores Locais:** Remoção completa da necessidade de manter banco de dados, motores de regras ou orquestração em servidores físicos no ambiente do cliente.
 
+### 1.4. Modos de operação: SaaS plug-and-play e Infra/headless
+
+A plataforma opera em duas modalidades sobre a **mesma base**: rede de gateways
+compartilhados da LINX → ChirpStack (Network Server) → MQTT → `routing` →
+RabbitMQ por tenant → dados isolados por aplicação.
+
+| Dimensão | SaaS plug-and-play | Infra/headless |
+| --- | --- | --- |
+| Conectividade | Gateways compartilhados operados pela LINX | Gateways compartilhados operados pela LINX (ou rede própria via conexão southbound aceita) |
+| Ingestão e roteamento | MQTT → `routing` → RabbitMQ | Mesmo pipeline, com ingestão HTTP southbound opcional |
+| Consumo | Dashboard, regras, alertas e downlink no console | API externa, webhooks e SSE consumidos no sistema do cliente ou de terceiros |
+| Responsabilidade do cliente | Instalar sensores e operar pelo console | Integrar servidor-a-servidor e guardar suas credenciais em cofre de segredos |
+
+A LINX opera gateways, Network Server, ingestão, armazenamento isolado e API
+externa. O cliente Infra/headless consome os dados no próprio sistema ou em
+terceiros via API externa, webhooks e SSE, sem depender do dashboard. Para
+rede própria, a aplicação pode usar uma conexão `network_connections`
+(`chirpstack`, `ttn`, `everynet` ou `generic_ingest`) e a rota de ingestão
+`POST /api/v1/ingest/v1/{provider_type}/{connection_id}` com token
+`linx_ingest_...` criado/rotado no console ou por JWT. Detalhes, contrato de
+responsabilidades, fluxo e o gap conhecido de exposição de
+`network_connections` no edge público estão em
+`docs/arquitetura/modos-operacao.md`.
+
 ---
 
 ## 2. Objetivos do Produto

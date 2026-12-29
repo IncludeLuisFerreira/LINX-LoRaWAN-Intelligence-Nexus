@@ -11,6 +11,17 @@ LINX é uma plataforma SaaS IoT distribuída para aquisição, processamento e v
 
 A conectividade LoRaWAN é provida pela rede de Gateways operada pela própria startup — o cliente instala apenas os sensores.
 
+### Modos de operação
+
+O LINX opera em duas modalidades sobre a mesma base (gateways compartilhados → ChirpStack → MQTT → `routing` → RabbitMQ por tenant):
+
+| Modo | Consumo | Responsabilidade do cliente |
+| --- | --- | --- |
+| **SaaS plug-and-play** | Dashboard, regras, alertas e downlink no console | Instalar sensores e operar pelo console |
+| **Infra/headless** | API externa, webhooks e SSE no próprio sistema ou de terceiros | Integrar servidor-a-servidor e guardar credenciais em cofre de segredos |
+
+A LINX opera gateways, Network Server, ingestão, armazenamento isolado e API externa. Clientes Infra/headless podem ainda conectar rede própria por `network_connections` (`chirpstack`, `ttn`, `everynet` ou `generic_ingest`) com token de ingestão dedicado. Veja [Modos de operação](arquitetura/modos-operacao.md), [Referência OpenAPI](api-externa/openapi.md) e [Guia de integração](api-externa/integration-guide.md).
+
 **Subsistemas:**
 
 - `linx_core/` — Microsserviços do plano de controle: `shared/` (biblioteca comum `linx_shared`) e `services/` com:

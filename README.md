@@ -23,6 +23,17 @@ Plataforma SaaS IoT distribuída para dados LoRaWAN, com isolamento por aplicaç
 
 O **LINX** é uma plataforma SaaS IoT para aquisição, processamento e visualização de dados de dispositivos LoRaWAN, hospedada 100% em nuvem (AWS). Ele resolve o problema das soluções IoT B2B que exigem infraestrutura local complexa, centralizando processamento e telemetria na nuvem e entregando um ambiente Docker isolado por aplicação. O público-alvo são organizações B2B — agricultura de precisão, indústria, logística e integradores de IoT — que precisam monitorar dispositivos sem manter servidores no local.
 
+## Modos de operação
+
+Os dois modos compartilham a mesma base: gateways LoRaWAN compartilhados da LINX → ChirpStack (Network Server) → MQTT → `routing` → RabbitMQ por tenant → telemetria isolada por aplicação.
+
+| Modo | Como o cliente consome |
+| --- | --- |
+| **SaaS plug-and-play** | Dashboard, regras, alertas e downlink no console; instala apenas os sensores |
+| **Infra/headless** | API externa, webhooks e SSE no próprio sistema ou de terceiros; pode conectar rede própria via `network_connections`/ingestão southbound |
+
+A LINX opera gateways, Network Server, ingestão e armazenamento; o cliente Infra/headless integra servidor-a-servidor e consome os dados onde precisar. Responsabilidades, fluxo e contrato southbound: [Modos de operação](docs/arquitetura/modos-operacao.md) · [Guia de integração da API externa](docs/api-externa/integration-guide.md).
+
 ## Tech Stack
 
 | Camada | Tecnologia |

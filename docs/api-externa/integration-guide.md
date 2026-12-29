@@ -20,7 +20,9 @@ limites e códigos de erro.
 
 No console do Linx, abra **Aplicações → [sua aplicação] → Integrações → API
 Keys** e clique em **Nova chave**. Selecione um nome, a validade (opcional) e os
-escopos.
+escopos. Credenciais e conexões são gerenciadas **somente** pelo console/JWT,
+nunca pela própria API externa: uma API key não cria, lista nem rotaciona
+chaves ou conexões.
 
 A chave completa tem o formato:
 
@@ -72,10 +74,19 @@ Regras:
 | `telemetry:read` | Consultar histórico, abrir stream e emitir tickets |
 | `webhooks:read` | Listar webhooks e entregas |
 | `webhooks:write` | Criar, editar e excluir webhooks |
+| `network:read` | Listar conexões southbound (contrato no `control_api`; ainda não roteado no edge público) |
+| `network:write` | Criar, excluir e rotacionar token de conexões southbound (contrato no `control_api`; ainda não roteado no edge público) |
 
-Escopos de escrita (`devices:write`, `downlinks:write`, `webhooks:write`) exigem
-seleção explícita. Uma rota chamada sem o escopo necessário responde `403
-{"detail":"Insufficient scope"}`. Aplique o menor privilégio possível.
+Escopos de escrita (`devices:write`, `downlinks:write`, `webhooks:write`,
+`network:write`) exigem seleção explícita. Uma rota chamada sem o escopo
+necessário responde `403 {"detail":"Insufficient scope"}`. Aplique o menor
+privilégio possível.
+
+> **Gap de `network-connections`:** as rotas
+> `/api/v1/ext/v1/apps/{app_id}/network-connections` existem no `control_api`
+> com `network:read`/`network:write`, mas o `integration_edge` ainda não as
+> expõe nem as publica no OpenAPI público. Use o console/JWT para criar e
+> rotacionar conexões; a exposição no edge é um follow-up separado.
 
 ## 2. Quickstart
 
@@ -809,7 +820,101 @@ recursos de outra aplicação.
 - A API key não é aceita em query string; para SSE no browser use somente o
   ticket efêmero.
 
-## 10. Leitura de telemetria pelo ThingsBoard
+## 10. Ingestão southbound e modo Infra/headless
+
+No modo **Infra/headless**, o cliente consome a plataforma pela API externa,
+webhooks e SSE da mesma aplicação, sobre a mesma base de gateways
+compartilhados → ChirpStack → MQTT → `routing` → RabbitMQ da LINX. Ele também
+pode conectar uma **rede própria ou outro provedor aceito** por meio de uma
+conexão southbound (`network_connections`) e enviar uplinks à rota de ingestão.
+
+### 10.1 Provedores aceitos e vínculo de dispositivo
+
+Os `provider_type` suportados são `chirpstack`, `ttn`, `everynet` e
+`generic_ingest`. Para rede própria sem Network Server compatível, use
+`generic_ingest` (ingestão HTTP genérica; esse adapter não provisiona devices
+nem envia downlinks).
+
+O `dev_eui` enviado precisa existir na aplicação e estar vinculado à conexão
+southbound correta. Uplinks de device vinculado a outra conexão, de outra
+aplicação ou não vinculados respondem `404`. O evento canônico normalizado publicado no
+RabbitMQ (`CanonicalUplinkEvent`, na exchange `tenant.{app_id}.canonical`) contém
+`event_id`, `app_id`, `dev_eui`, `timestamp`, `payload_raw`, `decoded`,
+`radio`, `provider`, `network_connection_id` e o campo `event`
+(`uplink`, `join` ou `status`, conforme o provedor).
+
+### 10.2 Criar e rotacionar o token de ingestão
+
+Crie a conexão no console em **Aplicações → [sua aplicação] → Integrações →
+Conexões de rede** (provedor, nome, configuração e conexão padrão). A criação e
+a rotação também estão disponíveis por JWT no `control_api`:
+
+```text
+POST /api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections
+GET  /api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections
+POST /api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections/{connection_id}/rotate-ingest-token
+DELETE /api/v1/tenant/{tenant_id}/applications/{app_id}/network-connections/{connection_id}
+```
+
+O `ingest_token` tem o formato `linx_ingest_...` e aparece **uma única vez**,
+na criação ou na rotação. Ele é um segredo único da conexão: guarde-o em cofre
+de segredos e nunca o exponha no frontend, em logs, código ou no navegador.
+Rotacionar invalida o token anterior; a listagem mascara segredos de
+configuração (`api_key`, tokens). As rotas externas de `network-connections`
+existem no `control_api`, mas **ainda não são roteadas pelo `integration_edge`**
+(gap documentado na [referência OpenAPI](openapi.md)); por isso a gestão hoje é
+pelo console/JWT, não pela API key externa.
+
+### 10.3 Endpoint de ingestão
+
+```text
+POST https://api.seudominio.com/api/v1/ingest/v1/{provider_type}/{connection_id}
+Authorization: Bearer linx_ingest_...
+Content-Type: application/json
+```
+
+O gateway encaminha `/api/v1/ingest/` ao `control_api`. O token é autenticado
+por conexão e nunca aceita JWT de usuário. Respostas:
+
+- `202` — `{"accepted": true, "event_id": "<uuid>"}`;
+- `401` — token ausente, inválido ou conexão inativa;
+- `404` — conexão inexistente, `provider_type` divergente da conexão ou device
+  fora da aplicação/conexão;
+- `422` — payload malformado para o provedor;
+- `503` — publicador canônico indisponível.
+
+Exemplo `curl` para cliente Infra/headless com `generic_ingest`:
+
+```bash
+export LINX_INGEST_URL="https://api.seudominio.com/api/v1/ingest/v1/generic_ingest/00000000-0000-0000-0000-000000000000"
+export LINX_INGEST_TOKEN="linx_ingest_..."
+
+curl -sS -X POST "$LINX_INGEST_URL" \
+  -H "Authorization: Bearer $LINX_INGEST_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "dev_eui": "0011223344556677",
+    "timestamp": "2026-01-10T12:30:00Z",
+    "payload_raw": "AQIDBA==",
+    "decoded": {"temperature": 23.5, "humidity": 61},
+    "radio": {"rssi": -87, "snr": 9.5, "gateway_id": "gw-001"}
+  }'
+```
+
+Resposta esperada (`202`):
+
+```json
+{"accepted": true, "event_id": "66666666-6666-6666-6666-666666666666"}
+```
+
+Para `ttn`/`everynet`/`chirpstack`, envie o payload bruto no formato do
+provedor; o `control_api` o normaliza para o mesmo evento canônico. Após a
+ingestão, os dados seguem o pipeline normal da aplicação: persistência no
+TimescaleDB local, consulta histórica (§3), stream SSE (§4) e webhooks (§5).
+Para o contrato externo de conexões (ainda não exposto no edge), veja
+[Modos de operação](../arquitetura/modos-operacao.md).
+
+## 11. Leitura de telemetria pelo ThingsBoard
 
 O ThingsBoard consome a telemetria por um endpoint de leitura dedicado de cada
 tenant: `GET https://<FRONTEND_DOMAIN>/ext/telemetry`, autenticado com

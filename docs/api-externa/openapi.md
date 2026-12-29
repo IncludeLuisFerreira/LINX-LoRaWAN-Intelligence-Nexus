@@ -11,6 +11,14 @@ O documento é **público** (não exige API key), mas o gateway aplica rate limi
 por IP. Ele pode ser consumido por geradores de client, importadores de
 Postman/Insomnia e validadores de contrato.
 
+> **Divergência conhecida entre `control_api` e `integration_edge`:** o gateway
+> encaminha `/api/v1/ext/` para o `integration_edge`, e o OpenAPI público é o
+> documento do edge. O `control_api` também implementa rotas externas sob
+> `/api/v1/ext/v1` (incluindo `network_connections`), mas o `integration_edge`
+> ainda **não roteia** `network-connections` nem as inclui neste OpenAPI. Não
+> trate essas rotas como disponíveis na borda pública até o follow-up de
+> exposição no edge.
+
 ## Garantia de escopo
 
 O documento expõe **somente** as rotas públicas sob `/api/v1/ext/v1/*`:
@@ -51,6 +59,27 @@ Essa garantia é implementada em
 | `GET` | `/apps/{app_id}/stream` | `telemetry:read` |
 
 O prefixo completo de cada rota é `/api/v1/ext/v1`.
+
+## Rotas existentes no `control_api` ainda não publicadas no edge
+
+O `control_api` já implementa o contrato de conexões southbound em
+`/api/v1/ext/v1/apps/{app_id}/network-connections` com os escopos
+`network:read` e `network:write` (ambos aceitos na allowlist de escopos):
+
+| Método | Rota (prefixo `/api/v1/ext/v1`) | Escopo |
+| --- | --- | --- |
+| `GET` | `/apps/{app_id}/network-connections` | `network:read` |
+| `POST` | `/apps/{app_id}/network-connections` | `network:write` |
+| `POST` | `/apps/{app_id}/network-connections/{connection_id}/rotate-ingest-token` | `network:write` |
+| `DELETE` | `/apps/{app_id}/network-connections/{connection_id}` | `network:write` |
+
+Essas rotas **não** fazem parte do OpenAPI público gerado pelo `integration_edge`
+e **não são roteadas pelo edge público hoje** (o `test_openapi` do edge não as
+lista). A gestão de conexões e do `ingest_token` (`linx_ingest_...`, exibido uma
+única vez na criação/rotação) é feita pelo console/JWT, conforme o
+[Guia de integração](integration-guide.md#10-ingestao-southbound-e-modo-infraheadless).
+Expor `network-connections` no `integration_edge` e atualizar
+`test_openapi`/OpenAPI público é um follow-up separado.
 
 ## Exemplo
 
